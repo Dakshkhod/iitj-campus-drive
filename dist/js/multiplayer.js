@@ -137,7 +137,7 @@ export class Multiplayer {
     const session = this.session.session;
     const serial = this.serial;
     const yaw = Math.atan2(Math.sin(player.yaw), Math.cos(player.yaw));
-    const pose = { x: player.x, z: player.z, yaw, speed: player.speed, mode: player.mode };
+    const pose = { x: player.x, z: player.z, yaw, speed: player.speed, mode: player.mode, color: player.color };
     post('pose', { session, pose }).catch(error => {
       if (error.status === 404 && this.session?.session === session) {
         const { room, name } = this.profile;

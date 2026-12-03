@@ -21,7 +21,7 @@ function widthFor(props) {
 }
 
 function allowed(road, mode) {
-  if (mode === 'car') return road.drive;
+  if (mode === 'car' || mode === 'scooter') return road.drive;
   if (mode === 'cycle') return road.cycle;
   return road.foot;
 }
@@ -53,7 +53,9 @@ export class Campus {
     this.roads = [];
     this.segments = [];
     this.nodes = new Map();
-    this.addRoads(map.roads);
+    const knownRoads = new Set(map.roads.map(feature => String(feature.properties.osm_id)));
+    const roads = map.roads.concat((supplement.roads || []).filter(feature => !knownRoads.has(String(feature.properties.osm_id))));
+    this.addRoads(roads);
     this.addObstacles();
     this.destinations = this.createDestinations();
   }
@@ -179,7 +181,8 @@ export class Campus {
         return result.concat([startPoint]).reverse();
       }
       for (const link of node.links) {
-        if (!allowed(link.road, mode) || (mode === 'car' && link.against)) continue;
+        const motorVehicle = mode === 'car' || mode === 'scooter';
+        if (!allowed(link.road, mode) || (motorVehicle && link.against)) continue;
         const next = cost + link.length;
         if (next >= (costs.get(link.to) ?? Infinity)) continue;
         costs.set(link.to, next);

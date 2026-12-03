@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#141918">
-  <meta name="description" content="Walk, cycle and drive through a playable 3D recreation of IIT Jodhpur.">
+  <meta name="description" content="Explore IIT Jodhpur in 3D on foot, by bicycle, on a scooter, or by car.">
   <title>IITJ Campus Drive</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="game.css">
@@ -16,6 +16,7 @@
     <symbol id="i-logo" viewBox="0 0 32 32"><path d="m4 23 7-14h10l7 14H4Zm7-14 5 14 5-14M9 17h14M16 4v2" stroke-width="1.8"/></symbol>
     <symbol id="i-walk" viewBox="0 0 24 24"><circle cx="13" cy="4" r="2"/><path d="m7 21 4-7 3 2v5m-5-8 2-5 3 1 2 4h3m-8 1 2-5m-6 2 3-2"/></symbol>
     <symbol id="i-cycle" viewBox="0 0 24 24"><circle cx="5" cy="16" r="4"/><circle cx="19" cy="16" r="4"/><path d="m5 16 4-8 4 8H5m8 0 4-8m2 8-3-11h-3M7 8h4"/></symbol>
+    <symbol id="i-scooter" viewBox="0 0 24 24"><circle cx="5" cy="17.5" r="2.6"/><circle cx="19" cy="17.5" r="2.6"/><path d="M8 17h6l2.5-6-2-5H12m3.7 1.5H18M4.5 14h4.7l1 3M3 12h6"/></symbol>
     <symbol id="i-car" viewBox="0 0 24 24"><path d="M4 16v3m16-3v3M3 16v-4l3-5h12l3 5v4H3Zm0-4h18m-15 2h2m8 0h2"/></symbol>
     <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15"/></symbol>
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 10-7 10S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.3"/></symbol>
@@ -96,10 +97,12 @@
         </div>
       </div>
       <section class="garage" aria-label="Travel mode">
+        <button id="ride-action" class="ride-action glass" hidden></button>
         <div class="mode-list glass">
-          <button data-mode="walk" aria-pressed="false" title="Walk (1)"><svg><use href="#i-walk"/></svg><span>Walk</span><kbd>1</kbd></button>
-          <button data-mode="cycle" aria-pressed="false" title="Cycle (2)"><svg><use href="#i-cycle"/></svg><span>Cycle</span><kbd>2</kbd></button>
-          <button data-mode="car" aria-pressed="true" title="Drive (3)"><svg><use href="#i-car"/></svg><span>Drive</span><kbd>3</kbd></button>
+          <button data-mode="walk" aria-pressed="true" title="Walk (1)"><svg><use href="#i-walk"/></svg><span>Walk</span><kbd>1</kbd></button>
+          <button data-mode="cycle" aria-pressed="false" title="Find a parked cycle (2)"><svg><use href="#i-cycle"/></svg><span>Cycle</span><kbd>2</kbd></button>
+          <button data-mode="scooter" aria-pressed="false" title="Find a parked scooter (3)"><svg><use href="#i-scooter"/></svg><span>Scooter</span><kbd>3</kbd></button>
+          <button data-mode="car" aria-pressed="false" title="Find a parked car (4)"><svg><use href="#i-car"/></svg><span>Car</span><kbd>4</kbd></button>
         </div>
         <div class="location"><svg><use href="#i-pin"/></svg><span id="location-name">Brain Tree approach</span></div>
       </section>
@@ -116,6 +119,7 @@
       <header class="panel-head"><div><p id="panel-eyebrow" class="eyebrow">IIT JODHPUR</p><h2 id="panel-title">Campus map</h2></div><button id="close-panel" class="tool" aria-label="Close panel"><svg><use href="#i-close"/></svg></button></header>
       <section id="map-panel" class="panel-body" hidden>
         <div id="map-wrap"><canvas id="full-map" width="1000" height="630" aria-label="Campus overview"></canvas><span class="map-north">N</span></div>
+        <div class="ride-legend" aria-label="Parked vehicle symbols"><span>Cycles</span><span>Scooters</span><span>Cars</span></div>
         <div class="map-options"><label class="select-wrap"><span>Destination</span><select id="destination"></select></label>
           <button id="waypoint" class="action">Set waypoint</button><button id="fast-travel" class="secondary">Fast travel</button><button id="clear-waypoint" class="secondary" hidden>Clear waypoint</button></div>
       </section>
@@ -144,7 +148,7 @@
         </div>
       </section>
       <section id="help-panel" class="panel-body" hidden>
-        <dl class="controls-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Look around</dt><dd>Drag the world</dd></div><div><dt>Walk / cycle / drive</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer</dt><dd><kbd>M</kbd> / <kbd>G</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
+        <dl class="controls-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Look around</dt><dd>Drag the world</dd></div><div><dt>Get in or out near a vehicle</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer</dt><dd><kbd>M</kbd> / <kbd>G</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
         <button id="help-recover" class="secondary">Recover to nearest road</button>
         <p class="credits">Campus geometry and landmark models from IITJ Maps. Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL).</p>
       </section>

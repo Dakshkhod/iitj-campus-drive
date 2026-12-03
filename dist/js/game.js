@@ -61,10 +61,24 @@ class DriveAudio {
   update(speed, mode, paused) {
     if (!this.enabled) return;
     const now = this.context.currentTime, rpm = Math.abs(speed);
-    this.oscillator.frequency.setTargetAtTime((mode === 'car' ? 35 : 47) + rpm * 4.5, now, .11);
+    this.oscillator.frequency.setTargetAtTime((mode === 'car' ? 35 : mode === 'scooter' ? 59 : 47) + rpm * 4.5, now, .11);
     this.lowpass.frequency.setTargetAtTime(100 + rpm * 18, now, .11);
-    const gain = paused ? 0 : mode === 'car' ? .038 + rpm * .0028 : mode === 'cycle' ? rpm * .0014 : 0;
+    const gain = paused ? 0 : mode === 'car' ? .036 + rpm * .0026 : mode === 'scooter' ? .025 + rpm * .0022 : mode === 'cycle' ? rpm * .0012 : 0;
     this.volume.gain.setTargetAtTime(gain, now, .12);
+  }
+
+  bump(strength) {
+    if (!this.enabled) return;
+    const now = this.context.currentTime;
+    const note = this.context.createOscillator(), level = this.context.createGain();
+    note.frequency.setValueAtTime(65, now);
+    note.frequency.exponentialRampToValueAtTime(28, now + .16);
+    level.gain.setValueAtTime(Math.min(.08, strength * .006), now);
+    level.gain.exponentialRampToValueAtTime(.0001, now + .17);
+    note.connect(level);
+    level.connect(this.context.destination);
+    note.start(now);
+    note.stop(now + .18);
   }
 
   chime() {
@@ -107,15 +121,19 @@ async function start() {
   const context = canvas.getContext('webgl2', settings) || canvas.getContext('webgl', settings);
   if (!context) throw new Error(blockedMessage);
 
-  const [{ World }, { Player, modes }, data, details, models, meshes] = await Promise.all([
-    import('./scene.js'), import('./player.js'), loadFile('data/campus.json'), loadFile('data/campus-details.json'),
+  const [{ World, lighting }, { Player, modes }, { StreetFleet, travelIcons }, { Students }, data, details, models, meshes] = await Promise.all([
+    import('./scene.js'), import('./player.js'), import('./street.js'), import('./students.js'),
+    loadFile('data/campus.json'), loadFile('data/campus-details.json'),
     loadFile('data/models.json'), loadFile('data/models.bin', 'arrayBuffer')
   ]);
 
   const campus = new Campus(data, details);
   const home = campus.spawn({ x: -39, z: 449 }, 'car', 0);
   const world = new World(canvas, context, campus, models, meshes);
-  const player = new Player(world.scene, home);
+  const fleet = new StreetFleet(world.scene, campus, home);
+  const player = new Player(world.scene, fleet.startOnFoot(home));
+  const students = new Students(world.scene, campus, home);
+  player.obstacleAt = (x, z, radius) => fleet.collides(x, z, radius) || students.collides(x, z, radius);
   const map = new CampusMap(campus, $('mini'), $('full-map'));
   const audio = new DriveAudio();
   const network = new Multiplayer(world.scene, Player, updateRoom);
@@ -125,7 +143,7 @@ async function start() {
   const panel = $('panel');
   const held = new Set();
   const touches = new Map();
-  const view = { type: 'chase', orbit: 0, pitch: 0 };
+  const view = { type: 'chase', orbit: 0, pitch: 0, walkYaw: player.yaw };
   const UI = {
     speed: $('speed'), speedBar: $('speed-meter'), surface: $('surface'), distanceDriven: $('distance-driven'),
     kicker: $('objective-kicker'), title: $('objective-title'), detail: $('objective-body'),
@@ -136,6 +154,8 @@ async function start() {
   let waypoint = null, selected = null, target = null, route = [], trial = null, lightIndex = 0;
   let activePanel = '', toastTimer = 0, drag = null, forceCamera = true, contextLost = false;
   let passportGuidance = false;
+  let rideTarget = null;
+  let lastRideLabel = '';
   let lanAvailability;
   let previous = performance.now(), lastMap = 0, lastReadout = 0, lastSave = 0, lastRoute = 0;
   let lastRoutePosition = { x: Infinity, z: Infinity };
@@ -171,6 +191,7 @@ async function start() {
 
   function selectTarget() {
     const next = trial ? points.get(trial.course.checkpoints[trial.index])
+      : rideTarget ? { id: rideTarget.id, name: modes[rideTarget.mode].name + ' near ' + rideTarget.place, marker: rideTarget }
       : waypoint || (passportGuidance ? campus.destinations.find(place => !save.stamps.has(place.id)) : null);
     target = next ? next.marker ? next : campus.placeDestination(next, player.mode) : null;
     world.setMarker(target?.marker);
@@ -185,12 +206,13 @@ async function start() {
   }
 
   function refreshObjective() {
-    UI.kicker.textContent = trial ? trial.course.name.toUpperCase() : waypoint ? 'WAYPOINT'
+    UI.kicker.textContent = trial ? trial.course.name.toUpperCase() : rideTarget ? 'PARKED VEHICLE' : waypoint ? 'WAYPOINT'
       : passportGuidance ? 'CAMPUS PASSPORT' : 'OPEN WORLD';
     UI.title.textContent = target?.name || (passportGuidance ? 'Passport complete' : 'Free roam');
     UI.detail.textContent = trial ? 'Checkpoint ' + (trial.index + 1) + ' of ' + trial.course.checkpoints.length
+      : rideTarget ? 'Walk up to the vehicle and press Enter to get in.'
       : waypoint ? 'Follow the marker or use the campus map.'
-      : target?.description || 'Explore any campus district at your own pace.';
+      : target?.description || 'Explore on foot or find a parked ride.';
     readObjectiveDistance();
     UI.progress.style.width = (trial ? trial.index / trial.course.checkpoints.length
       : save.stamps.size / campus.destinations.length) * 100 + '%';
@@ -201,23 +223,65 @@ async function start() {
     UI.stamp.textContent = trial ? displayTime(trial.time) : save.stamps.size + ' / ' + campus.destinations.length + ' STAMPS';
   }
 
-  function setMode(mode, notify = true) {
-    if (mode === player.mode) return;
-    if (trial) { say('Finish or end the time trial to switch travel modes.'); return; }
+  function afterVehicleChange() {
     resetInput();
-    player.setMode(mode);
-    if (mode === 'car' && [-1.17, 0, 1.17].some(offset => campus.blocked(
-      player.x + Math.sin(player.yaw) * offset, player.z - Math.cos(player.yaw) * offset, modes.car.radius
-    ))) {
-      player.moveTo(campus.spawn(player, mode, player.yaw));
-    }
+    rideTarget = null;
+    view.orbit = view.pitch = 0;
+    view.walkYaw = player.yaw;
     player.hideAvatar(view.type === 'first');
     for (const button of document.querySelectorAll('[data-mode]')) {
-      button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+      button.setAttribute('aria-pressed', String(button.dataset.mode === player.mode));
     }
+    fleet.update(player);
     selectTarget();
     forceCamera = true;
-    if (notify) say(mode === 'walk' ? 'On foot · Hold Shift to sprint' : mode === 'cycle' ? 'Cycle selected' : 'Car selected');
+    updateRidePrompt();
+  }
+
+  function interactWithVehicle(preferredMode) {
+    if (trial) { say('End the time trial to get out.'); return; }
+    if (fleet.current) {
+      if (Math.abs(player.speed) > 1.1) { say('Brake before getting out.'); return; }
+      if (!fleet.exit(player)) { say('Move the vehicle to clear the doors.'); return; }
+      afterVehicleChange();
+      return;
+    }
+    const available = fleet.nearby(player, preferredMode);
+    if (!available) { say('Walk closer to a parked vehicle.'); return; }
+    if (fleet.board(available, player)) afterVehicleChange();
+  }
+
+  function chooseTransport(mode) {
+    if (trial) { say('End the time trial to switch vehicles.'); return; }
+    if (mode === 'walk') {
+      if (fleet.current) interactWithVehicle();
+      else if (rideTarget) { rideTarget = null; selectTarget(); }
+      return;
+    }
+    if (fleet.current) {
+      if (player.mode !== mode) say('Get out before picking another vehicle.');
+      return;
+    }
+    const nearby = fleet.nearby(player, mode);
+    if (nearby) { interactWithVehicle(mode); return; }
+    const parked = fleet.nearest(player, mode);
+    if (!parked) return;
+    rideTarget = parked;
+    selectTarget();
+    say('Nearest ' + modes[mode].name.toLowerCase() + ' marked on the map');
+  }
+
+  function updateRidePrompt() {
+    const available = fleet.current || fleet.nearby(player);
+    const verb = fleet.current ? 'Exit ' : 'Enter ';
+    const text = available ? verb + modes[available.mode].name.toLowerCase() : '';
+    const button = $('ride-action');
+    button.hidden = !available || !!trial;
+    if (!available || text === lastRideLabel) return;
+    lastRideLabel = text;
+    button.setAttribute('aria-label', text);
+    button.innerHTML = vectorIcon(travelIcons[available.mode]) + '<span></span><kbd>Enter</kbd>';
+    button.querySelector('span').textContent = text;
   }
 
   function checkVisits(dt) {
@@ -234,7 +298,7 @@ async function start() {
       }
     }
     if (!trial) {
-      if (waypoint && target && Math.hypot(player.x - target.marker.x, player.z - target.marker.z) < 9) {
+      if (!rideTarget && waypoint && target && Math.hypot(player.x - target.marker.x, player.z - target.marker.z) < 9) {
         say('Arrived · ' + target.name);
         waypoint = null;
         collected = true;
@@ -266,8 +330,9 @@ async function start() {
   function jumpTo(place, announce = true) {
     const marker = place.marker || campus.placeDestination(place, player.mode).marker;
     const direction = heading(place.x - marker.x, place.z - marker.z);
-    player.moveTo(campus.spawn(marker, player.mode, direction));
+    player.moveTo(fleet.spawnClear(marker, player.mode, direction));
     view.orbit = view.pitch = 0;
+    view.walkYaw = player.yaw;
     forceCamera = true;
     redrawMaps();
     refreshRoute();
@@ -275,14 +340,15 @@ async function start() {
   }
 
   function beginCourse(course) {
-    trial = null;
-    setMode('car', false);
     waypoint = null;
+    rideTarget = null;
     trial = { course, index: 0, time: 0, started: false };
     const first = points.get(course.checkpoints[0]);
     const second = points.get(course.checkpoints[1]);
-    player.moveTo(campus.trialSpawn(first.marker, second.marker));
+    fleet.trialCar(player, campus.trialSpawn(first.marker, second.marker));
+    afterVehicleChange();
     view.orbit = view.pitch = 0;
+    view.walkYaw = player.yaw;
     forceCamera = true;
     panel.close();
     selectTarget();
@@ -302,7 +368,8 @@ async function start() {
       say('Time trial restarted');
       return;
     }
-    player.moveTo(campus.spawn(player, player.mode, player.yaw));
+    player.moveTo(fleet.spawnClear(player, player.mode, player.yaw));
+    view.walkYaw = player.yaw;
     forceCamera = true;
     refreshRoute();
     say('Returned to the nearest accessible road');
@@ -312,13 +379,14 @@ async function start() {
     const types = ['chase', 'first', 'scenic'];
     view.type = types[(types.indexOf(view.type) + 1) % types.length];
     view.orbit = view.pitch = 0;
+    view.walkYaw = player.yaw;
     player.hideAvatar(view.type === 'first');
     forceCamera = true;
     say({ chase: 'Chase camera', first: 'First-person camera', scenic: 'Scenic camera' }[view.type]);
   }
 
   function changeLight() {
-    lightIndex = (lightIndex + 1) % 3;
+    lightIndex = (lightIndex + 1) % lighting.length;
     say(world.setLight(lightIndex));
   }
 
@@ -341,7 +409,7 @@ async function start() {
       $('destination').value = String(selected.id);
       $('fast-travel').disabled = !!trial;
       $('waypoint').disabled = !!trial;
-      $('clear-waypoint').hidden = !waypoint || !!trial;
+      $('clear-waypoint').hidden = (!waypoint && !rideTarget) || !!trial;
     }
     if (!panel.open) panel.showModal();
     if (kind === 'map') redrawMaps();
@@ -361,6 +429,7 @@ async function start() {
       button.querySelector('small').textContent = place.zone + (visited ? ' · Collected' : '');
       button.onclick = () => {
         if (trial) { panel.close(); say('End the time trial to set a new waypoint.'); return; }
+        rideTarget = null;
         waypoint = place;
         panel.close();
         selectTarget();
@@ -425,8 +494,9 @@ async function start() {
 
   function redrawMaps() {
     const peers = [...network.peers.values()].map(state => state.peer);
-    map.render($('mini'), player, target, route, save.stamps, null, peers);
-    if (panel.open && activePanel === 'map') map.render($('full-map'), player, target, route, save.stamps, selected, peers);
+    const rides = fleet.mapPins();
+    map.render($('mini'), player, target, route, save.stamps, null, peers, rides);
+    if (panel.open && activePanel === 'map') map.render($('full-map'), player, target, route, save.stamps, selected, peers, rides);
   }
 
   function inputState() {
@@ -464,7 +534,9 @@ async function start() {
   function readout() {
     UI.speed.textContent = Math.round(Math.abs(player.speed) * 3.6);
     UI.speedBar.style.width = Math.min(100, Math.abs(player.speed) / modes[player.mode].boost * 100) + '%';
-    UI.surface.textContent = player.speed < -.1 && player.mode === 'car' ? 'REVERSE' : campus.surface(player.x, player.z).name;
+    UI.surface.textContent = player.mode === 'walk' ? 'ON FOOT'
+      : player.speed < -.1 && player.mode === 'car' ? 'REVERSE' : campus.surface(player.x, player.z).name;
+    updateRidePrompt();
     UI.distanceDriven.textContent = displayDistance(save.distance + player.travel);
     const closest = campus.destinations.reduce((best, item) => {
       const distance = Math.hypot(item.x - player.x, item.z - player.z);
@@ -473,7 +545,8 @@ async function start() {
     UI.location.textContent = closest.distance < 120 ? closest.item.name + ' area' : 'IIT Jodhpur campus';
     const [lng, lat] = unproject(player.x, player.z);
     UI.coords.textContent = lat.toFixed(4) + '° N · ' + lng.toFixed(4) + '° E';
-    const azimuth = ((player.yaw * 180 / Math.PI % 360) + 360) % 360;
+    const yaw = player.mode === 'walk' ? view.walkYaw + view.orbit : player.yaw;
+    const azimuth = ((yaw * 180 / Math.PI % 360) + 360) % 360;
     if (Math.abs(lastHeading - azimuth) > .6) {
       lastHeading = azimuth;
       UI.heading.textContent = String(Math.round(azimuth) % 360).padStart(3, '0') + '°';
@@ -507,14 +580,18 @@ async function start() {
     const paused = panel.open || document.hidden;
     if (!paused) {
       const input = inputState();
+      input.walkHeading = view.walkYaw + view.orbit;
       const steps = Math.max(1, Math.ceil(dt / .023));
       for (let step = 0; step < steps; step++) player.update(dt / steps, input, campus);
+      if (player.hit) { audio.bump(player.hit); player.hit = 0; }
       checkVisits(Math.min(.5, elapsed));
       if (time - lastRoute > 700 && Math.hypot(player.x - lastRoutePosition.x, player.z - lastRoutePosition.z) > 15) {
         lastRoute = time;
         refreshRoute();
       }
       network.tick(time, dt, player);
+      fleet.update(player);
+      students.update(dt, player, world.night);
       world.draw(player, view, time / 1000, dt, forceCamera);
       forceCamera = false;
       updateMarker();
@@ -557,6 +634,7 @@ async function start() {
   };
   $('waypoint').onclick = () => {
     if (!selected || trial) return;
+    rideTarget = null;
     waypoint = selected;
     panel.close();
     selectTarget();
@@ -565,6 +643,7 @@ async function start() {
     if (!selected || trial) return;
     const place = selected;
     waypoint = null;
+    rideTarget = null;
     panel.close();
     jumpTo(place);
     selectTarget();
@@ -576,12 +655,14 @@ async function start() {
   $('guide-passport').onclick = () => {
     if (trial) { panel.close(); say('End the time trial to switch guidance.'); return; }
     waypoint = null;
+    rideTarget = null;
     passportGuidance = !passportGuidance;
     panel.close();
     selectTarget();
   };
   $('clear-waypoint').onclick = () => {
     waypoint = null;
+    rideTarget = null;
     panel.close();
     selectTarget();
   };
@@ -627,7 +708,8 @@ async function start() {
       $('sound').innerHTML = vectorIcon(enabled ? 'sound' : 'mute');
     } catch { say('Game audio is unavailable in this browser.'); }
   };
-  for (const button of document.querySelectorAll('[data-mode]')) button.onclick = () => setMode(button.dataset.mode);
+  $('ride-action').onclick = () => interactWithVehicle();
+  for (const button of document.querySelectorAll('[data-mode]')) button.onclick = () => chooseTransport(button.dataset.mode);
   for (const button of document.querySelectorAll('[data-hold]')) {
     button.onpointerdown = event => {
       button.setPointerCapture(event.pointerId);
@@ -673,11 +755,15 @@ async function start() {
       return;
     }
     if (event.repeat) return;
+    if (code === 'Enter' && event.target instanceof HTMLButtonElement && event.target.matches(':focus-visible') &&
+      event.target !== $('ride-action')) return;
     const actions = {
-      Digit1: () => setMode('walk'), Digit2: () => setMode('cycle'), Digit3: () => setMode('car'),
+      Enter: () => interactWithVehicle(), NumpadEnter: () => interactWithVehicle(), KeyE: () => interactWithVehicle(),
+      Digit1: () => chooseTransport('walk'), Digit2: () => chooseTransport('cycle'),
+      Digit3: () => chooseTransport('scooter'), Digit4: () => chooseTransport('car'),
       KeyM: () => openPanel('map'), KeyG: () => openPanel('online'), KeyH: () => openPanel('help'),
       KeyC: camera, KeyT: changeLight, KeyR: recover,
-      Escape: () => { view.orbit = view.pitch = 0; }
+      Escape: () => { view.orbit = view.pitch = 0; view.walkYaw = player.yaw; }
     };
     if (actions[code]) { actions[code](); event.preventDefault(); }
   });
@@ -694,6 +780,8 @@ async function start() {
   });
 
   selectTarget();
+  fleet.update(player);
+  students.update(0, player, world.night);
   world.draw(player, view, 0, .016, true);
   readout();
   $('loading').hidden = true;

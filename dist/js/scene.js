@@ -1,4 +1,4 @@
-import { extent, pointInPolygon, project } from './geo.js';
+import { closestOnSegment, extent, pointInPolygon, project } from './geo.js';
 
 const T = globalThis.THREE;
 const paint = (color, options = {}) => new T.MeshStandardMaterial({ color, roughness: .94, ...options });
@@ -7,7 +7,8 @@ const boxGeometry = new T.BoxGeometry(1, 1, 1);
 export const lighting = [
   { name: 'Golden hour', sky: 0x277fc4, horizon: 0xffc182, fog: 0xbaac9d, dust: 0xcf985b, sun: 0xffdfaa, ambient: 0xc0ddff, ground: 0xa66d48, power: 2.12, fill: .94, altitude: .39 },
   { name: 'Daylight', sky: 0x258fd3, horizon: 0xc9e9f4, fog: 0xbacbd3, dust: 0xdab678, sun: 0xffefcf, ambient: 0xd4edff, ground: 0xb08153, power: 2.04, fill: 1.02, altitude: .74 },
-  { name: 'Blue hour', sky: 0x233875, horizon: 0xde92a6, fog: 0x6e7ba5, dust: 0xb98b6e, sun: 0xffa580, ambient: 0x9abcfb, ground: 0x78657c, power: .77, fill: .97, altitude: .14 }
+  { name: 'Blue hour', sky: 0x233875, horizon: 0xde92a6, fog: 0x6e7ba5, dust: 0xb98b6e, sun: 0xffa580, ambient: 0x9abcfb, ground: 0x78657c, power: .77, fill: .97, altitude: .14 },
+  { name: 'Night', sky: 0x111936, horizon: 0x35476c, fog: 0x35465d, dust: 0x9b826d, sun: 0xb3cffd, ambient: 0xb3d0fd, ground: 0x7a7b91, power: .31, fill: .54, altitude: .67, night: true }
 ];
 
 function random(seed) {
@@ -42,7 +43,7 @@ function buildSky(scene) {
     side: T.BackSide, depthWrite: false, fog: false,
     uniforms: {
       top: { value: new T.Color() }, horizon: { value: new T.Color() },
-      sun: { value: new T.Color() }, direction: { value: new T.Vector3() }, glow: { value: 1 }
+      sun: { value: new T.Color() }, direction: { value: new T.Vector3() }, glow: { value: 1 }, stars: { value: 0 }
     },
     vertexShader: `
       varying vec3 vSky;
@@ -55,6 +56,7 @@ function buildSky(scene) {
       uniform vec3 sun;
       uniform vec3 direction;
       uniform float glow;
+      uniform float stars;
       float cloudNoise(vec2 p) {
         vec2 f = fract(p);
         vec2 i = floor(p);
@@ -76,6 +78,11 @@ function buildSky(scene) {
         c = mix(c, mix(horizon, sun, .65), veil * .32 * glow);
         c += sun * (pow(d, 28.0) * 0.18 + pow(d, 300.0) * 0.26) * glow;
         c = mix(c, sun * 1.37, smoothstep(0.99979, 0.99995, d) * glow);
+        vec2 sphere = vec2(atan(dir.x, dir.z), asin(dir.y)) * 112.0;
+        vec2 cell = floor(sphere);
+        float hash = fract(sin(dot(cell, vec2(127.19, 311.77))) * 14375.733);
+        float star = step(.982, hash) * (1.0 - smoothstep(.055, .16, length(fract(sphere) - .5)));
+        c += vec3(.62,.74,.98) * star * smoothstep(.08,.28,dir.y) * stars;
         gl_FragColor = vec4(c, 1.0);
         #include <encodings_fragment>
       }
@@ -207,6 +214,36 @@ function pavement(campus, batches, texture) {
         next += 9;
       }
       travelled += length;
+    }
+  }
+}
+
+function roadEdges(campus, batches) {
+  const paintedEdge = paint(0xf5d7a6, {
+    side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6
+  });
+  const curb = paint(0xddad7b, {
+    side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5
+  });
+  for (const segment of campus.segments) {
+    const { a, b, length, road } = segment;
+    if (!road.drive || road.width < 3.5 || length < .55 || road.type === 'track') continue;
+    const xForward = (b[0] - a[0]) / length, zForward = (b[1] - a[1]) / length;
+    const steps = Math.ceil(length / 5.5);
+    for (const side of [-1, 1]) {
+      const edge = road.width / 2 - .17;
+      const start = [a[0] - zForward * side * edge, a[1] + xForward * side * edge];
+      for (let step = 0; step < steps; step++) {
+        const startT = step / steps * length, endT = (step + 1) / steps * length;
+        const points = [
+          [start[0] + xForward * startT, start[1] + zForward * startT],
+          [start[0] + xForward * endT, start[1] + zForward * endT]
+        ];
+        const x = (points[0][0] + points[1][0]) / 2, z = (points[0][1] + points[1][1]) / 2;
+        if (campus.roadGrid.at(x, z).some(other => other.road !== road && other.road.drive &&
+          closestOnSegment(x, z, other.a, other.b).d < other.road.width / 2 + .24)) continue;
+        batches.add(strip(points, road.width >= 6.2 ? .12 : .20, .091), road.width >= 6.2 ? paintedEdge : curb, x, z);
+      }
     }
   }
 }
@@ -545,6 +582,7 @@ export class World {
     const batches = new Batches(this.scene);
     this.ground = terrain(this.scene, campus, batches, texture);
     pavement(campus, batches, texture);
+    roadEdges(campus, batches);
     sportsSurfaceDetails(campus, batches);
     crossingSurfaces(campus, batches);
     plainBuildings(campus, batches, new Set(models.flatMap(model => model.replaces)), texture);
@@ -552,7 +590,11 @@ export class World {
     addModels(this.scene, models, binary);
     vegetation(this.scene, campus);
     this.marker = checkpoint();
-    this.scene.add(this.marker.node);
+    this.headlight = new T.SpotLight(0xffe4bd, 0, 65, .46, .54, 1.08);
+    this.pool = new T.PointLight(0xffc28a, 0, 34, 1.24);
+    this.litPlaces = campus.places.filter(place => /tapri|neem cafe|mess|fountain|skatepark/i.test(place.name))
+      .map(place => project([place.lng, place.lat]));
+    this.scene.add(this.marker.node, this.headlight, this.headlight.target, this.pool);
     this.shadowAt = new T.Vector3(Infinity, 0, Infinity);
     this.cameraTarget = new T.Vector3();
     this.look = new T.Vector3();
@@ -578,7 +620,9 @@ export class World {
     this.sky.material.uniforms.horizon.value.set(light.horizon);
     this.sky.material.uniforms.sun.value.set(light.sun);
     this.sky.material.uniforms.direction.value.copy(direction);
-    this.sky.material.uniforms.glow.value = index === 2 ? .35 : 1;
+    this.night = !!light.night;
+    this.sky.material.uniforms.glow.value = light.night ? .13 : index === 2 ? .35 : 1;
+    this.sky.material.uniforms.stars.value = light.night ? .70 : 0;
     this.sunDirection = direction;
     this.scene.fog.color.set(light.fog);
     this.ground.color.set(light.dust);
@@ -593,12 +637,29 @@ export class World {
 
   draw(player, view, time, dt, now = false) {
     const { x, z, yaw, speed, mode } = player;
-    const cameraYaw = yaw + view.orbit;
+    const cameraYaw = (mode === 'walk' ? view.walkYaw ?? yaw : yaw) + view.orbit;
     const fx = Math.sin(cameraYaw), fz = -Math.cos(cameraYaw);
     const first = view.type === 'first';
     const scenic = view.type === 'scenic';
-    const gap = first ? 0 : scenic ? 31 : (mode === 'car' ? 8.0 : mode === 'cycle' ? 6.3 : 5.9);
-    const height = first ? mode === 'car' ? 2.0 : 1.76 : scenic ? 19 : mode === 'car' ? 4.0 : 3.0;
+    const gap = first ? 0 : scenic ? 31 : (mode === 'car' ? 8.0 : mode === 'walk' ? 5.4 : 6.3);
+    const height = first ? mode === 'car' ? 1.90 : 1.76 : scenic ? 19 : mode === 'car' ? 4.0 : 3.0;
+    this.headlight.intensity = this.night && mode !== 'walk' ? mode === 'car' ? 4.1 : mode === 'scooter' ? 2.9 : 1.4 : 0;
+    if (this.headlight.intensity) {
+      const frontX = Math.sin(yaw), frontZ = -Math.cos(yaw);
+      this.headlight.position.set(x + frontX, mode === 'car' ? 1.05 : .88, z + frontZ);
+      this.headlight.target.position.set(x + frontX * 23, .05, z + frontZ * 23);
+    }
+    this.pool.intensity = 0;
+    if (this.night) {
+      let distance = 43;
+      for (const [px, pz] of this.litPlaces) {
+        const gap = Math.hypot(x - px, z - pz);
+        if (gap >= distance) continue;
+        distance = gap;
+        this.pool.position.set(px, 4, pz);
+        this.pool.intensity = 3.25;
+      }
+    }
     let cx = x - fx * gap, cz = z - fz * gap;
     const cy = height + view.pitch + (!first && !scenic ? Math.abs(speed) * .047 : 0);
     if (!first && !scenic && this.campus.blocked(cx, cz, .25)) {

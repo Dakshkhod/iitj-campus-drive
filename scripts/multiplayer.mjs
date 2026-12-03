@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 const roomCode = value => typeof value === 'string' ? value.trim().toUpperCase() : '';
-const bios = new Set(['walk', 'cycle', 'car']);
+const bios = new Set(['walk', 'cycle', 'scooter', 'car']);
 const maxRoomSize = 16;
 const tickMillis = 85;
 const silentExpiry = 30_000;
@@ -31,6 +31,7 @@ async function bodyJson(request) {
 function validPose(data) {
   if (!data || !bios.has(data.mode)) return false;
   const limits = { x: 2400, z: 2400, yaw: Math.PI * 2, speed: 30 };
+  if (data.color !== undefined && (!Number.isInteger(data.color) || data.color < 0 || data.color > 0xffffff)) return false;
   return Object.entries(limits).every(([key, max]) => Number.isFinite(data[key]) && Math.abs(data[key]) <= max);
 }
 
@@ -137,8 +138,8 @@ export function createMultiplayer(inviteUrl = null) {
     if (url.pathname === '/multiplayer/pose' && validPose(data.pose)) {
       const now = Date.now();
       if (now - client.seen > 32 || !client.pose) {
-        const { x, z, yaw, speed, mode } = data.pose;
-        client.pose = { x, z, yaw, speed, mode };
+        const { x, z, yaw, speed, mode, color } = data.pose;
+        client.pose = { x, z, yaw, speed, mode, color };
         client.seen = now;
       }
       response.writeHead(204).end();

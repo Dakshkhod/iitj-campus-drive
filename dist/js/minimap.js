@@ -76,7 +76,7 @@ export class CampusMap {
     return true;
   }
 
-  render(canvas, player, target, route, stamps, selected, peers = []) {
+  render(canvas, player, target, route, stamps, selected, peers = [], rides = []) {
     if (!this.fit(canvas)) return;
     const mini = canvas === this.mini;
     const w = canvas.width, h = canvas.height, ctx = canvas.getContext('2d');
@@ -143,6 +143,13 @@ export class CampusMap {
         ctx.arc(px, py, 8.5 * ratio, 0, Math.PI * 2);
         ctx.stroke();
       }
+    }
+    for (const ride of rides) {
+      const [rx, rz] = xy(ride.x, ride.z);
+      if (rx < 0 || rz < 0 || rx > w || rz > h) continue;
+      const radius = (ride.mode === 'car' ? 2.3 : 1.55) * ratio;
+      ctx.fillStyle = ride.mode === 'car' ? '#ffcc62' : ride.mode === 'scooter' ? '#ffad8a' : '#7ad5ff';
+      ctx.fillRect(rx - radius, rz - radius, radius * 2, radius * 2);
     }
     for (const { pose } of peers) {
       if (!pose) continue;

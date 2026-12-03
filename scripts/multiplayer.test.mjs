@@ -56,7 +56,7 @@ test('exchanges live poses across two clients, keeps rooms separate, and announc
     assert.notEqual(a.session, b.session);
     const [fromA, fromB, fromOther] = await Promise.all([connect(a), connect(b), connect(other)]);
     const walking = { x: 27, z: -76, yaw: 1.1, speed: 1.3, mode: 'walk' };
-    const cycling = { x: -24, z: -60, yaw: 2.5, speed: 7, mode: 'cycle' };
+    const cycling = { x: -24, z: -60, yaw: 2.5, speed: 7, mode: 'scooter', color: 0x4c9892 };
     assert.equal((await post('pose', { session: 'wrong', pose: walking })).status, 404);
     assert.equal((await post('pose', { session: a.session, pose: { ...walking, speed: 900 } })).status, 400);
     assert.equal((await post('pose', { session: a.session, pose: walking })).status, 204);

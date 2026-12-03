@@ -68,13 +68,18 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 .key-help button{padding:2px;color:inherit;font-size:inherit;border-radius:4px}
 .key-help button:hover{color:var(--yellow)}
 .key-help svg{width:12px;height:12px}
-.garage{min-width:285px}
-.mode-list{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;border-radius:13px;padding:5px}
+.garage{min-width:340px;position:relative}
+.ride-action{display:flex;align-items:center;justify-content:center;gap:8px;margin:0 auto 8px;padding:8px 10px;border-color:#ffcb5579;border-radius:10px;color:#fff0c6;font-size:.83rem;font-weight:750;min-height:37px;white-space:nowrap}
+.ride-action:hover{background:#273f47}
+.ride-action svg{width:19px;height:19px;color:var(--yellow)}
+.ride-action kbd{color:var(--yellow)}
+.mode-list{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;border-radius:13px;padding:5px}
 .mode-list button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:45px;padding:6px 9px;color:#eceadf;border-radius:8px;font-size:.87rem;font-weight:700}
 .mode-list button svg{width:19px;height:19px}
 .mode-list button:hover{background:#ece9cd19}
 .mode-list button[data-mode=walk]{--mode-color:var(--mint)}
 .mode-list button[data-mode=cycle]{--mode-color:var(--blue)}
+.mode-list button[data-mode=scooter]{--mode-color:#ffad8a}
 .mode-list button[data-mode=car]{--mode-color:var(--yellow)}
 .mode-list button svg{color:var(--mode-color)}
 .mode-list button[aria-pressed=true]{background:var(--mode-color);color:#11242a}
@@ -101,6 +106,11 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 #map-wrap{position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#313b32}
 #full-map{display:block;width:100%;height:min(55dvh,450px);cursor:pointer}
 .map-options{display:flex;gap:8px;align-items:end;margin-top:12px}
+.ride-legend{display:flex;gap:13px;margin-top:7px;font-size:.75rem;color:#d0e0e6}
+.ride-legend span{display:inline-flex;align-items:center;gap:5px}
+.ride-legend span::before{content:'';width:7px;height:7px;border-radius:2px;background:var(--blue)}
+.ride-legend span:nth-child(2)::before{background:#ffad8a}
+.ride-legend span:nth-child(3)::before{background:var(--yellow)}
 .select-wrap{flex:1;display:grid;gap:5px;min-width:0}
 .select-wrap span{color:var(--muted);font-size:.79rem}
 .select-wrap select,.select-wrap input{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 10px;background:#203c4b;min-height:41px}
@@ -141,7 +151,9 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 .loader-card p{line-height:1.5;color:#e2d9b9;margin-bottom:16px}
 @media(max-width:1050px){.key-help{gap:6px}.key-help span:nth-child(2){display:none}.compass{width:170px}.topbar{inset-inline:16px}.mission{left:16px}.hud{inset-inline:16px}}
 @media(max-width:760px){.brand-mark{width:41px;height:41px}.brand-mark svg{width:28px;height:28px}.brand h1{font-size:1.12rem}.brand p{font-size:.61rem;margin-top:3px}.topbar{inset:12px 12px auto;grid-template-columns:auto 1fr auto;gap:5px}.toolbar{gap:2px;padding:3px}.tool{min-width:31px;min-height:33px;padding:5px}.tool svg{width:17px;height:17px}.map-tool{padding:5px 7px}.map-tool span,.map-tool kbd{display:none}.compass{justify-self:center;width:min(19vw,145px)}.mission{top:65px;left:12px;width:222px;padding:10px;border-radius:12px}.mission h2{font-size:1rem}.mission p{font-size:.81rem;margin:7px 0 9px}.mission-icon{width:30px;height:30px}.mission-icon svg{width:17px;height:17px}.mission-actions{margin-top:8px}.mission-foot{font-size:.65rem}.hud{inset:auto 12px 9px;gap:6px}.garage{min-width:0}.mode-list{gap:2px;padding:3px}.mode-list button{gap:4px;padding:4px 6px;min-height:37px;font-size:.73rem}.mode-list button svg{width:16px;height:16px}.mode-list kbd,.coordinates,.key-help{display:none}.speed{width:91px;padding:8px}.speed-row strong{font-size:1.7rem}.speed-row span,.speed-meta{font-size:.54rem}.minimap{width:103px;height:68px;border-radius:9px}.mini-tag{font-size:.56rem;padding:3px}.mini-tag svg{display:none}.mini-north{top:4px;right:4px;font-size:.56rem;padding:2px}.location{font-size:.56rem;margin-top:4px}.toast{top:auto;bottom:150px}}
-@media(max-width:455px){.compass{display:none}.topbar{grid-template-columns:1fr auto}.sound-tool{display:none}.mission{width:198px}.mission p{display:none}.mission-foot{margin-top:8px}.mission-actions{gap:4px}.text-button{font-size:.69rem}.text-button svg{width:12px;height:12px}.mode-list button{min-width:46px;flex-direction:column;gap:2px}.minimap{width:76px}.mini-tag{font-size:.51rem}.map-options{flex-wrap:wrap}.select-wrap{flex-basis:100%}.panel-head,.panel-body{padding:12px}.stamp-grid{gap:5px}.stamp{padding:8px}}
+@media(max-width:455px){.compass{display:none}.topbar{grid-template-columns:1fr auto}.sound-tool{display:none}.mission{width:198px}.mission p{display:none}.mission-foot{margin-top:8px}.mission-actions{gap:4px}.text-button{font-size:.69rem}.text-button svg{width:12px;height:12px}.mode-list button{min-width:42px;flex-direction:column;gap:2px;padding-inline:2px}.speed{width:65px}.speed-row{gap:4px}.speed-row strong{font-size:1.43rem}.speed-row span,.speed-meta{font-size:.48rem}.minimap{width:66px}.mini-tag{font-size:.51rem}.map-options{flex-wrap:wrap}.select-wrap{flex-basis:100%}.panel-head,.panel-body{padding:12px}.stamp-grid{gap:5px}.stamp{padding:8px}}
 @media(pointer:coarse){.touch-controls{position:absolute;z-index:3;bottom:88px;left:12px;right:12px;display:flex;justify-content:space-between;pointer-events:none}.touch-controls>div{display:flex;gap:7px}.touch-controls button{pointer-events:auto;touch-action:none;display:grid;place-items:center;height:47px;width:47px;background:#252b25e5;border:1px solid #fff2c54d;border-radius:11px;color:#fff4d5}.touch-controls button:active{background:var(--yellow);color:var(--yellow-text)}.key-help{display:none}}
+@media(pointer:coarse){.ride-action{position:absolute;bottom:calc(100% + 55px);left:50%;transform:translateX(-50%);margin:0}.ride-action kbd{display:none}}
+@media(max-width:352px){.hud{inset-inline:6px;gap:4px}.mode-list button{min-width:39px;font-size:.65rem}.speed{width:59px}.minimap{width:57px}}
 @media(max-height:440px) and (pointer:coarse){.mission p,.mission-actions{display:none}.touch-controls{bottom:70px}.minimap{height:53px}.toast{bottom:120px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:0s!important}}

@@ -46,6 +46,8 @@ globalThis.document = {
 };
 const { Player, modes } = await import('../dist/js/player.js');
 const { World } = await import('../dist/js/scene.js');
+const { StreetFleet } = await import('../dist/js/street.js');
+const { Students } = await import('../dist/js/students.js');
 
 const find = id => campus.destinations.find(place => place.id === id);
 const home = campus.spawn({ x: -39, z: 449 }, 'car', 0);
@@ -68,7 +70,8 @@ test('keeps supplemental skatepark and crossing geometry on the campus map', () 
   const skatepark = campus.areas.find(({ props }) => props.osm_id === '1525677939');
   assert.equal(skatepark?.props.sport, 'skateboard');
   assert.equal(campus.places.find(place => place.id === '1525677939')?.name, 'Skatepark');
-  assert.ok(campus.crossings.length >= 5);
+  assert.ok(campus.crossings.length >= 6);
+  assert.ok(campus.roads.some(road => road.props.osm_id === '1541337084'));
   for (const [x, z] of campus.crossings) {
     assert.ok(campus.inside(x, z));
     const road = campus.nearest(x, z, 'car');
@@ -87,7 +90,7 @@ test('routes all championship checkpoints and starts outside the first trigger',
       assert.ok(campus.route(find(ids[i - 1]).marker, find(ids[i]).marker, 'car').length >= 2, ids[i]);
     }
   }
-  for (const mode of ['walk', 'cycle', 'car']) {
+  for (const mode of ['walk', 'cycle', 'scooter', 'car']) {
     assert.ok(campus.route(home, find('library').marker, mode).length > 1, mode);
   }
 });
@@ -106,8 +109,84 @@ test('each travel mode moves, brakes and switches to an animated avatar', () => 
     for (let frame = 0; frame < 65; frame++) player.update(.016, { brake: true }, campus);
     assert.equal(player.speed, 0);
   }
-  assert.ok(distance.get('car') > distance.get('cycle'));
+  assert.ok(distance.get('car') > distance.get('scooter'));
+  assert.ok(distance.get('scooter') > distance.get('cycle'));
   assert.ok(distance.get('cycle') > distance.get('walk'));
+});
+
+test('parked campus vehicles can be entered, parked, and picked up again', () => {
+  const scene = new THREE.Scene();
+  const fleet = new StreetFleet(scene, campus, home, 42);
+  const player = new Player(scene, fleet.startOnFoot(home));
+  assert.equal(player.mode, 'walk');
+  assert.ok(fleet.vehicles.filter(ride => ride.mode === 'scooter').length >= 10);
+  for (const place of ['LHC', 'Hostel B1', 'Dept. CSE']) {
+    assert.ok(fleet.vehicles.some(ride => ride.place === place && ride.mode === 'cycle'), place);
+  }
+
+  const car = fleet.nearby(player);
+  assert.equal(car.mode, 'car');
+  const remoteCycle = fleet.vehicles.find(ride => ride.mode === 'cycle' && ride.place === 'LHC');
+  assert.equal(fleet.board(remoteCycle, player), false);
+  assert.equal(fleet.board(car, player), true);
+  assert.equal(player.mode, 'car');
+  player.speed = 7;
+  assert.equal(fleet.exit(player), false);
+  player.speed = 0;
+  assert.equal(fleet.exit(player), true);
+  assert.equal(player.mode, 'walk');
+  assert.equal(fleet.nearby(player), car);
+  assert.equal(fleet.board(car, player), true);
+  assert.equal(player.mode, 'car');
+  assert.equal(fleet.exit(player), true);
+
+  for (const mode of ['cycle', 'scooter']) {
+    const ride = fleet.vehicles.find(entry => entry.mode === mode && entry.place === 'LHC');
+    assert.ok(ride);
+    player.moveTo(fleet.findExit(ride));
+    assert.equal(fleet.board(ride, player), true);
+    assert.equal(player.mode, mode);
+    fleet.update(player);
+    assert.equal(fleet.exit(player), true);
+  }
+});
+
+test('walking follows the camera and vehicle steering responds to motion and speed', () => {
+  const flat = { surface: () => ({ name: 'ROAD' }), inside: () => true, blocked: () => false };
+  const player = new Player(new THREE.Scene(), { x: 0, z: 0, yaw: 0 });
+  for (let i = 0; i < 30; i++) player.update(.02, { right: true, walkHeading: 0 }, flat);
+  assert.ok(player.x > .6);
+  assert.ok(Math.abs(player.z) < .001);
+  for (const mode of ['cycle', 'scooter', 'car']) {
+    player.setMode(mode);
+    player.moveTo({ x: 0, z: 0, yaw: 0 });
+    player.update(.016, { right: true }, flat);
+    assert.equal(player.yaw, 0);
+    for (let i = 0; i < 48; i++) player.update(.02, { right: true, forward: true }, flat);
+    assert.ok(player.yaw > .18);
+    const before = player.speed;
+    player.update(.02, { back: true }, flat);
+    assert.ok(player.speed > 0 && player.speed < before);
+    for (let i = 0; i < 65; i++) player.update(.02, { back: true }, flat);
+    assert.ok(player.speed < 0);
+  }
+});
+
+test('adult student groups occupy campus routes and night-only pairs appear after dark', () => {
+  const scene = new THREE.Scene();
+  const students = new Students(scene, campus, home, 42);
+  assert.ok(students.groups.some(group => group.behavior === 'class' && group.length > 100));
+  assert.ok(students.groups.some(group => group.behavior === 'tea'));
+  assert.ok(students.groups.some(group => group.behavior === 'play'));
+  const couple = students.groups.find(group => group.nightOnly);
+  assert.ok(couple);
+  students.update(.016, couple.point, false);
+  assert.ok(!students.active.includes(couple));
+  students.update(.016, couple.point, true);
+  assert.ok(students.active.includes(couple));
+  assert.ok(couple.members.every(member => member.mesh?.node.visible));
+  students.update(.016, couple.point, false);
+  assert.ok(couple.members.every(member => !member.mesh.node.visible));
 });
 
 test('solid footprints stop the player and keep walkway access', () => {
@@ -132,6 +211,8 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
   const marker = find('brain').marker;
   world.setMarker(marker);
   assert.equal(world.setLight(2), 'Blue hour');
+  assert.equal(world.setLight(3), 'Night');
+  assert.equal(world.night, true);
   world.draw(player, { type: 'chase', orbit: 0, pitch: 0 }, 1, .016, true);
   assert.equal(world.renderer.frames, 1);
   assert.ok(world.scene.getObjectByName('Brain Tree'));
