@@ -178,11 +178,15 @@ function strip(points, width, y, closed = false) {
 }
 
 function pavement(campus, batches, texture) {
-  const asphalt = paint(0x34444d, { map: texture, side: T.DoubleSide });
-  const paving = paint(0xba805d, { map: texture, side: T.DoubleSide });
-  const track = paint(0xb67e48, { map: texture, side: T.DoubleSide });
-  const verge = paint(0xc59b73, { map: texture, side: T.DoubleSide });
-  const marking = paint(0xffdf92, { side: T.DoubleSide });
+  // Bias the shallow surface layers apart in the depth buffer at chase-camera angles.
+  const pavementMaterial = (color, depth) => paint(color, {
+    map: texture, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -depth, polygonOffsetUnits: -depth
+  });
+  const asphalt = pavementMaterial(0x34444d, 4);
+  const paving = pavementMaterial(0xba805d, 4);
+  const track = pavementMaterial(0xb67e48, 4);
+  const verge = pavementMaterial(0xc59b73, 2);
+  const marking = pavementMaterial(0xffdf92, 6);
   for (const road of campus.roads) {
     const { points, width, closed, path, type } = road;
     const [x0, z0] = points[Math.floor(points.length / 2)];
@@ -334,7 +338,9 @@ function sportsSurfaceDetails(campus, batches) {
 }
 
 function crossingSurfaces(campus, batches) {
-  const stone = paint(0xe2bd91, { side: T.DoubleSide });
+  const stone = paint(0xe2bd91, {
+    side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6
+  });
   for (const [x, z] of campus.crossings) {
     const match = campus.nearest(x, z, 'car');
     if (!match || match.d > match.segment.road.width / 2 + 2) continue;
