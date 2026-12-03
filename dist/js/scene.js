@@ -1,4 +1,4 @@
-import { closestOnSegment, extent, pointInPolygon, project } from './geo.js';
+import { clamp, closestOnSegment, extent, pointInPolygon, project, turnTo } from './geo.js';
 
 const T = globalThis.THREE;
 const paint = (color, options = {}) => new T.MeshStandardMaterial({ color, roughness: .94, ...options });
@@ -599,6 +599,8 @@ export class World {
     this.cameraTarget = new T.Vector3();
     this.look = new T.Vector3();
     this.temp = new T.Vector3();
+    this.chaseYaw = null;
+    this.baseFov = 60;
     this.setLight(0);
     this.resize();
   }
@@ -608,7 +610,8 @@ export class World {
     const width = canvas.clientWidth, height = canvas.clientHeight;
     if (!width || !height) return;
     this.camera.aspect = width / height;
-    this.camera.fov = width / height < 1 ? 67 : 60;
+    this.baseFov = width / height < 1 ? 67 : 60;
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
   }
@@ -637,14 +640,22 @@ export class World {
 
   draw(player, view, time, dt, now = false) {
     const { x, z, yaw, speed, mode } = player;
-    const cameraYaw = (mode === 'walk' ? view.walkYaw ?? yaw : yaw) + view.orbit;
-    const fx = Math.sin(cameraYaw), fz = -Math.cos(cameraYaw);
     const first = view.type === 'first';
     const scenic = view.type === 'scenic';
+    if (now || this.chaseYaw === null || mode === 'walk' || first || scenic) {
+      this.chaseYaw = mode === 'walk' ? (view.walkYaw ?? yaw) : yaw;
+    } else {
+      const followRate = speed >= -.4 ? 2.6 + Math.min(3.8, Math.abs(speed) * .17) : 1.4;
+      this.chaseYaw += turnTo(this.chaseYaw, yaw) * (1 - Math.exp(-dt * followRate));
+    }
+    const cameraYaw = this.chaseYaw + (view.orbit || 0);
+    const fx = Math.sin(cameraYaw), fz = -Math.cos(cameraYaw);
     const chaseSpeed = !first && !scenic && mode !== 'walk' ? Math.abs(speed) : 0;
-    const gap = first ? 0 : scenic ? 31 : (mode === 'car' ? 8.0 : mode === 'walk' ? 5.4 : 6.3)
-      + Math.min(2.4, chaseSpeed * .112);
-    const height = first ? mode === 'car' ? 1.90 : 1.76 : scenic ? 19 : mode === 'car' ? 4.0 : 3.0;
+    const targetFov = (this.baseFov || 60) + (first || scenic ? 0 : Math.min(7.5, chaseSpeed * .28));
+    if (Math.abs(this.camera.fov - targetFov) > .05) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
     this.headlight.intensity = this.night && mode !== 'walk' ? mode === 'car' ? 4.1 : mode === 'scooter' ? 2.9 : 1.4 : 0;
     if (this.headlight.intensity) {
       const frontX = Math.sin(yaw), frontZ = -Math.cos(yaw);
@@ -662,18 +673,55 @@ export class World {
         this.pool.intensity = 3.25;
       }
     }
-    let cx = x - fx * gap, cz = z - fz * gap;
-    const cy = first ? height : height + view.pitch + Math.min(1.10, chaseSpeed * .047);
-    if (!first && !scenic && this.campus.blocked(cx, cz, .25)) {
-      cx = x - fx * gap * .28;
-      cz = z - fz * gap * .28;
+    const pitchOffset = view.pitch || 0;
+    let cx, cy, cz, targetX, targetY, targetZ;
+    if (first) {
+      const eyeY = mode === 'car' ? 1.85 : 1.72;
+      const lookPitch = clamp(pitchOffset, -.65, .65);
+      cx = x;
+      cy = eyeY;
+      cz = z;
+      targetX = x + fx * 15 * Math.cos(lookPitch);
+      targetY = eyeY - Math.sin(lookPitch) * 15;
+      targetZ = z + fz * 15 * Math.cos(lookPitch);
+    } else if (scenic) {
+      const gap = 31;
+      cx = x - fx * gap;
+      cz = z - fz * gap;
+      cy = 19 + clamp(pitchOffset * 12, -5, 10);
+      targetX = x + fx * 10;
+      targetY = 2.1;
+      targetZ = z + fz * 10;
+    } else {
+      const baseGap = mode === 'car' ? 6.6 : mode === 'walk' ? 4.2 : mode === 'scooter' ? 5.1 : 4.9;
+      const pull = mode === 'walk' ? (Math.abs(speed) > 4.2 ? .55 : 0) : Math.min(2.2, chaseSpeed * .085);
+      const gap = baseGap + pull;
+      const focusY = mode === 'car' ? 1.62 : mode === 'walk' ? 1.52 : 1.48;
+      const baseElevation = mode === 'walk' ? .18 : .17;
+      const elevation = clamp(baseElevation + pitchOffset, -.08, .64);
+      const horiz = gap * Math.cos(elevation);
+      let scale = 1;
+      cx = x - fx * horiz;
+      cz = z - fz * horiz;
+      if (this.campus.blocked(cx, cz, .28)) {
+        for (const candidate of [.78, .58, .42, .28]) {
+          const tx = x - fx * horiz * candidate, tz = z - fz * horiz * candidate;
+          cx = tx;
+          cz = tz;
+          scale = candidate;
+          if (!this.campus.blocked(tx, tz, .28)) break;
+        }
+      }
+      cy = Math.max(.55, focusY + gap * scale * Math.sin(elevation));
+      const ahead = mode === 'car' ? 2.6 + Math.min(2.0, chaseSpeed * .08) : mode === 'walk' ? 1.2 : 1.8 + Math.min(1.4, chaseSpeed * .06);
+      targetX = x + fx * ahead;
+      targetY = focusY;
+      targetZ = z + fz * ahead;
     }
-    const blend = now ? 1 : 1 - Math.exp(-dt * 7.5);
+    const blend = now ? 1 : 1 - Math.exp(-dt * (scenic ? 7.5 : 14));
     this.temp.set(cx, cy, cz);
     this.camera.position.lerp(this.temp, blend);
-    const ahead = first ? 15 : scenic ? 12 : 17 + Math.min(6, chaseSpeed * .23);
-    const targetHeight = first ? cy - view.pitch * 1.65 : scenic ? 2.1 : 1.8;
-    this.temp.set(x + fx * ahead, targetHeight, z + fz * ahead);
+    this.temp.set(targetX, targetY, targetZ);
     this.cameraTarget.lerp(this.temp, blend);
     this.camera.lookAt(this.cameraTarget);
     this.sky.position.copy(this.camera.position);

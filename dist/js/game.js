@@ -143,7 +143,7 @@ async function start() {
   const panel = $('panel');
   const held = new Set();
   const touches = new Map();
-  const view = { type: 'chase', orbit: 0, pitch: 0, walkYaw: player.yaw, lastLook: -Infinity };
+  const view = { type: 'chase', orbit: 0, pitch: 0, targetOrbit: 0, targetPitch: 0, walkYaw: player.yaw, lastLook: -Infinity };
   const UI = {
     speed: $('speed'), speedBar: $('speed-meter'), surface: $('surface'), distanceDriven: $('distance-driven'),
     kicker: $('objective-kicker'), title: $('objective-title'), detail: $('objective-body'),
@@ -223,18 +223,24 @@ async function start() {
     UI.stamp.textContent = trial ? displayTime(trial.time) : save.stamps.size + ' / ' + campus.destinations.length + ' STAMPS';
   }
 
+  function resetLook(snap = true) {
+    view.targetOrbit = view.targetPitch = 0;
+    if (snap) view.orbit = view.pitch = 0;
+    view.walkYaw = player.yaw;
+  }
+
   function afterVehicleChange() {
     resetInput();
     rideTarget = null;
-    view.orbit = view.pitch = 0;
-    view.walkYaw = player.yaw;
-    player.hideAvatar(view.type === 'first');
+    const first = view.type === 'first';
+    resetLook(first);
+    player.hideAvatar(first);
     for (const button of document.querySelectorAll('[data-mode]')) {
       button.setAttribute('aria-pressed', String(button.dataset.mode === player.mode));
     }
     fleet.update(player);
     selectTarget();
-    forceCamera = true;
+    forceCamera = first;
     updateRidePrompt();
   }
 
@@ -331,8 +337,7 @@ async function start() {
     const marker = place.marker || campus.placeDestination(place, player.mode).marker;
     const direction = heading(place.x - marker.x, place.z - marker.z);
     player.moveTo(fleet.spawnClear(marker, player.mode, direction));
-    view.orbit = view.pitch = 0;
-    view.walkYaw = player.yaw;
+    resetLook(true);
     forceCamera = true;
     redrawMaps();
     refreshRoute();
@@ -347,8 +352,7 @@ async function start() {
     const second = points.get(course.checkpoints[1]);
     fleet.trialCar(player, campus.trialSpawn(first.marker, second.marker));
     afterVehicleChange();
-    view.orbit = view.pitch = 0;
-    view.walkYaw = player.yaw;
+    resetLook(true);
     forceCamera = true;
     panel.close();
     selectTarget();
@@ -378,8 +382,7 @@ async function start() {
   function camera() {
     const types = ['chase', 'first', 'scenic'];
     view.type = types[(types.indexOf(view.type) + 1) % types.length];
-    view.orbit = view.pitch = 0;
-    view.walkYaw = player.yaw;
+    resetLook(true);
     player.hideAvatar(view.type === 'first');
     forceCamera = true;
     say({ chase: 'Chase camera', first: 'First-person camera', scenic: 'Scenic camera' }[view.type]);
@@ -580,6 +583,23 @@ async function start() {
     const paused = panel.open || document.hidden;
     if (!paused) {
       const input = inputState();
+      const motionInput = Number(!!input.forward) - Number(!!input.back);
+      const steerInput = Number(!!input.right) - Number(!!input.left);
+      const lookIdle = time - view.lastLook;
+      if (view.type === 'chase') {
+        if (player.mode === 'walk') {
+          if (!drag && lookIdle > 450 && steerInput !== 0 && motionInput >= 0) {
+            view.walkYaw += steerInput * (motionInput > 0 ? .95 : .48) * dt;
+          }
+        } else if (Math.abs(player.speed) > 1.2 && !drag && lookIdle > 1050) {
+          const ease = Math.exp(-dt * (player.speed > 0 ? 2.15 : .95));
+          view.targetOrbit = turnTo(0, view.targetOrbit) * ease;
+          view.targetPitch *= ease;
+        }
+      }
+      const lookBlend = forceCamera ? 1 : 1 - Math.exp(-dt * 11);
+      view.orbit = turnTo(0, view.orbit + turnTo(view.orbit, view.targetOrbit) * lookBlend);
+      view.pitch += (view.targetPitch - view.pitch) * lookBlend;
       input.walkHeading = view.walkYaw + view.orbit;
       const steps = Math.max(1, Math.ceil(dt / .023));
       for (let step = 0; step < steps; step++) player.update(dt / steps, input, campus);
@@ -592,12 +612,6 @@ async function start() {
       network.tick(time, dt, player);
       fleet.update(player);
       students.update(dt, player, world.night);
-      if (view.type === 'chase' && player.mode !== 'walk' && Math.abs(player.speed) > 1.15 &&
-        !drag && time - view.lastLook > 800) {
-        const ease = Math.exp(-dt * 3.15);
-        view.orbit = turnTo(0, view.orbit) * ease;
-        view.pitch *= ease;
-      }
       world.draw(player, view, time / 1000, dt, forceCamera);
       forceCamera = false;
       updateMarker();
@@ -749,11 +763,21 @@ async function start() {
     if (mouse) hover = next;
     else drag = next;
     if (!from || panel.open) return;
-    const dx = next.x - from.x, dy = next.y - from.y;
-    if (!dx && !dy) return;
-    view.orbit += dx * (mouse ? .0048 : -.0062);
-    view.pitch = clamp(view.pitch + dy * .023, view.type === 'first' ? -8 : -1.4, view.type === 'first' ? 8 : 9);
-    view.lastLook = performance.now();
+    const rawDx = next.x - from.x, rawDy = next.y - from.y;
+    if (!rawDx && !rawDy) return;
+    const dx = clamp(rawDx, -90, 90), dy = clamp(rawDy, -90, 90);
+    const dist = Math.hypot(dx, dy);
+    const minPitch = view.type === 'first' ? -.60 : -.27;
+    const maxPitch = view.type === 'first' ? .60 : .45;
+    if (mouse) {
+      const pace = 1 + Math.min(.75, Math.max(0, dist - 7) * .025);
+      view.targetOrbit = turnTo(0, view.targetOrbit + dx * .0016 * pace);
+      view.targetPitch = clamp(view.targetPitch + dy * .0012 * pace, minPitch, maxPitch);
+    } else {
+      view.targetOrbit = turnTo(0, view.targetOrbit - dx * .0038);
+      view.targetPitch = clamp(view.targetPitch - dy * .0028, minPitch, maxPitch);
+    }
+    if (dist >= 2.2 || !mouse) view.lastLook = performance.now();
   };
   function endDrag(event) {
     if (drag?.id === event.pointerId) drag = null;
@@ -790,7 +814,7 @@ async function start() {
       Digit3: () => chooseTransport('scooter'), Digit4: () => chooseTransport('car'),
       KeyM: () => openPanel('map'), KeyG: () => openPanel('online'), KeyH: () => openPanel('help'),
       KeyC: camera, KeyT: changeLight, KeyR: recover,
-      Escape: () => { view.orbit = view.pitch = 0; view.walkYaw = player.yaw; }
+      Escape: () => resetLook(false)
     };
     if (actions[code]) { actions[code](); event.preventDefault(); }
   });

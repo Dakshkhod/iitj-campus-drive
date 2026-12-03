@@ -112,6 +112,7 @@ test('each travel mode moves, brakes and switches to an animated avatar', () => 
   assert.ok(distance.get('car') > distance.get('scooter'));
   assert.ok(distance.get('scooter') > distance.get('cycle'));
   assert.ok(distance.get('cycle') > distance.get('walk'));
+  assert.ok(modes.walk.speed >= 3.2 && modes.cycle.speed >= 11 && modes.scooter.speed >= 18 && modes.car.speed >= 23);
 });
 
 test('parked campus vehicles can be entered, parked, and picked up again', () => {
@@ -217,4 +218,13 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
   assert.equal(world.renderer.frames, 1);
   assert.ok(world.scene.getObjectByName('Brain Tree'));
   assert.ok(world.screenPosition(marker.x, 5, marker.z));
+
+  player.setMode('scooter');
+  player.moveTo(home);
+  player.speed = 18;
+  player.yaw = home.yaw + .75;
+  const startFov = world.camera.fov;
+  for (let frame = 0; frame < 12; frame++) world.draw(player, { type: 'chase', orbit: 0, pitch: 0 }, 1 + frame * .016, .016);
+  assert.ok(world.chaseYaw > home.yaw && world.chaseYaw < player.yaw);
+  assert.ok(world.camera.fov > startFov);
 });

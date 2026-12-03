@@ -2,10 +2,10 @@ import { clamp, turnTo } from './geo.js';
 
 const T = globalThis.THREE;
 export const modes = {
-  walk: { speed: 1.92, boost: 4.3, reverse: 1.3, accel: 10, brake: 13, drag: 10, radius: .32, name: 'On foot' },
-  cycle: { speed: 7.8, boost: 10.4, reverse: 1.55, accel: 3.5, brake: 8.5, drag: 1.25, radius: .38, base: 1.24, steering: .57, grip: 8, wheel: .347, name: 'Cycle' },
-  scooter: { speed: 14.2, boost: 16.4, reverse: 1.65, accel: 4.9, brake: 10.8, drag: 1.65, radius: .42, base: 1.28, steering: .56, grip: 7.5, wheel: .265, name: 'Scooter' },
-  car: { speed: 20.8, boost: 23.5, reverse: 4.3, accel: 6.3, brake: 13.1, drag: 1.75, radius: 1.0, base: 2.49, steering: .65, grip: 5.6, wheel: .415, name: 'Car' }
+  walk: { speed: 3.4, boost: 6.4, reverse: 2.2, accel: 13, brake: 16, drag: 12, radius: .32, name: 'On foot' },
+  cycle: { speed: 11.4, boost: 14.8, reverse: 2.2, accel: 7.6, brake: 11.5, drag: 1.5, radius: .38, base: 1.24, steering: .57, grip: 8, wheel: .347, name: 'Cycle' },
+  scooter: { speed: 19.2, boost: 22.5, reverse: 2.5, accel: 9.8, brake: 14.0, drag: 1.7, radius: .42, base: 1.28, steering: .56, grip: 7.5, wheel: .265, name: 'Scooter' },
+  car: { speed: 23.6, boost: 27.2, reverse: 5.2, accel: 11.6, brake: 16.0, drag: 1.85, radius: 1.0, base: 2.49, steering: .65, grip: 5.6, wheel: .415, name: 'Car' }
 };
 
 const material = (color, roughness = .78, metalness = .04) => new T.MeshStandardMaterial({ color, roughness, metalness });
@@ -325,6 +325,7 @@ export class Player {
     this.root.add(this.shadow);
     scene.add(this.root);
     this.phase = 0;
+    this.stride = 0;
     this.travel = 0;
     this.hit = 0;
     this.setMode(spawn.mode || 'walk');
@@ -346,6 +347,7 @@ export class Player {
     this.yaw = point.yaw;
     this.walkDirection = point.yaw;
     this.speed = this.steer = this.slip = 0;
+    this.stride = 0;
     this.sync(0, 0, false);
   }
 
@@ -374,7 +376,8 @@ export class Player {
     } else {
       this.steer += (steer - this.steer) * (1 - Math.exp(-dt * (this.mode === 'car' ? 8.2 : 11)));
       const grip = config.grip * (surface === 'DESERT' ? .72 : 1);
-      const angle = this.steer * config.steering / (1 + size * size * .029);
+      const speedSteerDrop = this.mode === 'car' ? .014 : .017;
+      const angle = this.steer * config.steering / (1 + size * size * speedSteerDrop);
       const rotation = clamp(this.speed / config.base * Math.tan(angle), -1.72, 1.72);
       this.yaw += rotation * dt * (input.brake && this.mode === 'car' ? 1.13 : 1);
       const lateral = -rotation * size * (input.brake && this.mode === 'car' ? .10 : .035);
@@ -416,6 +419,7 @@ export class Player {
       this.travel += moved;
     }
     this.phase += moved * (this.speed < 0 ? -1 : 1);
+    if (onFoot && moved > 0) this.stride += dt * (4.2 + Math.abs(this.speed) * 1.15);
     this.sync(onFoot ? steer : this.steer, moved, input.brake || directionChange);
   }
 
@@ -436,7 +440,7 @@ export class Player {
       asset.body.rotation.z = steer * Math.min(.19, Math.abs(this.speed) * .025);
       asset.rider.arms.forEach(arm => { arm.rotation.x = -.9; });
       asset.rider.legs.forEach(({ leg, knee }, i) => {
-        const cycle = Math.sin(this.phase * 2.1 + i * Math.PI);
+        const cycle = Math.sin(this.phase * 1.4 + i * Math.PI);
         leg.rotation.x = -.48 + cycle * .34;
         knee.rotation.x = .72 - cycle * .29;
       });
@@ -449,7 +453,7 @@ export class Player {
         knee.rotation.x = 1.25;
       });
     }
-    if (this.mode === 'walk') animateStudent(asset, this.phase * 5.7, moved ? Math.abs(this.speed) : 0);
+    if (this.mode === 'walk') animateStudent(asset, this.stride, moved ? Math.abs(this.speed) : 0);
   }
 
   followPose(pose, dt) {
@@ -461,7 +465,10 @@ export class Player {
     this.z += (pose.z - oldZ) * alpha;
     this.yaw += turnTo(this.yaw, pose.yaw) * alpha;
     this.speed = pose.speed;
-    if (travel < 50) this.phase += travel * alpha * Math.sign(this.speed);
+    if (travel < 50) {
+      this.phase += travel * alpha * Math.sign(this.speed);
+      if (this.mode === 'walk' && travel * alpha > .008) this.stride += dt * (4.2 + Math.abs(this.speed) * 1.15);
+    }
     this.sync(0, travel * alpha > .008, null);
   }
 
