@@ -1,5 +1,5 @@
 import { heading, turnTo } from './geo.js';
-import { animateStudent, makeStudent } from './player.js';
+import { animateStudent, makeStudent, randomProfile } from './player.js';
 import { parkCenter, placePoint, roadsidePosition, seededRandom, standClear } from './street.js';
 
 const T = globalThis.THREE;
@@ -34,14 +34,11 @@ const hangouts = [
   ['G6 Ground', 'play', 3], ['B5 Ground', 'play', 3], ['Pronite Ground', 'play', 4]
 ];
 
-function profile(random, varied = false) {
-  const longHair = varied ? random() < .60 : random() < .47;
-  return {
-    top: pick(tops, random), pants: pick(trousers, random), skin: pick(skin, random),
-    backpack: random() < .76 ? pick(bags, random) : false, narrow: longHair,
-    style: longHair ? pick(['ponytail', 'bun'], random) : 'short',
-    height: longHair ? .91 + random() * .111 : .97 + random() * .12
-  };
+function profile(random, gender = null, behavior = 'class') {
+  const chosen = randomProfile(gender || (random() < .48 ? 'girl' : 'boy'), random);
+  if (behavior === 'pair' || behavior === 'play') chosen.backpack = false;
+  if (behavior === 'play' && chosen.outfit === 'kurti') chosen.outfit = 'tee';
+  return chosen;
 }
 
 function routeLength(points) {
@@ -117,7 +114,7 @@ export class Students {
 
   people(count, behavior) {
     return Array.from({ length: count }, (_, i) => ({
-      profile: profile(this.random, behavior === 'pair' ? i === 1 : false),
+      profile: profile(this.random, behavior === 'pair' ? (i % 2 === 0 ? 'boy' : 'girl') : null, behavior),
       phase: this.random() * 7, index: i, yaw: null, visible: false, mesh: null
     }));
   }

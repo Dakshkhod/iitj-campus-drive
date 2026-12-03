@@ -18,8 +18,8 @@ test('exchanges live poses across two clients, keeps rooms separate, and announc
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data), signal: scope
   });
-  const join = async (room, name) => {
-    const response = await post('join', { room, name });
+  const join = async (room, name, profile) => {
+    const response = await post('join', profile ? { room, name, profile } : { room, name });
     assert.equal(response.status, 200);
     return response.json();
   };
@@ -28,7 +28,7 @@ test('exchanges live poses across two clients, keeps rooms separate, and announc
     assert.match(response.headers.get('content-type'), /text\/event-stream/);
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffer = '';
-    return async predicate => {
+    return async (predicate, expectedEvent = 'players') => {
       while (!scope.aborted) {
         const delimiter = buffer.indexOf('\n\n');
         if (delimiter < 0) {
@@ -39,10 +39,13 @@ test('exchanges live poses across two clients, keeps rooms separate, and announc
         }
         const message = buffer.slice(0, delimiter);
         buffer = buffer.slice(delimiter + 2);
-        const payload = message.split('\n').find(line => line.startsWith('data: '));
-        if (payload) {
-          const players = JSON.parse(payload.slice(6));
-          if (predicate(players)) return players;
+        const lines = message.split('\n');
+        const evtLine = lines.find(line => line.startsWith('event: '));
+        const eventType = evtLine ? evtLine.slice(7).trim() : 'message';
+        const payload = lines.find(line => line.startsWith('data: '));
+        if (payload && eventType === expectedEvent) {
+          const data = JSON.parse(payload.slice(6));
+          if (predicate(data)) return data;
         }
       }
       throw new Error('The expected room state did not arrive.');
@@ -50,9 +53,11 @@ test('exchanges live poses across two clients, keeps rooms separate, and announc
   };
 
   try {
-    const [a, b, other] = await Promise.all([join('campus', 'Asha'), join('campus', 'Sam'), join('another', 'Guest')]);
+    const girlLook = { gender: 'girl', outfit: 'hoodie', hairStyle: 'waves', eyewear: 'shades', top: 0xd85f79 };
+    const [a, b, other] = await Promise.all([join('campus', 'Asha', girlLook), join('campus', 'Sam'), join('another', 'Guest')]);
     assert.equal(a.room, 'CAMPUS');
     assert.equal(a.inviteBase, 'http://192.168.1.23:4173');
+    assert.equal(a.profile.gender, 'girl');
     assert.notEqual(a.session, b.session);
     const [fromA, fromB, fromOther] = await Promise.all([connect(a), connect(b), connect(other)]);
     const walking = { x: 27, z: -76, yaw: 1.1, speed: 1.3, mode: 'walk' };
@@ -68,8 +73,20 @@ test('exchanges live poses across two clients, keeps rooms separate, and announc
     ]);
     assert.deepEqual(heardA.find(player => player.id === b.id).pose, cycling);
     assert.deepEqual(heardB.find(player => player.id === a.id).pose, walking);
+    assert.deepEqual(heardB.find(player => player.id === a.id).profile, girlLook);
     assert.deepEqual(isolated.map(player => player.id), [other.id]);
     assert.ok(heardA.every(player => !Object.hasOwn(player, 'session')));
+
+    assert.equal((await post('chat', { session: a.session, text: '   ' })).status, 400);
+    assert.equal((await post('chat', { session: a.session, text: 'Meet at LHC!' })).status, 204);
+    const chatAtB = await fromB(msg => msg.text === 'Meet at LHC!' && msg.senderId === a.id, 'chat');
+    assert.equal(chatAtB.senderName, 'Asha');
+
+    assert.equal((await post('interact', { session: a.session, targetId: b.id, kind: 'bad-kind' })).status, 400);
+    assert.equal((await post('interact', { session: a.session, targetId: b.id, kind: 'highfive' })).status, 204);
+    const hiAtB = await fromB(evt => evt.kind === 'highfive' && evt.fromId === a.id, 'interaction');
+    assert.equal(hiAtB.targetId, b.id);
+
     assert.equal((await post('leave', { session: b.session })).status, 204);
     assert.deepEqual((await fromA(players => players.length === 1)).map(player => player.id), [a.id]);
   } finally {

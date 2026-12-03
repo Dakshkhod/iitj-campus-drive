@@ -44,7 +44,7 @@ globalThis.document = {
     })
   })
 };
-const { Player, modes } = await import('../dist/js/player.js');
+const { Player, modes, defaultProfile, characterOptions } = await import('../dist/js/player.js');
 const { World } = await import('../dist/js/scene.js');
 const { StreetFleet } = await import('../dist/js/street.js');
 const { Students } = await import('../dist/js/students.js');
@@ -227,4 +227,14 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
   for (let frame = 0; frame < 12; frame++) world.draw(player, { type: 'chase', orbit: 0, pitch: 0 }, 1 + frame * .016, .016);
   assert.ok(world.chaseYaw > home.yaw && world.chaseYaw < player.yaw);
   assert.ok(world.camera.fov > startFov);
+
+  const girlProfile = { ...defaultProfile('girl'), outfit: 'kurti', hairStyle: 'braids', eyewear: 'shades' };
+  player.setMode('walk');
+  player.setProfile(girlProfile);
+  assert.equal(player.profile.gender, 'girl');
+  assert.equal(player.profile.hairStyle, 'braids');
+  player.setEmote('dance');
+  player.update(.016, {}, campus);
+  world.drawPreview(player, .3, 1);
+  assert.ok(characterOptions.boyHair.includes('quiff') && characterOptions.girlHair.includes('waves'));
 });

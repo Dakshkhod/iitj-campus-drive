@@ -1,3 +1,5 @@
+const T = globalThis.THREE;
+
 async function post(path, body, keepalive = false) {
   const result = await fetch('multiplayer/' + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive
@@ -12,53 +14,129 @@ async function post(path, body, keepalive = false) {
 }
 
 function nameplate(name) {
-  const T = globalThis.THREE;
   const canvas = document.createElement('canvas');
   canvas.width = 384;
-  canvas.height = 80;
+  canvas.height = 76;
   const context = canvas.getContext('2d');
-  context.fillStyle = '#202e2bef';
-  context.fillRect(0, 0, 384, 80);
+  context.font = '700 32px Inter, sans-serif';
+  const pillW = Math.max(106, Math.min(360, context.measureText(name).width + 44));
+  const pillX = (384 - pillW) / 2;
+  context.fillStyle = 'rgba(14, 29, 36, .92)';
   context.strokeStyle = '#8beacb';
   context.lineWidth = 4;
-  context.strokeRect(2, 2, 380, 76);
-  context.fillStyle = '#dafff1';
-  context.font = '600 35px Inter, sans-serif';
+  context.beginPath();
+  context.roundRect?.(pillX, 10, pillW, 56, 16);
+  if (!context.roundRect) context.rect(pillX, 10, pillW, 56);
+  context.fill();
+  context.stroke();
+  context.fillStyle = '#e7fff5';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText(name, 192, 41, 356);
+  context.fillText(name, 192, 39, pillW - 22);
   const texture = new T.CanvasTexture(canvas);
   texture.encoding = T.sRGBEncoding;
   const sprite = new T.Sprite(new T.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }));
-  sprite.position.y = 3.0;
-  sprite.scale.set(4.15, .86, 1);
+  sprite.position.y = 2.18;
+  sprite.scale.set(1.55, .31, 1);
   return sprite;
 }
 
+export function createBubbleSprite(text) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 112;
+  const ctx = canvas.getContext('2d');
+  ctx.font = '700 28px Inter, sans-serif';
+  const boxW = Math.max(136, Math.min(486, ctx.measureText(text).width + 52));
+  const boxX = (512 - boxW) / 2;
+  ctx.fillStyle = 'rgba(255, 250, 236, .96)';
+  ctx.strokeStyle = '#ffca56';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.roundRect?.(boxX, 10, boxW, 72, 22);
+  if (!ctx.roundRect) ctx.rect(boxX, 10, boxW, 72);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(242, 82);
+  ctx.lineTo(256, 102);
+  ctx.lineTo(270, 82);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#14222b';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 256, 47, boxW - 30);
+  const texture = new T.CanvasTexture(canvas);
+  texture.encoding = T.sRGBEncoding;
+  const sprite = new T.Sprite(new T.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }));
+  sprite.position.y = 2.62;
+  sprite.scale.set(2.05, .45, 1);
+  return sprite;
+}
+
+function disposeSprite(sprite) {
+  if (!sprite) return;
+  sprite.material.map.dispose();
+  sprite.material.dispose();
+  sprite.removeFromParent();
+}
+
+export function seatOffset(hostPose, seat) {
+  const sin = Math.sin(hostPose.yaw), cos = Math.cos(hostPose.yaw);
+  if (seat === 'pillion' || hostPose.mode === 'scooter') {
+    return { x: hostPose.x - sin * .50, z: hostPose.z + cos * .50, yaw: hostPose.yaw, gesture: 'pillion' };
+  }
+  return {
+    x: hostPose.x + cos * .44 - sin * .06,
+    z: hostPose.z + sin * .44 + cos * .06,
+    yaw: hostPose.yaw,
+    gesture: 'car-seat'
+  };
+}
+
 export class Multiplayer {
-  constructor(scene, Player, onChange) {
+  constructor(scene, Player, onChange, handlers = {}) {
     this.scene = scene;
     this.Player = Player;
     this.onChange = onChange;
+    this.onChat = handlers.onChat || (() => {});
+    this.onInteraction = handlers.onInteraction || (() => {});
     this.peers = new Map();
     this.session = null;
     this.source = null;
+    this.channel = null;
+    this.localPeers = new Map();
     this.status = 'offline';
+    this.transport = 'lan';
     this.lastSend = -Infinity;
     this.pending = false;
     this.joinAttempt = 0;
     this.serial = 0;
+    this.profileDirty = false;
   }
 
-  async join(room, name) {
+  async join(room, name, profile = null, transport = 'lan') {
     if (this.status === 'joining') return;
     this.leave(false);
     this.status = 'joining';
-    this.profile = { room, name };
+    this.transport = transport;
+    this.joinMeta = { room, name, profile };
     this.onChange();
     const attempt = ++this.joinAttempt;
+    if (transport === 'local') {
+      const code = String(room || 'CAMPUS').trim().toUpperCase();
+      const id = 'tab-' + Math.random().toString(36).slice(2, 10);
+      this.session = { id, session: id, room: code, name: name || 'Explorer', profile, inviteBase: null };
+      this.channel = new BroadcastChannel('iitj-campus-drive:' + code);
+      this.channel.onmessage = ({ data }) => this.handleLocalMessage(data);
+      this.status = 'online';
+      this.channel.postMessage({ type: 'hello', id, name: this.session.name, profile });
+      this.onChange();
+      return;
+    }
     try {
-      const session = await post('join', this.profile);
+      const session = await post('join', this.joinMeta);
       if (attempt !== this.joinAttempt) {
         post('leave', { session: session.session }, true).catch(() => {});
         return;
@@ -74,11 +152,75 @@ export class Multiplayer {
         this.onChange();
       };
       this.source.addEventListener('players', event => this.setPeers(JSON.parse(event.data)));
+      this.source.addEventListener('chat', event => this.receiveChat(JSON.parse(event.data)));
+      this.source.addEventListener('interaction', event => this.onInteraction(JSON.parse(event.data)));
     } catch (error) {
       if (attempt !== this.joinAttempt) return;
       this.status = 'offline';
       this.onChange(error.message);
     }
+  }
+
+  handleLocalMessage(data) {
+    if (!this.session || !data || data.senderId === this.session.id || data.id === this.session.id) return;
+    const now = performance.now();
+    if (data.type === 'hello' || data.type === 'pose') {
+      const id = data.id || data.senderId;
+      const existing = this.localPeers.get(id) || { id, name: data.name || 'Explorer', profile: data.profile || null, pose: null };
+      if (data.name) existing.name = data.name;
+      if (data.profile) existing.profile = data.profile;
+      if (data.pose) existing.pose = data.pose;
+      existing.seen = now;
+      this.localPeers.set(id, existing);
+      this.setPeers([...this.localPeers.values()]);
+    } else if (data.type === 'leave') {
+      this.localPeers.delete(data.id);
+      this.setPeers([...this.localPeers.values()]);
+    } else if (data.type === 'chat') {
+      this.receiveChat(data.payload);
+    } else if (data.type === 'interaction') {
+      this.onInteraction(data.payload);
+    }
+  }
+
+  receiveChat(message) {
+    const state = this.peers.get(message.senderId);
+    if (state?.avatar) {
+      disposeSprite(state.bubble);
+      state.bubble = createBubbleSprite(message.text);
+      state.bubbleUntil = performance.now() + 5500;
+      state.avatar.root.add(state.bubble);
+    }
+    this.onChat(message);
+  }
+
+  async sendChat(text) {
+    const clean = String(text || '').trim().replace(/\s+/g, ' ').slice(0, 160);
+    if (!this.session || !clean) return false;
+    const payload = { id: 'm-' + Date.now(), senderId: this.session.id, senderName: this.session.name, text: clean, ts: Date.now() };
+    if (this.transport === 'local') {
+      this.channel?.postMessage({ type: 'chat', senderId: this.session.id, payload });
+      this.onChat(payload);
+      return true;
+    }
+    await post('chat', { session: this.session.session, text: clean });
+    return true;
+  }
+
+  async sendInteraction(targetId, kind, label = '') {
+    if (!this.session) return false;
+    if (this.transport === 'local') {
+      const target = targetId === 'all' ? null : this.peers.get(targetId)?.peer;
+      const payload = {
+        id: 'i-' + Date.now(), kind, fromId: this.session.id, fromName: this.session.name,
+        targetId, targetName: target?.name || '', label, ts: Date.now()
+      };
+      this.channel?.postMessage({ type: 'interaction', senderId: this.session.id, payload });
+      this.onInteraction(payload);
+      return true;
+    }
+    await post('interact', { session: this.session.session, targetId, kind, label });
+    return true;
   }
 
   setPeers(players) {
@@ -89,7 +231,7 @@ export class Multiplayer {
       if (peer.id === this.session.id) continue;
       visible.add(peer.id);
       if (!this.peers.has(peer.id)) {
-        this.peers.set(peer.id, { peer, avatar: null, label: null });
+        this.peers.set(peer.id, { peer, avatar: null, label: null, bubble: null, bubbleUntil: 0 });
         changed = true;
       } else {
         this.peers.get(peer.id).peer = peer;
@@ -106,42 +248,93 @@ export class Multiplayer {
 
   destroyAvatar(state) {
     if (!state.avatar) return;
-    state.label.material.map.dispose();
-    state.label.material.dispose();
-    state.label.removeFromParent();
+    disposeSprite(state.label);
+    disposeSprite(state.bubble);
     state.avatar.destroy();
-    state.avatar = state.label = null;
+    state.avatar = state.label = state.bubble = null;
   }
 
-  tick(time, dt, player) {
+  nearestPeer(player, maximum = 6.2) {
+    let closest = null;
+    let range = maximum;
+    for (const { peer } of this.peers.values()) {
+      if (!peer.pose) continue;
+      const d = Math.hypot(peer.pose.x - player.x, peer.pose.z - player.z);
+      if (d < range) {
+        range = d;
+        closest = { peer, distance: d };
+      }
+    }
+    return closest;
+  }
+
+  tick(time, dt, player, riding = null) {
     if (!this.session) return;
+    if (this.transport === 'local') {
+      let pruned = false;
+      for (const [id, peer] of this.localPeers) {
+        if (time - peer.seen > 5500) { this.localPeers.delete(id); pruned = true; }
+      }
+      if (pruned) this.setPeers([...this.localPeers.values()]);
+    }
     for (const state of this.peers.values()) {
       const { peer } = state;
       if (!peer.pose) continue;
-      const distance = Math.hypot(peer.pose.x - player.x, peer.pose.z - player.z);
+      let pose = peer.pose;
+      let gesture = null;
+      if (pose.riding?.hostId) {
+        const hostPose = pose.riding.hostId === this.session.id ? player : this.peers.get(pose.riding.hostId)?.peer?.pose;
+        if (hostPose && (hostPose.mode === 'scooter' || hostPose.mode === 'car')) {
+          const seat = seatOffset(hostPose, pose.riding.seat);
+          pose = { ...pose, x: seat.x, z: seat.z, yaw: seat.yaw, mode: 'walk', speed: 0 };
+          gesture = seat.gesture;
+        }
+      }
+      const distance = Math.hypot(pose.x - player.x, pose.z - player.z);
       if (distance > 325) {
         if (state.avatar) state.avatar.root.visible = false;
         continue;
       }
+      const profile = peer.profile || pose.profile;
       if (!state.avatar) {
-        state.avatar = new this.Player(this.scene, peer.pose);
+        state.avatar = new this.Player(this.scene, pose, profile || {});
         state.label = nameplate(peer.name);
         state.avatar.root.add(state.label);
+      } else if (profile) {
+        state.avatar.setProfile(profile);
       }
+      if (state.bubble && time > state.bubbleUntil) {
+        disposeSprite(state.bubble);
+        state.bubble = null;
+      }
+      state.avatar.gesture = gesture;
       state.avatar.root.visible = true;
-      state.avatar.followPose(peer.pose, dt);
+      state.avatar.followPose(pose, dt);
     }
     if (this.pending || time - this.lastSend < 90) return;
     this.lastSend = time;
+    const yaw = Math.atan2(Math.sin(player.yaw), Math.cos(player.yaw));
+    const pose = {
+      x: player.x, z: player.z, yaw, speed: player.speed, mode: player.mode, color: player.color,
+      emote: player.emote || 'none', riding: riding || null
+    };
+    if (this.profileDirty || this.transport === 'local') {
+      pose.profile = player.profile;
+      this.profileDirty = false;
+    }
+    if (this.transport === 'local') {
+      this.channel?.postMessage({
+        type: 'pose', id: this.session.id, name: this.session.name, profile: player.profile, pose
+      });
+      return;
+    }
     this.pending = true;
     const session = this.session.session;
     const serial = this.serial;
-    const yaw = Math.atan2(Math.sin(player.yaw), Math.cos(player.yaw));
-    const pose = { x: player.x, z: player.z, yaw, speed: player.speed, mode: player.mode, color: player.color };
     post('pose', { session, pose }).catch(error => {
       if (error.status === 404 && this.session?.session === session) {
-        const { room, name } = this.profile;
-        this.join(room, name);
+        const { room, name, profile } = this.joinMeta;
+        this.join(room, name, profile, this.transport);
       }
     }).finally(() => {
       if (serial === this.serial) this.pending = false;
@@ -164,12 +357,17 @@ export class Multiplayer {
     this.status = 'offline';
     this.source?.close();
     this.source = null;
+    if (this.channel && this.session) this.channel.postMessage({ type: 'leave', id: this.session.id });
+    this.channel?.close();
+    this.channel = null;
+    this.localPeers.clear();
     const session = this.session?.session;
+    const transport = this.transport;
     this.session = null;
     this.pending = false;
     for (const state of this.peers.values()) this.destroyAvatar(state);
     this.peers.clear();
-    if (session) post('leave', { session }, true).catch(() => {});
+    if (session && transport === 'lan') post('leave', { session }, true).catch(() => {});
     if (notify) this.onChange();
   }
 }

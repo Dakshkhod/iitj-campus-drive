@@ -2,9 +2,18 @@ import { randomBytes } from 'node:crypto';
 
 const roomCode = value => typeof value === 'string' ? value.trim().toUpperCase() : '';
 const bios = new Set(['walk', 'cycle', 'scooter', 'car']);
+const allowedEmotes = new Set(['none', 'wave', 'dance', 'cheer', 'sit', 'tea', 'hug', 'highfive']);
+const allowedInteractions = new Set([
+  'wave', 'highfive', 'hug', 'dance', 'ride-request', 'ride-leave', 'race-invite', 'race-accept', 'race-decline', 'race-finish'
+]);
+const allowedGenders = new Set(['boy', 'girl']);
+const allowedOutfits = new Set(['jacket', 'hoodie', 'tee', 'kurti']);
+const allowedHair = new Set(['fade', 'quiff', 'parted', 'curly', 'waves', 'ponytail', 'braids', 'bun']);
+const allowedEyewear = new Set(['none', 'shades', 'glasses']);
 const maxRoomSize = 16;
 const tickMillis = 85;
 const silentExpiry = 30_000;
+const maxBodyBytes = 2048;
 
 function json(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -13,7 +22,7 @@ function json(response, status, data) {
 
 async function bodyJson(request) {
   const expected = Number(request.headers['content-length'] || 0);
-  if (expected > 1024) {
+  if (expected > maxBodyBytes) {
     request.resume();
     return null;
   }
@@ -21,18 +30,53 @@ async function bodyJson(request) {
   const chunks = [];
   for await (const chunk of request) {
     size += chunk.length;
-    if (size <= 1024) chunks.push(chunk);
+    if (size <= maxBodyBytes) chunks.push(chunk);
   }
-  if (size > 1024) return null;
+  if (size > maxBodyBytes) return null;
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
   catch { return null; }
+}
+
+const isHexColor = value => Number.isInteger(value) && value >= 0 && value <= 0xffffff;
+
+function sanitizeProfile(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (!allowedGenders.has(raw.gender)) return null;
+  const profile = { gender: raw.gender };
+  if (allowedOutfits.has(raw.outfit)) profile.outfit = raw.outfit;
+  if (allowedHair.has(raw.hairStyle)) profile.hairStyle = raw.hairStyle;
+  if (allowedEyewear.has(raw.eyewear)) profile.eyewear = raw.eyewear;
+  for (const field of ['top', 'bottom', 'shoes', 'skin', 'hairColor']) {
+    if (isHexColor(raw[field])) profile[field] = raw[field];
+  }
+  if (raw.backpack === false || isHexColor(raw.backpack)) profile.backpack = raw.backpack;
+  if (Number.isFinite(raw.height) && raw.height >= .90 && raw.height <= 1.12) profile.height = raw.height;
+  return profile;
+}
+
+function sanitizeRiding(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (typeof raw.hostId !== 'string' || !raw.hostId || raw.hostId.length > 32) return null;
+  if (raw.seat !== 'pillion' && raw.seat !== 'car') return null;
+  return { hostId: raw.hostId, seat: raw.seat };
 }
 
 function validPose(data) {
   if (!data || !bios.has(data.mode)) return false;
   const limits = { x: 2400, z: 2400, yaw: Math.PI * 2, speed: 30 };
-  if (data.color !== undefined && (!Number.isInteger(data.color) || data.color < 0 || data.color > 0xffffff)) return false;
+  if (data.color !== undefined && !isHexColor(data.color)) return false;
+  if (data.emote !== undefined && !allowedEmotes.has(data.emote)) return false;
+  if (data.riding !== undefined && data.riding !== null && !sanitizeRiding(data.riding)) return false;
+  if (data.profile !== undefined && !sanitizeProfile(data.profile)) return false;
   return Object.entries(limits).every(([key, max]) => Number.isFinite(data[key]) && Math.abs(data[key]) <= max);
+}
+
+function emitEvent(room, eventName, payload) {
+  if (!room) return;
+  const packet = 'event: ' + eventName + '\ndata: ' + JSON.stringify(payload) + '\n\n';
+  for (const player of room.values()) {
+    if (player.stream && player.stream.writableLength < 32_000) player.stream.write(packet);
+  }
 }
 
 export function createMultiplayer(inviteUrl = null) {
@@ -47,19 +91,21 @@ export function createMultiplayer(inviteUrl = null) {
     client.stream?.end();
   }
 
+  function roomSnapshot(room) {
+    return [...room.values()].filter(client => client.stream).map(player => {
+      const item = { id: player.id, name: player.name, pose: player.pose };
+      if (player.profile) item.profile = player.profile;
+      return item;
+    });
+  }
+
   const broadcast = setInterval(() => {
     const now = Date.now();
     for (const client of sessions.values()) {
       if (!client.stream && now - client.seen > silentExpiry) remove(client);
     }
     for (const room of rooms.values()) {
-      const players = [...room.values()].filter(client => client.stream);
-      const packet = 'event: players\ndata: ' + JSON.stringify(players.map(player => ({
-        id: player.id, name: player.name, pose: player.pose
-      }))) + '\n\n';
-      for (const player of players) {
-        if (player.stream.writableLength < 32_000) player.stream.write(packet);
-      }
+      emitEvent(room, 'players', roomSnapshot(room));
     }
   }, tickMillis);
   broadcast.unref();
@@ -81,6 +127,8 @@ export function createMultiplayer(inviteUrl = null) {
         'X-Accel-Buffering': 'no'
       });
       response.write('retry: 1600\n\n');
+      const room = rooms.get(client.room);
+      if (room) response.write('event: players\ndata: ' + JSON.stringify(roomSnapshot(room)) + '\n\n');
       response.on('close', () => {
         if (client.stream === response) {
           client.stream = null;
@@ -120,11 +168,12 @@ export function createMultiplayer(inviteUrl = null) {
       }
       const id = randomBytes(9).toString('base64url');
       const session = randomBytes(24).toString('base64url');
-      const client = { room: code, id, session, name: name || 'Explorer', seen: Date.now(), pose: null, stream: null };
+      const profile = sanitizeProfile(data.profile);
+      const client = { room: code, id, session, name: name || 'Explorer', profile, seen: Date.now(), pose: null, stream: null };
       if (!room) rooms.set(code, new Map());
       rooms.get(code).set(id, client);
       sessions.set(session, client);
-      json(response, 200, { id, session, room: code, name: client.name, inviteBase: inviteUrl?.() || null });
+      json(response, 200, { id, session, room: code, name: client.name, profile, inviteBase: inviteUrl?.() || null });
       return true;
     }
 
@@ -138,10 +187,58 @@ export function createMultiplayer(inviteUrl = null) {
     if (url.pathname === '/multiplayer/pose' && validPose(data.pose)) {
       const now = Date.now();
       if (now - client.seen > 32 || !client.pose) {
-        const { x, z, yaw, speed, mode, color } = data.pose;
-        client.pose = { x, z, yaw, speed, mode, color };
+        const { x, z, yaw, speed, mode, color, emote, riding, profile } = data.pose;
+        const pose = { x, z, yaw, speed, mode, color };
+        if (emote !== undefined) pose.emote = emote;
+        if (riding !== undefined) pose.riding = sanitizeRiding(riding);
+        if (profile !== undefined) {
+          client.profile = sanitizeProfile(profile);
+          pose.profile = client.profile;
+        }
+        client.pose = pose;
         client.seen = now;
       }
+      response.writeHead(204).end();
+      return true;
+    }
+    if (url.pathname === '/multiplayer/chat') {
+      const text = typeof data.text === 'string' ? data.text.trim().replace(/\s+/g, ' ').slice(0, 160) : '';
+      if (!text) {
+        json(response, 400, { error: 'Empty chat message.' });
+        return true;
+      }
+      emitEvent(rooms.get(client.room), 'chat', {
+        id: randomBytes(6).toString('base64url'),
+        senderId: client.id,
+        senderName: client.name,
+        text,
+        ts: Date.now()
+      });
+      response.writeHead(204).end();
+      return true;
+    }
+    if (url.pathname === '/multiplayer/interact') {
+      if (!allowedInteractions.has(data.kind)) {
+        json(response, 400, { error: 'Unsupported interaction.' });
+        return true;
+      }
+      const room = rooms.get(client.room);
+      const target = data.targetId === 'all' ? null : room?.get(data.targetId);
+      if (data.targetId !== 'all' && !target) {
+        json(response, 404, { error: 'Target player is no longer in the room.' });
+        return true;
+      }
+      const label = typeof data.label === 'string' ? data.label.trim().replace(/\s+/g, ' ').slice(0, 48) : '';
+      emitEvent(room, 'interaction', {
+        id: randomBytes(6).toString('base64url'),
+        kind: data.kind,
+        fromId: client.id,
+        fromName: client.name,
+        targetId: data.targetId,
+        targetName: target?.name || '',
+        label,
+        ts: Date.now()
+      });
       response.writeHead(204).end();
       return true;
     }

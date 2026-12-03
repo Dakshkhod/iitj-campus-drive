@@ -37,6 +37,10 @@
     <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
     <symbol id="i-recover" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8m-2-8V4m0 6h6"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+    <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol>
+    <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="m16 3 5 5-5 5M4 20l17-12M16 21l5-5-5-5M4 4l5 5"/></symbol>
   </svg>
   <main id="game">
     <canvas id="world" aria-label="Playable three-dimensional IIT Jodhpur campus"></canvas>
@@ -56,6 +60,9 @@
         <button id="camera" class="tool" aria-label="Change camera" title="Change camera (C)"><svg><use href="#i-camera"/></svg></button>
         <button id="light" class="tool" aria-label="Change time of day" title="Change time of day (T)"><svg><use href="#i-sun"/></svg></button>
         <button id="sound" class="tool sound-tool" aria-label="Enable game audio" aria-pressed="false" title="Toggle audio"><svg><use href="#i-mute"/></svg></button>
+        <button id="toggle-emote" class="tool" aria-label="Emotes" title="Emotes (Q)"><svg><use href="#i-smile"/></svg></button>
+        <button id="toggle-chat" class="tool" aria-label="Room chat" title="Room chat (Y)" hidden><svg><use href="#i-chat"/></svg></button>
+        <button id="customize" class="tool" aria-label="Customize character" title="Customize character (P)"><svg><use href="#i-user"/></svg></button>
         <button id="online" class="tool online-tool" aria-label="Multiplayer rooms" title="Multiplayer rooms (G)"><svg><use href="#i-people"/></svg><span id="online-count" hidden></span></button>
         <button id="help" class="tool" aria-label="Show game controls" title="Controls (H)"><svg><use href="#i-help"/></svg></button>
       </nav>
@@ -77,6 +84,29 @@
     <div id="world-label" class="world-label" hidden><span></span><b></b></div>
     <div id="toast" class="toast glass" role="status" aria-live="polite" hidden></div>
 
+    <aside id="chat-dock" class="chat-dock glass" aria-label="Multiplayer chat" hidden>
+      <div id="chat-log" class="chat-log" aria-live="polite"></div>
+      <div id="chat-quick" class="chat-quick">
+        <button type="button" data-quick="Hey!">Hey!</button>
+        <button type="button" data-quick="Hop on!">Hop on!</button>
+        <button type="button" data-quick="Race to LHC?">Race?</button>
+        <button type="button" data-quick="Tapri chai?">Tapri chai?</button>
+        <button type="button" data-quick="GG!">GG!</button>
+      </div>
+      <form id="chat-form" class="chat-form">
+        <input id="chat-input" placeholder="Talk to players (Y)…" maxlength="160" autocomplete="off">
+        <button type="submit" class="action">Send</button>
+      </form>
+    </aside>
+
+    <div id="emote-bar" class="emote-bar glass" aria-label="Character emotes" hidden>
+      <button type="button" data-emote="wave">Wave</button>
+      <button type="button" data-emote="dance">Dance</button>
+      <button type="button" data-emote="cheer">Cheer</button>
+      <button type="button" data-emote="sit">Sit</button>
+      <button type="button" data-emote="tea">Chai</button>
+    </div>
+
     <div class="touch-controls" aria-label="Touch driving controls">
       <div><button data-hold="left" aria-label="Steer left"><svg><use href="#i-left"/></svg></button><button data-hold="right" aria-label="Steer right"><svg><use href="#i-right"/></svg></button></div>
       <button class="touch-brake" data-hold="brake" aria-label="Brake">Brake</button>
@@ -97,6 +127,10 @@
         </div>
       </div>
       <section class="garage" aria-label="Travel mode">
+        <div id="peer-action" class="peer-action glass" hidden>
+          <span id="peer-label" class="peer-label"></span>
+          <div id="peer-buttons" class="peer-buttons"></div>
+        </div>
         <button id="ride-action" class="ride-action glass" hidden></button>
         <div class="mode-list glass">
           <button data-mode="walk" aria-pressed="true" title="Walk (1)"><svg><use href="#i-walk"/></svg><span>Walk</span><kbd>1</kbd></button>
@@ -127,12 +161,12 @@
       <section id="circuit-panel" class="panel-body" hidden><p>Drive through every checkpoint in order to set a personal best. You can retry any course.</p><div id="course-list" class="course-list"></div><button id="stop-circuit" class="secondary" hidden>End current trial</button></section>
       <section id="online-panel" class="panel-body" hidden>
         <div id="lan-setup" hidden>
-          <p>Wi-Fi rooms run on a computer connected to your network. Start the room server from the game repository, then have everyone open its printed Wi-Fi address.</p>
+          <p>Same-device browser tabs can join the same room directly. For Wi-Fi multiplayer across phones and laptops, start the LAN host on one computer and open its printed Wi-Fi address.</p>
           <p><kbd>npm.cmd run lan</kbd></p>
           <p><a href="https://github.com/Dakshkhod/iitj-campus-drive#play-together-on-wi-fi" target="_blank" rel="noopener">Open the setup guide</a></p>
         </div>
         <p id="lan-guide" hidden>Open the same game address on each device connected to your Wi-Fi, then join the same room.</p>
-        <form id="join-room" class="map-options room-options" hidden>
+        <form id="join-room" class="map-options room-options">
           <label class="select-wrap"><span>Your name</span><input id="player-name" placeholder="Explorer" maxlength="18" autocomplete="off"></label>
           <label class="select-wrap"><span>Room code</span><input id="room-code" required minlength="2" maxlength="16" pattern="[A-Za-z0-9\-]{2,16}" autocomplete="off" value="CAMPUS"></label>
           <button id="join-submit" class="action">Join room</button>
@@ -148,11 +182,57 @@
         </div>
       </section>
       <section id="help-panel" class="panel-body" hidden>
-        <dl class="controls-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Look around</dt><dd>Move the mouse or drag on touch</dd></div><div><dt>Get in or out near a vehicle</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer</dt><dd><kbd>M</kbd> / <kbd>G</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
+        <dl class="controls-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Look around</dt><dd>Move the mouse or drag on touch</dd></div><div><dt>Get in or out near a vehicle</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Emotes / Talk in room</dt><dd><kbd>Q</kbd> / <kbd>Y</kbd></dd></div><div><dt>Interact with nearby player</dt><dd><kbd>F</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer / style</dt><dd><kbd>M</kbd> / <kbd>G</kbd> / <kbd>P</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
         <button id="help-recover" class="secondary">Recover to nearest road</button>
         <p class="credits">Campus geometry and landmark models from IITJ Maps. Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL).</p>
       </section>
     </dialog>
+    <section id="creator" class="creator-screen" aria-label="Character setup" hidden>
+      <form id="creator-form" class="creator-card glass">
+        <header class="creator-head">
+          <div><p class="eyebrow">IIT JODHPUR · CAMPUS DRIVE</p><h2 id="creator-title">Choose Your Explorer</h2></div>
+          <button type="button" id="creator-close" class="tool" aria-label="Close character setup" hidden><svg><use href="#i-close"/></svg></button>
+        </header>
+        <p class="creator-sub">Name your character and pick your look before hitting campus. Drag the scene to inspect 360°.</p>
+        <label class="select-wrap"><span>Player name</span><input id="creator-name" placeholder="Enter your name" maxlength="18" autocomplete="off" required></label>
+        <div class="creator-group">
+          <span>Character</span>
+          <div class="pill-row">
+            <button type="button" class="pill" data-gender="boy" aria-pressed="true">Boy</button>
+            <button type="button" class="pill" data-gender="girl" aria-pressed="false">Girl</button>
+          </div>
+        </div>
+        <div class="creator-group">
+          <span>Outfit style</span>
+          <div id="outfit-list" class="pill-row">
+            <button type="button" class="pill" data-outfit="jacket">Varsity</button>
+            <button type="button" class="pill" data-outfit="hoodie">Hoodie</button>
+            <button type="button" class="pill" data-outfit="tee">Street Tee</button>
+            <button type="button" class="pill" data-outfit="kurti">Kurti</button>
+          </div>
+        </div>
+        <div class="creator-group">
+          <span>Hairstyle</span>
+          <div id="hair-list" class="pill-row"></div>
+        </div>
+        <div class="creator-group">
+          <span>Eyewear</span>
+          <div id="eyewear-list" class="pill-row">
+            <button type="button" class="pill" data-eyewear="none">None</button>
+            <button type="button" class="pill" data-eyewear="shades">Shades</button>
+            <button type="button" class="pill" data-eyewear="glasses">Glasses</button>
+          </div>
+        </div>
+        <div class="creator-colors">
+          <div class="creator-group"><span>Outfit color</span><div id="top-colors" class="swatch-row"></div></div>
+          <div class="creator-group"><span>Hair color</span><div id="hair-colors" class="swatch-row"></div></div>
+        </div>
+        <div class="creator-actions">
+          <button type="button" id="creator-random" class="secondary"><svg><use href="#i-shuffle"/></svg> Shuffle</button>
+          <button type="submit" id="creator-start" class="action">Enter Campus</button>
+        </div>
+      </form>
+    </section>
     <div id="loading" class="loading">
       <div class="loader-card"><div class="brand-mark"><svg><use href="#i-logo"/></svg></div><h2>Campus Drive</h2><p id="load-message" role="status">Building the IIT Jodhpur campus…</p><button id="retry" class="action" hidden>Retry loading</button></div>
     </div>

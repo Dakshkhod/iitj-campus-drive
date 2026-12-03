@@ -741,6 +741,32 @@ export class World {
     this.renderer.render(this.scene, this.camera);
   }
 
+  drawPreview(player, orbit, time) {
+    const { x, z, yaw } = player;
+    const angle = yaw + orbit;
+    const fx = Math.sin(angle), fz = -Math.cos(angle);
+    const rx = Math.cos(angle), rz = Math.sin(angle);
+    const wide = this.camera.aspect > 1.15;
+    const sideShift = wide ? -.55 : 0;
+    const verticalShift = wide ? 1.06 : .82;
+    this.camera.position.set(x + fx * 2.55 + rx * sideShift, 1.48, z + fz * 2.55 + rz * sideShift);
+    this.cameraTarget.set(x + rx * sideShift, verticalShift, z + rz * sideShift);
+    this.camera.lookAt(this.cameraTarget);
+    this.sky.position.copy(this.camera.position);
+    if (Math.hypot(this.shadowAt.x - x, this.shadowAt.z - z) > 18) {
+      this.shadowAt.set(x, 0, z);
+      this.sun.target.position.copy(this.shadowAt);
+      this.sun.position.copy(this.shadowAt).addScaledVector(this.sunDirection, 125);
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    if (this.marker.node.visible) {
+      const breath = Math.sin(time * 3.4) * .13;
+      this.marker.diamond.position.y = 3.6 + breath * 2;
+      this.marker.diamond.rotation.y = time * 1.7;
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+
   setMarker(point) {
     this.marker.node.visible = !!point;
     if (point) this.marker.node.position.set(point.x, .17, point.z);
