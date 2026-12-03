@@ -1,3 +1,5 @@
+import { connectRoomRelay } from './relay.js';
+
 const T = globalThis.THREE;
 
 async function post(path, body, keepalive = false) {
@@ -109,14 +111,46 @@ export class Multiplayer {
     this.session = null;
     this.source = null;
     this.channel = null;
-    this.localPeers = new Map();
+    this.relay = null;
+    this.busPeers = new Map();
     this.status = 'offline';
     this.transport = 'lan';
     this.lastSend = -Infinity;
+    this.lastProfileSend = -Infinity;
     this.pending = false;
     this.joinAttempt = 0;
     this.serial = 0;
+    this.reconnectTimer = 0;
     this.profileDirty = false;
+  }
+
+  emitBus(message) {
+    if (this.relay) this.relay.send(message);
+    if (this.channel) this.channel.postMessage(message);
+  }
+
+  scheduleReconnect(attempt) {
+    if (attempt !== this.joinAttempt || !this.session || this.transport !== 'cloud') return;
+    this.status = 'reconnecting';
+    this.onChange();
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(async () => {
+      if (attempt !== this.joinAttempt || !this.session) return;
+      try {
+        const relay = await connectRoomRelay(this.session.room, this.session.id, {
+          onMessage: data => this.handleBusMessage(data),
+          onClose: () => this.scheduleReconnect(attempt)
+        });
+        if (attempt !== this.joinAttempt) { relay.close(); return; }
+        this.relay = relay;
+        this.status = 'online';
+        this.profileDirty = true;
+        this.emitBus({ type: 'hello', id: this.session.id, name: this.session.name, profile: this.joinMeta?.profile || null });
+        this.onChange();
+      } catch {
+        this.scheduleReconnect(attempt);
+      }
+    }, 1800);
   }
 
   async join(room, name, profile = null, transport = 'lan') {
@@ -127,14 +161,40 @@ export class Multiplayer {
     this.joinMeta = { room, name, profile };
     this.onChange();
     const attempt = ++this.joinAttempt;
-    if (transport === 'local') {
-      const code = String(room || 'CAMPUS').trim().toUpperCase();
+    const code = String(room || 'CAMPUS').trim().toUpperCase();
+    const cleanName = (name || 'Explorer').trim().slice(0, 18) || 'Explorer';
+    if (transport === 'cloud') {
+      const id = 'web-' + Math.random().toString(36).slice(2, 10);
+      try {
+        const relay = await connectRoomRelay(code, id, {
+          onMessage: data => this.handleBusMessage(data),
+          onClose: () => this.scheduleReconnect(attempt)
+        });
+        if (attempt !== this.joinAttempt) { relay.close(); return; }
+        this.relay = relay;
+        this.session = { id, session: id, room: code, name: cleanName, profile, inviteBase: null };
+        this.status = 'online';
+        this.emitBus({ type: 'hello', id, name: cleanName, profile });
+        this.onChange();
+        return;
+      } catch (error) {
+        if (attempt !== this.joinAttempt) return;
+        if (typeof BroadcastChannel !== 'undefined') {
+          this.transport = 'local';
+        } else {
+          this.status = 'offline';
+          this.onChange(error.message);
+          return;
+        }
+      }
+    }
+    if (this.transport === 'local') {
       const id = 'tab-' + Math.random().toString(36).slice(2, 10);
-      this.session = { id, session: id, room: code, name: name || 'Explorer', profile, inviteBase: null };
+      this.session = { id, session: id, room: code, name: cleanName, profile, inviteBase: null };
       this.channel = new BroadcastChannel('iitj-campus-drive:' + code);
-      this.channel.onmessage = ({ data }) => this.handleLocalMessage(data);
+      this.channel.onmessage = ({ data }) => this.handleBusMessage(data);
       this.status = 'online';
-      this.channel.postMessage({ type: 'hello', id, name: this.session.name, profile });
+      this.emitBus({ type: 'hello', id, name: cleanName, profile });
       this.onChange();
       return;
     }
@@ -164,24 +224,31 @@ export class Multiplayer {
     }
   }
 
-  handleLocalMessage(data) {
+  handleBusMessage(data) {
     if (!this.session || !data || data.senderId === this.session.id || data.id === this.session.id) return;
     const now = performance.now();
     if (data.type === 'hello' || data.type === 'pose') {
       const id = data.id || data.senderId;
-      const existing = this.localPeers.get(id) || { id, name: data.name || 'Explorer', profile: data.profile || null, pose: null };
+      if (!id) return;
+      const existing = this.busPeers.get(id) || { id, name: data.name || 'Explorer', profile: data.profile || null, pose: null };
       if (data.name) existing.name = data.name;
       if (data.profile) existing.profile = data.profile;
       if (data.pose) existing.pose = data.pose;
       existing.seen = now;
-      this.localPeers.set(id, existing);
-      this.setPeers([...this.localPeers.values()]);
+      this.busPeers.set(id, existing);
+      this.setPeers([...this.busPeers.values()]);
+      if (data.type === 'hello' && !data.ack) {
+        this.profileDirty = true;
+        this.emitBus({
+          type: 'hello', ack: true, id: this.session.id, name: this.session.name, profile: this.joinMeta?.profile || null
+        });
+      }
     } else if (data.type === 'leave') {
-      this.localPeers.delete(data.id);
-      this.setPeers([...this.localPeers.values()]);
-    } else if (data.type === 'chat') {
+      this.busPeers.delete(data.id);
+      this.setPeers([...this.busPeers.values()]);
+    } else if (data.type === 'chat' && data.payload) {
       this.receiveChat(data.payload);
-    } else if (data.type === 'interaction') {
+    } else if (data.type === 'interaction' && data.payload) {
       this.onInteraction(data.payload);
     }
   }
@@ -201,8 +268,8 @@ export class Multiplayer {
     const clean = String(text || '').trim().replace(/\s+/g, ' ').slice(0, 160);
     if (!this.session || !clean) return false;
     const payload = { id: 'm-' + Date.now(), senderId: this.session.id, senderName: this.session.name, text: clean, ts: Date.now() };
-    if (this.transport === 'local') {
-      this.channel?.postMessage({ type: 'chat', senderId: this.session.id, payload });
+    if (this.transport === 'cloud' || this.transport === 'local') {
+      this.emitBus({ type: 'chat', senderId: this.session.id, payload });
       this.onChat(payload);
       return true;
     }
@@ -212,13 +279,13 @@ export class Multiplayer {
 
   async sendInteraction(targetId, kind, label = '') {
     if (!this.session) return false;
-    if (this.transport === 'local') {
+    if (this.transport === 'cloud' || this.transport === 'local') {
       const target = targetId === 'all' ? null : this.peers.get(targetId)?.peer;
       const payload = {
         id: 'i-' + Date.now(), kind, fromId: this.session.id, fromName: this.session.name,
         targetId, targetName: target?.name || '', label, ts: Date.now()
       };
-      this.channel?.postMessage({ type: 'interaction', senderId: this.session.id, payload });
+      this.emitBus({ type: 'interaction', senderId: this.session.id, payload });
       this.onInteraction(payload);
       return true;
     }
@@ -273,12 +340,13 @@ export class Multiplayer {
 
   tick(time, dt, player, riding = null) {
     if (!this.session) return;
-    if (this.transport === 'local') {
+    if (this.transport === 'cloud' || this.transport === 'local') {
+      const expiry = this.transport === 'cloud' ? 7000 : 5500;
       let pruned = false;
-      for (const [id, peer] of this.localPeers) {
-        if (time - peer.seen > 5500) { this.localPeers.delete(id); pruned = true; }
+      for (const [id, peer] of this.busPeers) {
+        if (time - peer.seen > expiry) { this.busPeers.delete(id); pruned = true; }
       }
-      if (pruned) this.setPeers([...this.localPeers.values()]);
+      if (pruned) this.setPeers([...this.busPeers.values()]);
     }
     const syncPeer = (state, isPassenger) => {
       const { peer } = state;
@@ -329,20 +397,23 @@ export class Multiplayer {
     };
     for (const state of this.peers.values()) syncPeer(state, false);
     for (const state of this.peers.values()) syncPeer(state, true);
-    if (this.pending || time - this.lastSend < 90) return;
+    const interval = this.transport === 'cloud' ? 110 : 90;
+    if (this.pending || time - this.lastSend < interval) return;
     this.lastSend = time;
     const yaw = Math.atan2(Math.sin(player.yaw), Math.cos(player.yaw));
     const pose = {
       x: player.x, z: player.z, yaw, speed: player.speed, mode: player.mode, color: player.color,
       emote: player.emote || 'none', riding: riding || null
     };
-    if (this.profileDirty || this.transport === 'local') {
+    const refreshProfile = this.transport === 'cloud' && time - this.lastProfileSend > 3000;
+    if (this.profileDirty || this.transport === 'local' || refreshProfile) {
       pose.profile = player.profile;
       this.profileDirty = false;
+      this.lastProfileSend = time;
     }
-    if (this.transport === 'local') {
-      this.channel?.postMessage({
-        type: 'pose', id: this.session.id, name: this.session.name, profile: player.profile, pose
+    if (this.transport === 'cloud' || this.transport === 'local') {
+      this.emitBus({
+        type: 'pose', id: this.session.id, name: this.session.name, profile: pose.profile, pose
       });
       return;
     }
@@ -372,13 +443,18 @@ export class Multiplayer {
   leave(notify = true) {
     this.joinAttempt++;
     this.serial++;
+    clearTimeout(this.reconnectTimer);
     this.status = 'offline';
     this.source?.close();
     this.source = null;
-    if (this.channel && this.session) this.channel.postMessage({ type: 'leave', id: this.session.id });
+    if (this.session && (this.relay || this.channel)) {
+      this.emitBus({ type: 'leave', id: this.session.id });
+    }
+    this.relay?.close();
+    this.relay = null;
     this.channel?.close();
     this.channel = null;
-    this.localPeers.clear();
+    this.busPeers.clear();
     const session = this.session?.session;
     const transport = this.transport;
     this.session = null;

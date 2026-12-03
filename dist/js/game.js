@@ -517,10 +517,10 @@ async function start() {
         .catch(() => false);
     }
     const local = await lanAvailability;
-    const canLocalTabs = typeof BroadcastChannel !== 'undefined';
+    const canOnline = local || typeof WebSocket !== 'undefined' || typeof BroadcastChannel !== 'undefined';
     $('lan-setup').hidden = local;
     $('lan-guide').hidden = !local;
-    $('join-room').hidden = !local && !canLocalTabs;
+    $('join-room').hidden = !canOnline;
   }
 
   function updateRoom(error) {
@@ -548,10 +548,10 @@ async function start() {
     $('active-room').hidden = !session;
     $('join-submit').disabled = status === 'joining';
     $('join-submit').textContent = status === 'joining' ? 'Joining…' : session ? 'Switch rooms' : 'Join room';
+    const modeTag = network.transport === 'cloud' ? ' (online)' : network.transport === 'lan' ? ' (LAN)' : ' (browser tabs)';
     $('room-status').textContent = error || (status === 'joining' ? 'Joining room…'
       : status === 'reconnecting' ? 'Reconnecting to the room…' : online
-        ? session.room + ' · ' + count + (count === 1 ? ' explorer' : ' explorers') +
-          (network.transport === 'local' ? ' (browser tabs)' : '') : '');
+        ? session.room + ' · ' + count + (count === 1 ? ' explorer' : ' explorers') + modeTag : '');
     if (!session) return;
     const members = $('room-members');
     members.replaceChildren();
@@ -1078,7 +1078,7 @@ async function start() {
       localStorage.setItem('iitj-campus-drive-name', name);
       localStorage.setItem(profileKey, JSON.stringify({ name, profile: player.profile }));
     } catch {}
-    const transport = (await lanAvailability) ? 'lan' : 'local';
+    const transport = (await lanAvailability) ? 'lan' : (typeof WebSocket !== 'undefined' ? 'cloud' : 'local');
     await network.join(room, name, player.profile, transport);
   };
   $('leave-room').onclick = () => {
@@ -1251,6 +1251,7 @@ async function start() {
     identity = { name: chosenName, profile: normalizeProfile(draftProfile) };
     player.setProfile(identity.profile);
     $('player-name').value = chosenName;
+    if (network.joinMeta) network.joinMeta.profile = identity.profile;
     network.profileDirty = true;
     try {
       localStorage.setItem('iitj-campus-drive-name', chosenName);

@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMultiplayer } from './multiplayer.mjs';
+import { decodePackets, encodeConnect, encodePublish, encodeSubscribe, parsePublishBody } from '../dist/js/relay.js';
 
 test('exchanges live poses across two clients, keeps rooms separate, and announces departures', async () => {
   const network = createMultiplayer(() => 'http://192.168.1.23:4173');
@@ -103,4 +104,29 @@ test('exchanges live poses across two clients, keeps rooms separate, and announc
     server.closeAllConnections?.();
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+test('encodes and decodes MQTT WebSocket relay packets across fragmented chunks', () => {
+  const connect = encodeConnect('iitj-test');
+  const subscribe = encodeSubscribe('iitj-campus-drive/v1/rooms/CAMPUS', 7);
+  const message = { type: 'chat', text: 'Hey Diya · Tapri chai?' };
+  const publish = encodePublish('iitj-campus-drive/v1/rooms/CAMPUS', JSON.stringify(message));
+  assert.equal(connect[0], 0x10);
+  assert.equal(subscribe[0], 0x82);
+
+  const splitAt = Math.floor(publish.length / 2);
+  const seen = [];
+  let rx = publish.subarray(0, splitAt);
+  rx = decodePackets(rx, packet => seen.push(packet));
+  assert.equal(seen.length, 0);
+  const combined = new Uint8Array(rx.length + (publish.length - splitAt) + subscribe.length);
+  combined.set(rx, 0);
+  combined.set(publish.subarray(splitAt), rx.length);
+  combined.set(subscribe, rx.length + (publish.length - splitAt));
+  const rest = decodePackets(combined, packet => seen.push(packet));
+  assert.equal(rest.length, 0);
+  assert.equal(seen.length, 2);
+  const parsed = parsePublishBody(seen[0].flags, seen[0].body);
+  assert.equal(parsed.topic, 'iitj-campus-drive/v1/rooms/CAMPUS');
+  assert.deepEqual(JSON.parse(parsed.text), message);
 });
