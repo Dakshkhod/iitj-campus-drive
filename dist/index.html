@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141918">
+  <meta name="description" content="Walk, cycle and drive through a playable 3D recreation of IIT Jodhpur.">
+  <title>IITJ Campus Drive</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="game.css">
+  <script defer src="vendor/three.min.js"></script>
+  <script type="module" src="js/game.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-logo" viewBox="0 0 32 32"><path d="m4 23 7-14h10l7 14H4Zm7-14 5 14 5-14M9 17h14M16 4v2" stroke-width="1.8"/></symbol>
+    <symbol id="i-walk" viewBox="0 0 24 24"><circle cx="13" cy="4" r="2"/><path d="m7 21 4-7 3 2v5m-5-8 2-5 3 1 2 4h3m-8 1 2-5m-6 2 3-2"/></symbol>
+    <symbol id="i-cycle" viewBox="0 0 24 24"><circle cx="5" cy="16" r="4"/><circle cx="19" cy="16" r="4"/><path d="m5 16 4-8 4 8H5m8 0 4-8m2 8-3-11h-3M7 8h4"/></symbol>
+    <symbol id="i-car" viewBox="0 0 24 24"><path d="M4 16v3m16-3v3M3 16v-4l3-5h12l3 5v4H3Zm0-4h18m-15 2h2m8 0h2"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 10-7 10S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+    <symbol id="i-navigate" viewBox="0 0 24 24"><path d="m12 3 7 16-7-4-7 4 7-16Z"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3V7Z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3V9Zm13 0a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3V9Zm13 1 5 5m0-5-5 5"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-15a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3 4v2"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-.7.4-1 1-1 2m0 3h.01"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4c5-4 9 4 14 0v10c-5 4-9-4-14 0"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6v14m0-14c-3-3-6-3-10-2v14c4-1 7-1 10 2 3-3 6-3 10-2V4c-4-1-7-1-10 2Z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-recover" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8m-2-8V4m0 6h6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  </svg>
+  <main id="game">
+    <canvas id="world" aria-label="Playable three-dimensional IIT Jodhpur campus"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <div class="brand" aria-label="IITJ Campus Drive">
+        <div class="brand-mark"><svg><use href="#i-logo"/></svg></div>
+        <div><h1>Campus Drive</h1><p>IIT JODHPUR</p></div>
+      </div>
+      <div id="compass" class="compass" aria-label="Compass">
+        <div class="compass-needle"></div><div id="compass-ticks"></div>
+        <span id="heading">000°</span>
+      </div>
+      <nav class="toolbar" aria-label="Game tools">
+        <button id="open-map" class="tool map-tool" aria-label="Open campus map" title="Campus map (M)"><svg><use href="#i-map"/></svg><span>Map</span><kbd>M</kbd></button>
+        <button id="camera" class="tool" aria-label="Change camera" title="Change camera (C)"><svg><use href="#i-camera"/></svg></button>
+        <button id="light" class="tool" aria-label="Change time of day" title="Change time of day (T)"><svg><use href="#i-sun"/></svg></button>
+        <button id="sound" class="tool sound-tool" aria-label="Enable game audio" aria-pressed="false" title="Toggle audio"><svg><use href="#i-mute"/></svg></button>
+        <button id="online" class="tool online-tool" aria-label="Multiplayer rooms" title="Multiplayer rooms (G)"><svg><use href="#i-people"/></svg><span id="online-count" hidden></span></button>
+        <button id="help" class="tool" aria-label="Show game controls" title="Controls (H)"><svg><use href="#i-help"/></svg></button>
+      </nav>
+    </header>
+
+    <section class="mission glass" aria-label="Current objective">
+      <div class="mission-top">
+        <span class="mission-icon"><svg><use href="#i-pin"/></svg></span>
+        <div><div id="objective-kicker" class="eyebrow">OPEN WORLD</div><h2 id="objective-title">Free roam</h2></div>
+      </div>
+      <p id="objective-body">Explore any campus district at your own pace.</p>
+      <div class="mission-foot"><span><svg><use href="#i-navigate"/></svg><strong id="objective-distance">—</strong></span><span id="stamp-count">0 / 8 STAMPS</span></div>
+      <div class="progress-line"><div id="stamp-progress"></div></div>
+      <div class="mission-actions">
+        <button id="passport" class="text-button"><svg><use href="#i-book"/></svg>Passport</button>
+        <button id="circuit" class="text-button"><svg><use href="#i-flag"/></svg><span>Time trial</span></button>
+      </div>
+    </section>
+    <div id="world-label" class="world-label" hidden><span></span><b></b></div>
+    <div id="toast" class="toast glass" role="status" aria-live="polite" hidden></div>
+
+    <div class="touch-controls" aria-label="Touch driving controls">
+      <div><button data-hold="left" aria-label="Steer left"><svg><use href="#i-left"/></svg></button><button data-hold="right" aria-label="Steer right"><svg><use href="#i-right"/></svg></button></div>
+      <button class="touch-brake" data-hold="brake" aria-label="Brake">Brake</button>
+      <div><button data-hold="back" aria-label="Reverse"><svg><use href="#i-down"/></svg></button><button data-hold="forward" aria-label="Move forward"><svg><use href="#i-up"/></svg></button></div>
+    </div>
+
+    <footer class="hud">
+      <div class="speed-area">
+        <div class="speed glass" aria-label="Speed and surface">
+          <div class="speed-row"><strong id="speed">0</strong><span>KM/H</span></div>
+          <div class="speed-meter"><div id="speed-meter"></div></div>
+          <div class="speed-meta"><span id="surface">ROAD</span><span id="distance-driven">0 m</span></div>
+        </div>
+        <div class="key-help">
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>
+          <span><kbd>Space</kbd> Brake</span>
+          <button id="recover" title="Return to the nearest safe road (R)"><svg><use href="#i-recover"/></svg> Recover</button>
+        </div>
+      </div>
+      <section class="garage" aria-label="Travel mode">
+        <div class="mode-list glass">
+          <button data-mode="walk" aria-pressed="false" title="Walk (1)"><svg><use href="#i-walk"/></svg><span>Walk</span><kbd>1</kbd></button>
+          <button data-mode="cycle" aria-pressed="false" title="Cycle (2)"><svg><use href="#i-cycle"/></svg><span>Cycle</span><kbd>2</kbd></button>
+          <button data-mode="car" aria-pressed="true" title="Drive (3)"><svg><use href="#i-car"/></svg><span>Drive</span><kbd>3</kbd></button>
+        </div>
+        <div class="location"><svg><use href="#i-pin"/></svg><span id="location-name">Brain Tree approach</span></div>
+      </section>
+      <div class="minimap-area">
+        <button id="mini-open" class="minimap glass" aria-label="Expand campus map">
+          <canvas id="mini" width="440" height="224" aria-hidden="true"></canvas>
+          <span class="mini-north">N</span><span class="mini-tag"><svg><use href="#i-map"/></svg> Campus map</span>
+        </button>
+        <div id="coordinates" class="coordinates">26.469° N · 73.114° E</div>
+      </div>
+    </footer>
+
+    <dialog id="panel" class="panel" aria-labelledby="panel-title">
+      <header class="panel-head"><div><p id="panel-eyebrow" class="eyebrow">IIT JODHPUR</p><h2 id="panel-title">Campus map</h2></div><button id="close-panel" class="tool" aria-label="Close panel"><svg><use href="#i-close"/></svg></button></header>
+      <section id="map-panel" class="panel-body" hidden>
+        <div id="map-wrap"><canvas id="full-map" width="1000" height="630" aria-label="Campus overview"></canvas><span class="map-north">N</span></div>
+        <div class="map-options"><label class="select-wrap"><span>Destination</span><select id="destination"></select></label>
+          <button id="waypoint" class="action">Set waypoint</button><button id="fast-travel" class="secondary">Fast travel</button><button id="clear-waypoint" class="secondary" hidden>Clear waypoint</button></div>
+      </section>
+      <section id="passport-panel" class="panel-body" hidden><p>Visit each landmark to earn its stamp. Select a location to set a waypoint.</p><div id="stamp-grid" class="stamp-grid"></div><button id="guide-passport" class="secondary">Guide me to the next stamp</button></section>
+      <section id="circuit-panel" class="panel-body" hidden><p>Drive through every checkpoint in order to set a personal best. You can retry any course.</p><div id="course-list" class="course-list"></div><button id="stop-circuit" class="secondary" hidden>End current trial</button></section>
+      <section id="online-panel" class="panel-body" hidden>
+        <div id="lan-setup" hidden>
+          <p>Wi-Fi rooms run on a computer connected to your network. Start the room server from the game repository, then have everyone open its printed Wi-Fi address.</p>
+          <p><kbd>npm.cmd run lan</kbd></p>
+          <p><a href="https://github.com/Dakshkhod/iitj-campus-drive#play-together-on-wi-fi" target="_blank" rel="noopener">Open the setup guide</a></p>
+        </div>
+        <p id="lan-guide" hidden>Open the same game address on each device connected to your Wi-Fi, then join the same room.</p>
+        <form id="join-room" class="map-options room-options" hidden>
+          <label class="select-wrap"><span>Your name</span><input id="player-name" placeholder="Explorer" maxlength="18" autocomplete="off"></label>
+          <label class="select-wrap"><span>Room code</span><input id="room-code" required minlength="2" maxlength="16" pattern="[A-Za-z0-9\-]{2,16}" autocomplete="off" value="CAMPUS"></label>
+          <button id="join-submit" class="action">Join room</button>
+        </form>
+        <p id="room-status" role="status"></p>
+        <div id="active-room" hidden>
+          <ul id="room-members" class="room-members" aria-label="Players in this room"></ul>
+          <div class="map-options room-options">
+            <label class="select-wrap"><span>Invite link</span><input id="room-link" readonly></label>
+            <button id="copy-room" class="secondary">Copy link</button>
+            <button id="leave-room" class="secondary">Leave room</button>
+          </div>
+        </div>
+      </section>
+      <section id="help-panel" class="panel-body" hidden>
+        <dl class="controls-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Look around</dt><dd>Drag the world</dd></div><div><dt>Walk / cycle / drive</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer</dt><dd><kbd>M</kbd> / <kbd>G</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
+        <button id="help-recover" class="secondary">Recover to nearest road</button>
+        <p class="credits">Campus geometry and landmark models from IITJ Maps. Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL).</p>
+      </section>
+    </dialog>
+    <div id="loading" class="loading">
+      <div class="loader-card"><div class="brand-mark"><svg><use href="#i-logo"/></svg></div><h2>Campus Drive</h2><p id="load-message" role="status">Building the IIT Jodhpur campus…</p><button id="retry" class="action" hidden>Retry loading</button></div>
+    </div>
+  </main>
+</body>
+</html>

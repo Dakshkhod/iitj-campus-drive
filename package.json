@@ -1,0 +1,13 @@
+{
+  "name": "iitj-campus-drive",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "lan": "node scripts/serve.mjs --lan",
+    "import-campus": "node scripts/import-campus.mjs",
+    "test": "node scripts/campus.test.mjs && node scripts/multiplayer.test.mjs"
+  },
+  "engines": { "node": ">=18" }
+}

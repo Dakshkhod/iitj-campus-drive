@@ -1,0 +1,80 @@
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createMultiplayer } from './multiplayer.mjs';
+
+test('exchanges live poses across two clients, keeps rooms separate, and announces departures', async () => {
+  const network = createMultiplayer(() => 'http://192.168.1.23:4173');
+  const server = createServer(async (request, response) => {
+    const handled = await network.handle(request, response, new URL(request.url, 'http://localhost'));
+    if (!handled) response.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port + '/multiplayer/';
+  const scope = AbortSignal.timeout(7500);
+  const post = (uri, data) => fetch(base + uri, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data), signal: scope
+  });
+  const join = async (room, name) => {
+    const response = await post('join', { room, name });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const connect = async client => {
+    const response = await fetch(base + 'events?session=' + client.session, { signal: scope });
+    assert.match(response.headers.get('content-type'), /text\/event-stream/);
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = '';
+    return async predicate => {
+      while (!scope.aborted) {
+        const delimiter = buffer.indexOf('\n\n');
+        if (delimiter < 0) {
+          const { value, done } = await reader.read();
+          assert.equal(done, false);
+          buffer += decoder.decode(value, { stream: true });
+          continue;
+        }
+        const message = buffer.slice(0, delimiter);
+        buffer = buffer.slice(delimiter + 2);
+        const payload = message.split('\n').find(line => line.startsWith('data: '));
+        if (payload) {
+          const players = JSON.parse(payload.slice(6));
+          if (predicate(players)) return players;
+        }
+      }
+      throw new Error('The expected room state did not arrive.');
+    };
+  };
+
+  try {
+    const [a, b, other] = await Promise.all([join('campus', 'Asha'), join('campus', 'Sam'), join('another', 'Guest')]);
+    assert.equal(a.room, 'CAMPUS');
+    assert.equal(a.inviteBase, 'http://192.168.1.23:4173');
+    assert.notEqual(a.session, b.session);
+    const [fromA, fromB, fromOther] = await Promise.all([connect(a), connect(b), connect(other)]);
+    const walking = { x: 27, z: -76, yaw: 1.1, speed: 1.3, mode: 'walk' };
+    const cycling = { x: -24, z: -60, yaw: 2.5, speed: 7, mode: 'cycle' };
+    assert.equal((await post('pose', { session: 'wrong', pose: walking })).status, 404);
+    assert.equal((await post('pose', { session: a.session, pose: { ...walking, speed: 900 } })).status, 400);
+    assert.equal((await post('pose', { session: a.session, pose: walking })).status, 204);
+    assert.equal((await post('pose', { session: b.session, pose: cycling })).status, 204);
+    const [heardA, heardB, isolated] = await Promise.all([
+      fromA(players => players.some(player => player.id === b.id && player.pose)),
+      fromB(players => players.some(player => player.id === a.id && player.pose)),
+      fromOther(players => players.length > 0)
+    ]);
+    assert.deepEqual(heardA.find(player => player.id === b.id).pose, cycling);
+    assert.deepEqual(heardB.find(player => player.id === a.id).pose, walking);
+    assert.deepEqual(isolated.map(player => player.id), [other.id]);
+    assert.ok(heardA.every(player => !Object.hasOwn(player, 'session')));
+    assert.equal((await post('leave', { session: b.session })).status, 204);
+    assert.deepEqual((await fromA(players => players.length === 1)).map(player => player.id), [a.id]);
+  } finally {
+    network.close();
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
