@@ -641,7 +641,9 @@ export class World {
     const fx = Math.sin(cameraYaw), fz = -Math.cos(cameraYaw);
     const first = view.type === 'first';
     const scenic = view.type === 'scenic';
-    const gap = first ? 0 : scenic ? 31 : (mode === 'car' ? 8.0 : mode === 'walk' ? 5.4 : 6.3);
+    const chaseSpeed = !first && !scenic && mode !== 'walk' ? Math.abs(speed) : 0;
+    const gap = first ? 0 : scenic ? 31 : (mode === 'car' ? 8.0 : mode === 'walk' ? 5.4 : 6.3)
+      + Math.min(2.4, chaseSpeed * .112);
     const height = first ? mode === 'car' ? 1.90 : 1.76 : scenic ? 19 : mode === 'car' ? 4.0 : 3.0;
     this.headlight.intensity = this.night && mode !== 'walk' ? mode === 'car' ? 4.1 : mode === 'scooter' ? 2.9 : 1.4 : 0;
     if (this.headlight.intensity) {
@@ -661,7 +663,7 @@ export class World {
       }
     }
     let cx = x - fx * gap, cz = z - fz * gap;
-    const cy = height + view.pitch + (!first && !scenic ? Math.abs(speed) * .047 : 0);
+    const cy = first ? height : height + view.pitch + Math.min(1.10, chaseSpeed * .047);
     if (!first && !scenic && this.campus.blocked(cx, cz, .25)) {
       cx = x - fx * gap * .28;
       cz = z - fz * gap * .28;
@@ -669,8 +671,8 @@ export class World {
     const blend = now ? 1 : 1 - Math.exp(-dt * 7.5);
     this.temp.set(cx, cy, cz);
     this.camera.position.lerp(this.temp, blend);
-    const ahead = first ? 15 : scenic ? 12 : 17;
-    const targetHeight = first ? cy + view.pitch * 2 : scenic ? 2.1 : 1.8;
+    const ahead = first ? 15 : scenic ? 12 : 17 + Math.min(6, chaseSpeed * .23);
+    const targetHeight = first ? cy - view.pitch * 1.65 : scenic ? 2.1 : 1.8;
     this.temp.set(x + fx * ahead, targetHeight, z + fz * ahead);
     this.cameraTarget.lerp(this.temp, blend);
     this.camera.lookAt(this.cameraTarget);

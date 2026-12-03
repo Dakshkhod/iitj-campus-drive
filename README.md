@@ -17,14 +17,14 @@ Open **http://127.0.0.1:4173/** in a WebGL-capable browser. Pass another port as
 | WASD or arrow keys | Move and steer |
 | Space | Brake |
 | Shift | Sprint on foot or pedal faster |
-| Drag | Look around |
+| Move the mouse or drag on touch | Look around |
 | Enter / E | Get into a nearby vehicle or get out after slowing down |
 | 1 / 2 / 3 / 4 | Return to foot travel or find a cycle, scooter, or car |
 | C / T | Camera / time of day |
 | M / G / H | Campus map / multiplayer / controls |
 | R | Recover to a nearby road or restart the active trial |
 
-Free roam starts on foot next to a parked car. More vehicles are parked outside lecture halls, hostels, and departments. The game keeps a vehicle where you leave it during the session. Use the map or travel buttons to find a ride. Student groups walk between real campus destinations, gather near tapris, play around the grounds, and take evening walks. Press T to cycle through lighting, including Night. Touch devices show on-screen steering, acceleration, reverse and brake controls. Collect the eight Campus Passport stamps, enter either checkpoint time trial, or use the campus map to set a waypoint or fast travel. Stamps, distance and personal bests are saved in the current browser.
+Free roam starts on foot next to a parked car. More vehicles are parked outside lecture halls, hostels, and departments. The game keeps a vehicle where you leave it during the session. The chase camera follows the vehicle and settles behind it after you stop looking around. Use the map or travel buttons to find a ride. Student groups walk between real campus destinations, gather near tapris, play around the grounds, and take evening walks. Press T to cycle through lighting, including Night. Touch devices show on-screen steering, acceleration, reverse and brake controls. Collect the eight Campus Passport stamps, enter either checkpoint time trial, or use the campus map to set a waypoint or fast travel. Stamps, distance and personal bests are saved in the current browser.
 
 ## Play together on Wi-Fi
 

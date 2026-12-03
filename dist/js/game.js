@@ -1,5 +1,5 @@
 import { Campus } from './campus.js';
-import { clamp, heading, project, unproject } from './geo.js';
+import { clamp, heading, project, turnTo, unproject } from './geo.js';
 import { CampusMap } from './minimap.js';
 import { Multiplayer } from './multiplayer.js';
 
@@ -143,7 +143,7 @@ async function start() {
   const panel = $('panel');
   const held = new Set();
   const touches = new Map();
-  const view = { type: 'chase', orbit: 0, pitch: 0, walkYaw: player.yaw };
+  const view = { type: 'chase', orbit: 0, pitch: 0, walkYaw: player.yaw, lastLook: -Infinity };
   const UI = {
     speed: $('speed'), speedBar: $('speed-meter'), surface: $('surface'), distanceDriven: $('distance-driven'),
     kicker: $('objective-kicker'), title: $('objective-title'), detail: $('objective-body'),
@@ -152,7 +152,7 @@ async function start() {
     marker: $('world-label')
   };
   let waypoint = null, selected = null, target = null, route = [], trial = null, lightIndex = 0;
-  let activePanel = '', toastTimer = 0, drag = null, forceCamera = true, contextLost = false;
+  let activePanel = '', toastTimer = 0, hover = null, drag = null, forceCamera = true, contextLost = false;
   let passportGuidance = false;
   let rideTarget = null;
   let lastRideLabel = '';
@@ -508,7 +508,7 @@ async function start() {
   function resetInput() {
     held.clear();
     touches.clear();
-    drag = null;
+    hover = drag = null;
   }
 
   const compassPoints = new Map([[0, 'N'], [45, 'NE'], [90, 'E'], [135, 'SE'], [180, 'S'], [225, 'SW'], [270, 'W'], [315, 'NW']]);
@@ -592,6 +592,12 @@ async function start() {
       network.tick(time, dt, player);
       fleet.update(player);
       students.update(dt, player, world.night);
+      if (view.type === 'chase' && player.mode !== 'walk' && Math.abs(player.speed) > 1.15 &&
+        !drag && time - view.lastLook > 800) {
+        const ease = Math.exp(-dt * 3.15);
+        view.orbit = turnTo(0, view.orbit) * ease;
+        view.pitch *= ease;
+      }
       world.draw(player, view, time / 1000, dt, forceCamera);
       forceCamera = false;
       updateMarker();
@@ -720,20 +726,41 @@ async function start() {
       button.addEventListener(type, event => touches.delete(event.pointerId));
     }
   }
-  $('world').onpointerdown = event => {
-    if (event.button !== 0) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  function pointerPosition(event) {
+    return { id: event.pointerId, x: event.clientX, y: event.clientY };
+  }
+
+  canvas.onpointerenter = event => {
+    if (event.pointerType === 'mouse') hover = pointerPosition(event);
   };
-  $('world').onpointermove = event => {
-    if (!drag || drag.id !== event.pointerId) return;
-    view.orbit -= (event.clientX - drag.x) * .0062;
-    view.pitch = clamp(view.pitch + (event.clientY - drag.y) * .023, -1.4, 9);
-    drag.x = event.clientX;
-    drag.y = event.clientY;
+  canvas.onpointerleave = event => {
+    if (event.pointerType === 'mouse') hover = null;
   };
-  $('world').onpointerup = () => drag = null;
-  $('world').onpointercancel = () => drag = null;
+  canvas.onpointerdown = event => {
+    if (event.pointerType === 'mouse' || event.button !== 0 || drag) return;
+    canvas.setPointerCapture(event.pointerId);
+    drag = pointerPosition(event);
+  };
+  canvas.onpointermove = event => {
+    const mouse = event.pointerType === 'mouse';
+    const from = mouse ? hover : drag;
+    if (!mouse && (!from || from.id !== event.pointerId)) return;
+    const next = pointerPosition(event);
+    if (mouse) hover = next;
+    else drag = next;
+    if (!from || panel.open) return;
+    const dx = next.x - from.x, dy = next.y - from.y;
+    if (!dx && !dy) return;
+    view.orbit += dx * (mouse ? .0048 : -.0062);
+    view.pitch = clamp(view.pitch + dy * .023, view.type === 'first' ? -8 : -1.4, view.type === 'first' ? 8 : 9);
+    view.lastLook = performance.now();
+  };
+  function endDrag(event) {
+    if (drag?.id === event.pointerId) drag = null;
+  }
+  canvas.onpointerup = endDrag;
+  canvas.onpointercancel = endDrag;
+  canvas.onlostpointercapture = endDrag;
   $('world').addEventListener('webglcontextlost', event => {
     event.preventDefault();
     contextLost = true;
