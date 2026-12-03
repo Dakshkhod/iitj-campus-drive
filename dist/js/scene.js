@@ -25,7 +25,8 @@ function groundTexture() {
   const image = ctx.createImageData(256, 256);
   for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
     const i = (y * 256 + x) * 4;
-    const grain = Math.floor(212 + 17 * rng() + 10 * Math.sin((x * 3 + y * 2) / 256 * Math.PI * 2));
+    const warp = x / 256 * Math.PI * 2, weft = y / 256 * Math.PI * 2;
+    const grain = Math.floor(224 + 19 * rng() + 3 * Math.sin(2 * warp + weft) + 2 * Math.cos(warp - 3 * weft));
     image.data.set([grain, grain - 1, grain - 3, 255], i);
   }
   ctx.putImageData(image, 0, 0);
@@ -402,8 +403,10 @@ function addModels(scene, data, binary) {
       if (!material) {
         const [color, roughness, metalness, side, emissive, emissiveIntensity] = style;
         const finish = new T.Color(color);
-        const hsl = finish.getHSL({});
-        if (hsl.s > .06 && hsl.l > .21 && hsl.l < .91) finish.setHSL(hsl.h, Math.min(.88, hsl.s * 1.19), hsl.l);
+        const hsl = finish.getHSL({}, T.SRGBColorSpace);
+        if (hsl.s > .06 && hsl.l > .21 && hsl.l < .91) {
+          finish.setHSL(hsl.h, Math.min(.88, hsl.s * 1.19), hsl.l, T.SRGBColorSpace);
+        }
         material = paint(finish, { roughness, metalness: metalness * .43, side, emissive, emissiveIntensity });
         materials.set(key, material);
       }

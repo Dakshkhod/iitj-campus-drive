@@ -100,6 +100,8 @@ async function loadFile(path, type = 'json') {
 
 async function start() {
   if (!globalThis.THREE) throw new Error('The 3D engine did not load.');
+  // The palette uses sRGB hex values. Convert them before lighting the scene.
+  globalThis.THREE.ColorManagement.legacyMode = false;
   const canvas = $('world');
   const settings = { antialias: true, alpha: false, powerPreference: 'high-performance' };
   const context = canvas.getContext('webgl2', settings) || canvas.getContext('webgl', settings);
@@ -111,7 +113,7 @@ async function start() {
   ]);
 
   const campus = new Campus(data, details);
-  const home = campus.spawn({ x: -128, z: 366 }, 'car', Math.PI / 2);
+  const home = campus.spawn({ x: -39, z: 449 }, 'car', 0);
   const world = new World(canvas, context, campus, models, meshes);
   const player = new Player(world.scene, home);
   const map = new CampusMap(campus, $('mini'), $('full-map'));

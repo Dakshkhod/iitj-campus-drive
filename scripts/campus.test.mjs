@@ -33,6 +33,7 @@ class TestRenderer {
 }
 
 globalThis.THREE = { ...threeModule.exports, WebGLRenderer: TestRenderer };
+globalThis.THREE.ColorManagement.legacyMode = false;
 globalThis.devicePixelRatio = 1;
 globalThis.matchMedia = () => ({ matches: false });
 globalThis.document = {
@@ -47,7 +48,7 @@ const { Player, modes } = await import('../dist/js/player.js');
 const { World } = await import('../dist/js/scene.js');
 
 const find = id => campus.destinations.find(place => place.id === id);
-const home = campus.spawn({ x: -128, z: 366 }, 'car', Math.PI / 2);
+const home = campus.spawn({ x: -39, z: 449 }, 'car', 0);
 
 test('preserves mapped coordinates and campus limits', () => {
   for (const landmark of campus.destinations) {
