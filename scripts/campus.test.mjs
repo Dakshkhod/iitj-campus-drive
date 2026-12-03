@@ -228,13 +228,34 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
   assert.ok(world.chaseYaw > home.yaw && world.chaseYaw < player.yaw);
   assert.ok(world.camera.fov > startFov);
 
-  const girlProfile = { ...defaultProfile('girl'), outfit: 'kurti', hairStyle: 'braids', eyewear: 'shades' };
+  const girlProfile = { ...defaultProfile('girl'), outfit: 'kurti', bottomStyle: 'skirt', hairStyle: 'braids', eyewear: 'shades' };
   player.setMode('walk');
   player.setProfile(girlProfile);
   assert.equal(player.profile.gender, 'girl');
   assert.equal(player.profile.hairStyle, 'braids');
-  player.setEmote('dance');
+  assert.equal(player.profile.bottomStyle, 'skirt');
+  player.setEmote('hug');
   player.update(.016, {}, campus);
+  assert.ok(player.assets.walk.arms[0].rotation.x > .8 && player.assets.walk.arms[0].userData.forearm.rotation.x > .5);
+  player.setEmote('highfive');
+  player.update(.016, {}, campus);
+  assert.ok(player.assets.walk.arms[1].rotation.x > 1.0 && player.assets.walk.arms[1].userData.forearm.rotation.x > .5);
+  player.setMode('scooter');
+  player.update(.016, { forward: true, right: true }, campus);
+  assert.ok(player.assets.scooter.rider.arms[0].rotation.x > .7);
+  assert.ok(player.assets.scooter.rider.legs[0].leg.rotation.x > .7 && player.assets.scooter.rider.legs[0].knee.rotation.x < -.7);
+  player.setMode('cycle');
+  player.update(.016, { forward: true }, campus);
+  assert.ok(player.assets.cycle.rider.arms[0].rotation.x > .7);
+  assert.ok(player.assets.cycle.rider.legs[0].leg.rotation.x > .2 && player.assets.cycle.rider.legs[0].knee.rotation.x < -.4);
+  player.setMode('walk');
+  for (const gesture of ['pillion', 'cycle-pillion', 'car-seat']) {
+    player.gesture = gesture;
+    player.sync(0, 0, null);
+    assert.ok(player.assets.walk.legs[0].leg.rotation.x > .7 && player.assets.walk.legs[0].knee.rotation.x < -.9);
+    assert.ok(player.assets.walk.arms[0].rotation.x > .5 && player.assets.walk.arms[0].userData.forearm.rotation.x > .3);
+  }
+  player.gesture = null;
   world.drawPreview(player, .3, 1);
   assert.ok(characterOptions.boyHair.includes('quiff') && characterOptions.girlHair.includes('waves'));
 });

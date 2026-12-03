@@ -11,6 +11,13 @@ const hairNames = {
   fade: 'Fade', quiff: 'Quiff', parted: 'Side Part', curly: 'Curly',
   waves: 'Waves', ponytail: 'Ponytail', braids: 'Braids', bun: 'Bun'
 };
+const bottomNames = {
+  jeans: 'Jeans', cargos: 'Cargos', shorts: 'Shorts', skirt: 'Skirt', palazzo: 'Palazzo'
+};
+const outfitLabels = {
+  boy: { jacket: 'Varsity', hoodie: 'Hoodie', tee: 'Street Tee', kurti: 'Kurta' },
+  girl: { jacket: 'Cropped', hoodie: 'Hoodie', tee: 'Fitted Top', kurti: 'Kurti' }
+};
 const hexCss = hex => '#' + hex.toString(16).padStart(6, '0');
 const courses = [
   { id: 'academic', name: 'Academic Sprint', checkpoints: ['brain', 'fountain', 'library', 'lhc'] },
@@ -288,6 +295,11 @@ async function start() {
 
   function chooseTransport(mode) {
     if (trial) { say('End the time trial to switch vehicles.'); return; }
+    if (riding) {
+      if (mode === 'walk') stopRiding();
+      else say('Hop off before picking another vehicle.');
+      return;
+    }
     if (mode === 'walk') {
       if (fleet.current) interactWithVehicle();
       else if (rideTarget) { rideTarget = null; selectTarget(); }
@@ -622,16 +634,20 @@ async function start() {
     $('toggle-chat').setAttribute('aria-pressed', String(chatVisible));
   }
 
+  const rideSeats = new Set(['cycle', 'scooter', 'car']);
+
   function hopOnPeer(peer) {
-    if (!peer?.pose || (peer.pose.mode !== 'scooter' && peer.pose.mode !== 'car')) return;
+    if (!peer?.pose || !rideSeats.has(peer.pose.mode)) return;
     if (fleet.current) {
       if (!fleet.exit(player)) return;
       afterVehicleChange();
     }
-    const seat = peer.pose.mode === 'scooter' ? 'pillion' : 'car';
-    riding = { hostId: peer.id, hostName: peer.name, seat };
+    const mode = peer.pose.mode;
+    const seat = mode === 'scooter' ? 'pillion' : mode;
+    riding = { hostId: peer.id, hostName: peer.name, mode, seat };
     player.setMode('walk');
-    player.gesture = seat === 'pillion' ? 'pillion' : 'car-seat';
+    player.gesture = seat === 'pillion' ? 'pillion' : seat === 'cycle' ? 'cycle-pillion' : 'car-seat';
+    view.ridingMode = mode;
     network.sendInteraction(peer.id, 'ride-request').catch(() => {});
     say('Riding with ' + peer.name + '. Press F or Enter to hop off.');
     updatePeerPrompt();
@@ -641,7 +657,9 @@ async function start() {
     if (!riding) return;
     const prev = riding;
     riding = null;
+    view.ridingMode = null;
     player.gesture = null;
+    player.roll = 0;
     player.moveTo(fleet.spawnClear(player, 'walk', player.yaw));
     if (notify) network.sendInteraction(prev.hostId, 'ride-leave').catch(() => {});
     updatePeerPrompt();
@@ -673,6 +691,7 @@ async function start() {
         if (player.mode === 'walk' && (evt.kind === 'highfive' || evt.kind === 'hug')) {
           const fromPeer = network.peers.get(evt.fromId)?.peer;
           if (fromPeer?.pose && Math.hypot(fromPeer.pose.x - player.x, fromPeer.pose.z - player.z) < 6) {
+            player.walkDirection = player.yaw = heading(fromPeer.pose.x - player.x, fromPeer.pose.z - player.z);
             triggerEmote(evt.kind, 2400);
           }
         }
@@ -718,7 +737,12 @@ async function start() {
       addChatLine('', 'Challenged ' + peer.name + ' to race to ' + dest.name + '.', true);
       return;
     }
-    if (player.mode === 'walk') triggerEmote(kind, kind === 'dance' ? 5000 : 2500);
+    if (player.mode === 'walk') {
+      if (peer.pose && (kind === 'highfive' || kind === 'hug' || kind === 'wave')) {
+        player.walkDirection = player.yaw = heading(peer.pose.x - player.x, peer.pose.z - player.z);
+      }
+      triggerEmote(kind, kind === 'dance' ? 5000 : 2500);
+    }
     network.sendInteraction(peer.id, kind).catch(() => {});
   }
 
@@ -765,12 +789,14 @@ async function start() {
       const near = network.nearestPeer(player, 6.2);
       if (near) {
         const { peer } = near;
-        const canRide = player.mode === 'walk' && (peer.pose?.mode === 'scooter' || peer.pose?.mode === 'car');
+        const canRide = player.mode === 'walk' && rideSeats.has(peer.pose?.mode);
         key = 'near:' + peer.id + ':' + (canRide ? peer.pose.mode : 'foot');
         label = 'Near ' + peer.name + ' · Press F';
         if (canRide) {
+          const rideText = peer.pose.mode === 'car' ? 'Hop in car (F)'
+            : peer.pose.mode === 'scooter' ? 'Sit behind scooty (F)' : 'Sit on cycle (F)';
           actions.push({
-            text: peer.pose.mode === 'scooter' ? 'Ride pillion (F)' : 'Hop in car (F)',
+            text: rideText,
             primary: true,
             run: () => sendPeerAction(peer, 'ride')
           });
@@ -806,7 +832,7 @@ async function start() {
     if (pendingInvite) { acceptPendingInvite(); return true; }
     const near = network.nearestPeer(player, 6.2);
     if (!near) return false;
-    const canRide = player.mode === 'walk' && (near.peer.pose?.mode === 'scooter' || near.peer.pose?.mode === 'car');
+    const canRide = player.mode === 'walk' && rideSeats.has(near.peer.pose?.mode);
     sendPeerAction(near.peer, canRide ? 'ride' : 'highfive');
     return true;
   }
@@ -851,9 +877,10 @@ async function start() {
   }
 
   function readout() {
+    const activeMode = riding ? riding.mode : player.mode;
     UI.speed.textContent = Math.round(Math.abs(player.speed) * 3.6);
-    UI.speedBar.style.width = Math.min(100, Math.abs(player.speed) / modes[player.mode].boost * 100) + '%';
-    UI.surface.textContent = player.mode === 'walk' ? 'ON FOOT'
+    UI.speedBar.style.width = Math.min(100, Math.abs(player.speed) / modes[activeMode].boost * 100) + '%';
+    UI.surface.textContent = riding ? 'PASSENGER' : player.mode === 'walk' ? 'ON FOOT'
       : player.speed < -.1 && player.mode === 'car' ? 'REVERSE' : campus.surface(player.x, player.z).name;
     updateRidePrompt();
     UI.distanceDriven.textContent = displayDistance(save.distance + player.travel);
@@ -912,17 +939,26 @@ async function start() {
     const paused = panel.open || document.hidden;
     if (!paused) {
       if (riding) {
-        const hostPose = network.peers.get(riding.hostId)?.peer?.pose;
-        if (!hostPose || (hostPose.mode !== 'scooter' && hostPose.mode !== 'car')) {
+        const hostState = network.peers.get(riding.hostId);
+        const hostPose = hostState?.peer?.pose;
+        if (!hostPose || !rideSeats.has(hostPose.mode)) {
           stopRiding(false);
           say('Your ride ended.');
         } else {
-          const seat = seatOffset(hostPose, riding.seat);
+          const hostRef = hostState?.avatar
+            ? { x: hostState.avatar.x, z: hostState.avatar.z, yaw: hostState.avatar.yaw, mode: hostPose.mode }
+            : hostPose;
+          const seat = seatOffset(hostRef, riding.seat);
+          riding.mode = hostPose.mode;
+          riding.seat = hostPose.mode === 'scooter' ? 'pillion' : hostPose.mode;
+          view.ridingMode = hostPose.mode;
           player.x = seat.x;
           player.z = seat.z;
           player.yaw = seat.yaw;
           player.speed = hostPose.speed || 0;
           player.gesture = seat.gesture;
+          player.roll = (hostPose.mode === 'cycle' || hostPose.mode === 'scooter')
+            ? (hostState?.avatar?.assets?.[hostPose.mode]?.body?.rotation?.z || 0) : 0;
           player.sync(0, 0, null);
         }
       }
@@ -1099,8 +1135,23 @@ async function start() {
     for (const btn of document.querySelectorAll('[data-gender]')) {
       btn.setAttribute('aria-pressed', String(btn.dataset.gender === draftProfile.gender));
     }
+    const labels = outfitLabels[draftProfile.gender];
     for (const btn of document.querySelectorAll('[data-outfit]')) {
+      btn.textContent = labels[btn.dataset.outfit] || btn.dataset.outfit;
       btn.setAttribute('aria-pressed', String(btn.dataset.outfit === draftProfile.outfit));
+    }
+    const bottomList = $('bottom-list');
+    bottomList.replaceChildren();
+    const bottoms = draftProfile.gender === 'girl' ? characterOptions.girlBottoms : characterOptions.boyBottoms;
+    if (!bottoms.includes(draftProfile.bottomStyle)) draftProfile.bottomStyle = bottoms[0];
+    for (const style of bottoms) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill';
+      btn.textContent = bottomNames[style] || style;
+      btn.setAttribute('aria-pressed', String(style === draftProfile.bottomStyle));
+      btn.onclick = () => { draftProfile.bottomStyle = style; applyDraft(); };
+      bottomList.append(btn);
     }
     for (const btn of document.querySelectorAll('[data-eyewear]')) {
       btn.setAttribute('aria-pressed', String(btn.dataset.eyewear === draftProfile.eyewear));
@@ -1133,7 +1184,9 @@ async function start() {
       }
     };
     buildSwatches('top-colors', characterOptions.topColors, 'top');
+    buildSwatches('bottom-colors', characterOptions.bottomColors, 'bottom');
     buildSwatches('hair-colors', characterOptions.hairColors, 'hairColor');
+    buildSwatches('skin-colors', characterOptions.skinColors, 'skin');
   }
 
   function applyDraft() {
@@ -1173,8 +1226,7 @@ async function start() {
     btn.onclick = () => {
       const g = btn.dataset.gender;
       if (draftProfile.gender !== g) {
-        const base = defaultProfile(g);
-        draftProfile = { ...draftProfile, gender: g, hairStyle: base.hairStyle, height: base.height };
+        draftProfile = defaultProfile(g);
       }
       applyDraft();
     };

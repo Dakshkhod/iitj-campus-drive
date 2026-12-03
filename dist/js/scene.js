@@ -639,7 +639,8 @@ export class World {
   }
 
   draw(player, view, time, dt, now = false) {
-    const { x, z, yaw, speed, mode } = player;
+    const { x, z, yaw, speed } = player;
+    const mode = view.ridingMode || player.mode;
     const first = view.type === 'first';
     const scenic = view.type === 'scenic';
     if (now || this.chaseYaw === null || mode === 'walk' || first || scenic) {

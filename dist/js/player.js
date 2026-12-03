@@ -39,28 +39,31 @@ export const characterOptions = {
   boyHair: ['fade', 'quiff', 'parted', 'curly'],
   girlHair: ['waves', 'ponytail', 'braids', 'bun'],
   outfits: ['jacket', 'hoodie', 'tee', 'kurti'],
+  boyBottoms: ['jeans', 'cargos', 'shorts'],
+  girlBottoms: ['skirt', 'jeans', 'palazzo'],
   eyewear: ['none', 'shades', 'glasses'],
-  topColors: [0x2f6a96, 0xc84b44, 0x3a8b74, 0xe29f33, 0x625792, 0x262c34, 0xd85f79, 0xe8e2d4],
-  bottomColors: [0x273545, 0x1e2228, 0x485869, 0x7e6d5a, 0x3b493f],
-  hairColors: [0x1c1817, 0x3a261d, 0x5d3927, 0x24262c, 0x6e2d32],
-  skinColors: [0xc69375, 0xb98061, 0xa86f53, 0x935d48, 0x785042],
-  shoeColors: [0xedeae2, 0x242930, 0xc84b44, 0x346489]
+  topColors: [0x2f6a96, 0xd44d56, 0x3a8b74, 0xe8a336, 0x6c5ca4, 0x232933, 0xe86b92, 0xf2ece1],
+  bottomColors: [0x263547, 0x1b2026, 0x45586d, 0x7c6855, 0x394b40],
+  hairColors: [0x1a1514, 0x3b2419, 0x623925, 0x24262d, 0x742a34],
+  skinColors: [0xcfa082, 0xbe8566, 0xab7154, 0x935d48, 0x784f40],
+  shoeColors: [0xf2efe8, 0x20252c, 0xc84b44, 0x346489]
 };
 
 export function defaultProfile(gender = 'boy') {
   const girl = gender === 'girl';
   return {
     gender: girl ? 'girl' : 'boy',
-    outfit: girl ? 'hoodie' : 'jacket',
+    outfit: girl ? 'jacket' : 'jacket',
+    bottomStyle: girl ? 'skirt' : 'jeans',
     hairStyle: girl ? 'waves' : 'quiff',
-    hairColor: 0x1c1817,
-    top: girl ? 0xd85f79 : 0x2f6a96,
-    bottom: 0x273545,
-    shoes: 0xedeae2,
-    skin: 0xb98061,
+    hairColor: girl ? 0x3b2419 : 0x1a1514,
+    top: girl ? 0xe86b92 : 0x2f6a96,
+    bottom: girl ? 0x1b2026 : 0x263547,
+    shoes: 0xf2efe8,
+    skin: girl ? 0xcfa082 : 0xbe8566,
     eyewear: 'shades',
-    backpack: 0x262c34,
-    height: girl ? .97 : 1.02
+    backpack: girl ? false : 0x232933,
+    height: girl ? .96 : 1.03
   };
 }
 
@@ -68,12 +71,14 @@ export function normalizeProfile(raw = {}) {
   const gender = raw.gender === 'girl' || raw.narrow ? 'girl' : 'boy';
   const base = defaultProfile(gender);
   const validHair = gender === 'girl' ? characterOptions.girlHair : characterOptions.boyHair;
+  const validBottoms = gender === 'girl' ? characterOptions.girlBottoms : characterOptions.boyBottoms;
   const legacyStyle = raw.style === 'ponytail' || raw.style === 'bun' ? raw.style : null;
   const hairStyle = validHair.includes(raw.hairStyle) ? raw.hairStyle
     : legacyStyle && validHair.includes(legacyStyle) ? legacyStyle : base.hairStyle;
   return {
     gender,
     outfit: characterOptions.outfits.includes(raw.outfit) ? raw.outfit : base.outfit,
+    bottomStyle: validBottoms.includes(raw.bottomStyle) ? raw.bottomStyle : base.bottomStyle,
     hairStyle,
     hairColor: Number.isInteger(raw.hairColor) ? raw.hairColor : Number.isInteger(raw.hair) ? raw.hair : base.hairColor,
     top: Number.isInteger(raw.top) ? raw.top : base.top,
@@ -92,6 +97,7 @@ export function randomProfile(gender, rng = Math.random) {
   return normalizeProfile({
     gender: g,
     outfit: pick(characterOptions.outfits),
+    bottomStyle: pick(g === 'girl' ? characterOptions.girlBottoms : characterOptions.boyBottoms),
     hairStyle: pick(g === 'girl' ? characterOptions.girlHair : characterOptions.boyHair),
     hairColor: pick(characterOptions.hairColors),
     top: pick(characterOptions.topColors),
@@ -99,8 +105,8 @@ export function randomProfile(gender, rng = Math.random) {
     shoes: pick(characterOptions.shoeColors),
     skin: pick(characterOptions.skinColors),
     eyewear: rng() < .26 ? 'shades' : rng() < .42 ? 'glasses' : 'none',
-    backpack: rng() < .72 ? pick([0x262c34, 0x3b4d4a, 0x6f4a3c, 0x3d4356]) : false,
-    height: g === 'girl' ? .93 + rng() * .08 : .98 + rng() * .09
+    backpack: rng() < (g === 'girl' ? .45 : .70) ? pick([0x232933, 0x3b4d4a, 0x6f4a3c, 0x3d4356]) : false,
+    height: g === 'girl' ? .93 + rng() * .07 : .99 + rng() * .08
   });
 }
 
@@ -163,8 +169,18 @@ function makeCar(driverProfile = null) {
   block(model, rubber, 0, 1.08, 2.025, .35, .35, .125, ball);
   let driver = null;
   if (driverProfile) {
+    // Steering wheel inside the front cabin.
+    bar(model, black, [-.42, 1.18, -.32], [-.42, 1.29, -.18], .024);
+    const wheelRing = new T.Mesh(ring, black);
+    wheelRing.scale.set(.15, .15, .06);
+    wheelRing.position.set(-.42, 1.29, -.17);
+    wheelRing.rotation.x = .38;
+    model.add(wheelRing);
+
     driver = person('car', driverProfile);
     driver.node.position.set(-.42, .40, .08);
+    driver.legs.forEach(({ leg, knee }) => { leg.rotation.x = 1.22; knee.rotation.x = -1.24; });
+    driver.arms.forEach(arm => { arm.rotation.x = .92; arm.userData.forearm.rotation.x = .34; });
     model.add(driver.node);
   }
   const wheels = [];
@@ -216,45 +232,55 @@ function limbSegment(parent, mat, x, y, z, length, radius, geo = taper) {
 }
 
 function addFaceAndHair(spine, face, hair, profile, cycling, seated) {
-  const headY = .645;
+  const headY = .638;
   const headZ = -.012;
   const girl = profile.gender === 'girl';
-  const head = block(spine, face, 0, headY, headZ, .096, .112, .100, ball);
+  const head = block(spine, face, 0, headY, headZ, girl ? .088 : .096, girl ? .106 : .112, girl ? .094 : .100, ball);
   head.name = 'head';
-  block(spine, face, 0, headY - .064, headZ - .012, .072, .050, .074, taper);
+  // Sculpted chin/jaw: sleeker heart-shape on girl, stronger square jaw on boy.
+  block(spine, face, 0, headY - .062, headZ - .014, girl ? .054 : .074, .048, girl ? .060 : .074, girl ? taper : rod);
+  const blushColor = new T.Color(face.color.getHex()).lerp(new T.Color(0xd96868), girl ? .26 : .08).getHex();
+  const lipColor = new T.Color(face.color.getHex()).lerp(new T.Color(girl ? 0xb54454 : 0x8d5244), .48).getHex();
   for (const sign of [-1, 1]) {
-    block(spine, face, sign * .097, headY - .005, headZ + .008, .018, .034, .024, ball);
-    block(spine, eyeWhite, sign * .036, headY + .012, headZ - .091, .019, .011, .012, ball);
-    block(spine, irisMat, sign * .036, headY + .012, headZ - .098, .010, .010, .009, ball);
-    const brow = block(spine, hair, sign * .036, headY + .035, headZ - .093, .032, .007, .010);
-    brow.rotation.z = sign * (girl ? -.08 : -.04);
+    block(spine, face, sign * (girl ? .089 : .097), headY - .005, headZ + .008, .016, .032, .022, ball);
+    block(spine, eyeWhite, sign * (girl ? .033 : .036), headY + .012, headZ - (girl ? .084 : .091), girl ? .020 : .018, girl ? .013 : .010, .012, ball);
+    block(spine, irisMat, sign * (girl ? .033 : .036), headY + .012, headZ - (girl ? .091 : .098), .010, .010, .009, ball);
+    if (girl) {
+      block(spine, black, sign * .033, headY + .021, headZ - .089, .022, .004, .008);
+      block(spine, clothing(blushColor, skin, .72), sign * .052, headY - .014, headZ - .074, .020, .011, .012, ball);
+    }
+    const brow = block(spine, hair, sign * (girl ? .033 : .036), headY + .034, headZ - (girl ? .086 : .093), .030, .006, .010);
+    brow.rotation.z = sign * (girl ? -.13 : -.03);
   }
-  block(spine, face, 0, headY - .006, headZ - .104, .014, .026, .020, ball);
-  const mouthColor = new T.Color(face.color.getHex()).multiplyScalar(.72).getHex();
-  block(spine, clothing(mouthColor, skin, .68), 0, headY - .044, headZ - .092, girl ? .034 : .038, .009, .010, ball);
+  block(spine, face, 0, headY - .006, headZ - (girl ? .096 : .104), girl ? .012 : .015, .025, .018, ball);
+  block(spine, clothing(lipColor, skin, .62), 0, headY - .042, headZ - (girl ? .085 : .092), girl ? .030 : .036, girl ? .011 : .008, .010, ball);
 
   if (profile.eyewear === 'shades' || profile.eyewear === 'glasses') {
     const frameMat = black;
     const lensMat = profile.eyewear === 'shades' ? shadeLens : glass;
+    const fz = headZ - (girl ? .093 : .101);
     for (const sign of [-1, 1]) {
-      block(spine, frameMat, sign * .038, headY + .013, headZ - .101, .038, .024, .008);
-      block(spine, lensMat, sign * .038, headY + .013, headZ - .104, .032, .018, .006);
-      bar(spine, frameMat, [sign * .068, headY + .014, headZ - .096], [sign * .096, headY + .014, headZ - .002], .004);
+      block(spine, frameMat, sign * .036, headY + .013, fz, .036, .023, .008);
+      block(spine, lensMat, sign * .036, headY + .013, fz - .003, .030, .017, .006);
+      bar(spine, frameMat, [sign * .066, headY + .014, fz + .005], [sign * .090, headY + .014, headZ - .002], .004);
     }
-    block(spine, frameMat, 0, headY + .016, headZ - .102, .022, .005, .006);
+    block(spine, frameMat, 0, headY + .016, fz - .001, .022, .005, .006);
   }
 
   // Hair stays visible beneath helmets when cycling or scootering.
-  block(spine, hair, 0, headY + .055, headZ + .010, .105, .062, .108, ball);
-  block(spine, hair, 0, headY + .005, headZ + .055, .096, .085, .064, ball);
+  const hw = girl ? .098 : .104;
+  block(spine, hair, 0, headY + .055, headZ + .010, hw, .062, .106, ball);
+  block(spine, hair, 0, headY + .004, headZ + .052, hw * .92, .086, .064, ball);
   const style = profile.hairStyle;
-  if (style === 'quiff') {
-    const crest = block(spine, hair, 0, headY + .095, headZ - .038, .072, .042, .074, ball);
-    crest.rotation.x = .28;
+  if (style === 'fade') {
+    block(spine, hair, 0, headY + .078, headZ - .015, .082, .036, .082, ball);
+  } else if (style === 'quiff') {
+    const crest = block(spine, hair, 0, headY + .094, headZ - .038, .072, .046, .076, ball);
+    crest.rotation.x = .30;
   } else if (style === 'parted') {
     for (const sign of [-1, 1]) {
-      const bang = block(spine, hair, sign * .045, headY + .062, headZ - .062, .052, .032, .050, ball);
-      bang.rotation.z = -sign * .34;
+      const bang = block(spine, hair, sign * .044, headY + .062, headZ - .062, .052, .034, .052, ball);
+      bang.rotation.z = -sign * .35;
     }
   } else if (style === 'curly') {
     for (const [cx, cy, cz, r] of [[0, .09, -.03, .046], [-.055, .07, -.02, .038], [.055, .07, -.02, .038],
@@ -262,33 +288,42 @@ function addFaceAndHair(spine, face, hair, profile, cycling, seated) {
       block(spine, hair, cx, headY + cy, headZ + cz, r, r, r, ball);
     }
   } else if (style === 'ponytail') {
-    block(spine, clothing(profile.top, shirt), 0, headY + .046, headZ + .112, .028, .024, .024, ball);
-    const tail = block(spine, hair, 0, headY - .055, headZ + .125, .046, .165, .044, taper);
-    tail.rotation.x = .25;
+    for (const sign of [-1, 1]) {
+      const wisp = block(spine, hair, sign * .076, headY + .005, headZ - .044, .016, .076, .022, ball);
+      wisp.rotation.z = sign * .14;
+    }
+    block(spine, clothing(profile.top, shirt), 0, headY + .046, headZ + .108, .030, .024, .024, ball);
+    const tail = block(spine, hair, 0, headY - .065, headZ + .132, .054, .215, .050, flare);
+    tail.rotation.x = .26;
   } else if (style === 'bun') {
-    block(spine, hair, 0, headY + .105, headZ + .085, .054, .048, .052, ball);
-    for (const sign of [-1, 1]) block(spine, hair, sign * .078, headY - .005, headZ - .042, .016, .068, .020, ball);
+    block(spine, hair, 0, headY + .108, headZ + .078, .056, .050, .054, ball);
+    block(spine, clothing(profile.top, shirt), 0, headY + .082, headZ + .072, .058, .016, .058, rod);
+    for (const sign of [-1, 1]) block(spine, hair, sign * .074, headY - .010, headZ - .044, .016, .084, .022, ball);
   } else if (style === 'waves') {
     for (const sign of [-1, 1]) {
-      const lock = block(spine, hair, sign * .085, headY - .058, headZ + .018, .034, .185, .052, taper);
-      lock.rotation.z = sign * .10;
+      const bang = block(spine, hair, sign * .058, headY + .022, headZ - .056, .030, .084, .032, ball);
+      bang.rotation.z = -sign * .18;
+      const lock = block(spine, hair, sign * .082, headY - .072, headZ + .020, .034, .22, .050, flare);
+      lock.rotation.z = sign * .11;
     }
-    block(spine, hair, 0, headY - .065, headZ + .078, .094, .195, .046, taper);
+    block(spine, hair, 0, headY - .075, headZ + .082, .100, .24, .048, flare);
+    block(spine, hair, 0, headY - .175, headZ + .095, .086, .12, .042, taper);
   } else if (style === 'braids') {
     for (const sign of [-1, 1]) {
-      const braid = block(spine, hair, sign * .076, headY - .085, headZ - .022, .024, .210, .026, taper);
-      braid.rotation.z = sign * .12;
-      block(spine, clothing(profile.top, shirt), sign * .092, headY - .175, headZ - .026, .020, .016, .020, ball);
+      for (let b = 0; b < 3; b++) {
+        block(spine, hair, sign * (.076 + b * .006), headY - (.035 + b * .062), headZ - .015 - b * .014, .025, .040, .025, ball);
+      }
+      block(spine, clothing(profile.top, shirt), sign * .090, headY - .190, headZ - .046, .020, .016, .020, ball);
     }
   }
 
   if (cycling || seated) {
-    const shell = clothing(seated ? 0x2a333c : 0xe9eef2, black, .28, .22);
+    const shell = clothing(seated ? 0x263039 : 0xe9eef2, black, .28, .22);
     const accent = clothing(profile.top, gold, .35, .18);
-    block(spine, shell, 0, headY + .064, headZ + .004, .122, .072, .128, ball);
-    block(spine, accent, 0, headY + .092, headZ + .002, .040, .048, .126, ball);
+    block(spine, shell, 0, headY + .064, headZ + .004, .118, .072, .124, ball);
+    block(spine, accent, 0, headY + .092, headZ + .002, .038, .048, .122, ball);
     if (seated) {
-      const visor = block(spine, shadeLens, 0, headY + .022, headZ - .094, .108, .042, .056, rod);
+      const visor = block(spine, shadeLens, 0, headY + .022, headZ - .092, .104, .040, .054, rod);
       visor.rotation.x = Math.PI / 2;
     }
   }
@@ -300,74 +335,125 @@ function person(pose = 'walk', rawProfile = {}) {
   const model = new T.Group();
   const cycling = pose === 'cycle';
   const seated = pose === 'scooter' || pose === 'car';
-  const base = cycling ? 1.10 : pose === 'scooter' ? .87 : pose === 'car' ? .58 : .90;
+  const base = cycling ? 1.10 : pose === 'scooter' ? .91 : pose === 'car' ? .58 : .90;
   const top = clothing(profile.top, shirt, .72);
   const bottom = clothing(profile.bottom, pants, .82);
   const shoeMat = clothing(profile.shoes, soleMat, .62);
   const face = clothing(profile.skin, skin, .68);
   const hair = clothing(profile.hairColor, black, .78);
-  const innerTee = clothing(0xf2efe8, soleMat, .78);
+  const innerTee = clothing(0xf4f0e8, soleMat, .78);
   const spine = new T.Group();
   spine.position.y = base;
   if (cycling) spine.rotation.x = -.31;
   model.add(spine);
 
-  const shoulderW = girl ? .160 : .186;
-  const hipW = girl ? .132 : .140;
+  const shoulderW = girl ? .146 : .200;
+  const hipW = girl ? .142 : .134;
   const outfit = profile.outfit;
-  block(spine, bottom, 0, .020, .008, hipW, .125, .098, flare);
-  block(spine, black, 0, .074, .008, hipW * .94, .026, .095, rod);
-  block(spine, chrome, 0, .074, -.084, .034, .022, .012);
+  const bottomStyle = profile.bottomStyle;
+  const skirt = girl && bottomStyle === 'skirt' && !cycling;
+  const shorts = bottomStyle === 'shorts' && !cycling;
 
-  if (outfit === 'jacket') {
-    block(spine, innerTee, 0, .248, -.004, girl ? .122 : .144, .34, .090, taper);
-    for (const sign of [-1, 1]) {
-      block(spine, top, sign * (girl ? .060 : .072), .252, .005, girl ? .074 : .086, .345, .100, taper);
-    }
-    block(spine, top, 0, .252, .032, girl ? .138 : .164, .345, .068, taper);
-    block(spine, top, 0, .418, -.004, girl ? .100 : .112, .040, .090, rod);
-  } else if (outfit === 'hoodie') {
-    block(spine, top, 0, .252, .002, girl ? .142 : .168, .35, .104, taper);
-    block(spine, top, 0, .155, -.082, girl ? .135 : .155, .105, .035, ball);
-    block(spine, top, 0, .445, .068, .106, .052, .064, ball);
-    for (const sign of [-1, 1]) block(spine, innerTee, sign * .032, .31, -.098, .010, .14, .010);
-  } else if (outfit === 'kurti') {
-    block(spine, top, 0, .248, .002, girl ? .138 : .160, .34, .098, taper);
-    block(spine, top, 0, -.015, .008, girl ? .146 : .150, .17, .108, flare);
-    block(spine, innerTee, 0, .422, -.005, .078, .034, .082, rod);
+  // Pelvis / hips + belt / skirt.
+  block(spine, bottom, 0, .022, .008, hipW, .128, girl ? .106 : .096, flare);
+  if (skirt) {
+    block(spine, bottom, 0, -.055, .008, .170, .24, .138, flare);
+    block(spine, bottom, 0, .072, .008, .140, .026, .102, rod);
   } else {
-    block(spine, top, 0, .252, 0, girl ? .134 : .162, .34, .096, taper);
-    block(spine, top, 0, .425, -.005, .076, .030, .080, rod);
+    block(spine, black, 0, .074, .008, hipW * .94, .026, .095, rod);
+    block(spine, chrome, 0, .074, -.084, .034, .022, .012);
   }
-  block(spine, top, 0, .398, .002, shoulderW * .94, .068, .088, ball);
 
-  block(spine, face, 0, .485, -.010, .049, .135, .049, rod);
+  // Distinct Girl hourglass silhouette vs Boy athletic V-taper.
+  if (girl) {
+    const chestH = outfit === 'jacket' ? .26 : .31;
+    const chestY = outfit === 'jacket' ? .28 : .255;
+    block(spine, innerTee, 0, .205, 0, .106, .27, .080, rod);
+    if (outfit === 'jacket') {
+      for (const sign of [-1, 1]) {
+        block(spine, top, sign * .054, chestY, .006, .062, chestH, .092, taper);
+      }
+      block(spine, top, 0, chestY, .032, .124, chestH, .062, taper);
+      block(spine, top, 0, .33, -.032, .130, .090, .088, ball);
+    } else if (outfit === 'hoodie') {
+      block(spine, top, 0, .265, .002, .126, .32, .092, flare);
+      block(spine, top, 0, .33, -.026, .132, .095, .092, ball);
+      block(spine, top, 0, .435, .065, .098, .048, .060, ball);
+      for (const sign of [-1, 1]) block(spine, innerTee, sign * .028, .31, -.092, .009, .12, .009);
+    } else if (outfit === 'kurti') {
+      block(spine, top, 0, .255, .002, .120, .33, .090, taper);
+      block(spine, top, 0, .33, -.024, .128, .088, .088, ball);
+      if (!skirt) block(spine, top, 0, -.045, .008, .162, .24, .124, flare);
+      // Stylish contrasting dupatta drape across left shoulder.
+      const scarf = clothing(profile.shoes === 0xf2efe8 ? 0xf3d48c : profile.shoes, gold, .75);
+      const drape = block(spine, scarf, -.075, .24, -.018, .048, .36, .105, box);
+      drape.rotation.z = -.24;
+    } else {
+      block(spine, top, 0, .252, .002, .114, .32, .086, taper);
+      block(spine, top, 0, .33, -.025, .128, .088, .088, ball);
+    }
+    block(spine, top, 0, .400, .002, .138, .058, .078, ball);
+  } else {
+    if (outfit === 'jacket') {
+      block(spine, innerTee, 0, .252, -.004, .148, .34, .094, taper);
+      for (const sign of [-1, 1]) {
+        block(spine, top, sign * .076, .256, .006, .088, .345, .104, taper);
+      }
+      block(spine, top, 0, .256, .034, .172, .345, .070, taper);
+      block(spine, top, 0, .422, -.004, .118, .042, .094, rod);
+      block(spine, innerTee, 0, .088, .004, .148, .022, .098, rod);
+    } else if (outfit === 'hoodie') {
+      block(spine, top, 0, .256, .002, .176, .355, .108, taper);
+      block(spine, top, 0, .155, -.086, .160, .108, .036, ball);
+      block(spine, top, 0, .448, .070, .112, .054, .066, ball);
+      for (const sign of [-1, 1]) block(spine, innerTee, sign * .034, .31, -.102, .010, .14, .010);
+    } else if (outfit === 'kurti') {
+      block(spine, top, 0, .252, .002, .168, .35, .102, taper);
+      block(spine, top, 0, -.015, .008, .162, .17, .110, flare);
+      block(spine, top, 0, .432, -.004, .078, .036, .082, rod);
+      block(spine, innerTee, 0, .33, -.098, .022, .18, .010);
+    } else {
+      block(spine, top, 0, .256, 0, .170, .345, .100, taper);
+      block(spine, top, 0, .428, -.005, .080, .030, .084, rod);
+    }
+    block(spine, top, 0, .402, .002, .190, .074, .094, ball);
+  }
+
+  block(spine, face, 0, .482, -.010, girl ? .040 : .052, .135, girl ? .042 : .052, rod);
   addFaceAndHair(spine, face, hair, profile, cycling, seated);
 
   if (profile.backpack !== false && pose !== 'car') {
     const bag = clothing(profile.backpack, black, .75);
-    block(spine, bag, 0, .252, .122, .205, .24, .072);
-    block(spine, bag, 0, .368, .122, .096, .032, .034, ball);
-    block(spine, grey, 0, .295, .160, .140, .016, .010);
-    for (const x of [-.088, .088]) block(spine, bag, x, .28, -.015, .022, .26, .18);
+    block(spine, bag, 0, .252, .118, girl ? .175 : .205, .23, .068);
+    block(spine, bag, 0, .362, .118, .088, .030, .032, ball);
+    block(spine, grey, 0, .295, .154, .125, .015, .010);
+    for (const x of [-.078, .078]) block(spine, bag, x, .28, -.012, .020, .25, .17);
   }
 
   const longSleeve = outfit === 'jacket' || outfit === 'hoodie' || outfit === 'kurti';
+  const varsitySleeve = !girl && outfit === 'jacket' ? innerTee : top;
   const legs = [], arms = [];
   for (const sign of [-1, 1]) {
-    const legX = sign * (girl ? .082 : .092);
-    const leg = limbSegment(model, bottom, legX, base + .02, .01, .44, girl ? .068 : .076);
-    const knee = limbSegment(leg, bottom, 0, -.42, 0, .42, girl ? .053 : .058);
-    block(knee, shoeMat, 0, -.425, -.036, .062, .044, .122, ball);
-    block(knee, soleMat, 0, -.454, -.036, .066, .018, .128);
+    const legX = sign * (girl ? .076 : .094);
+    const thighMat = skirt ? face : bottom;
+    const calfMat = skirt || shorts ? face : bottom;
+    const thighR = girl ? .063 : bottomStyle === 'cargos' ? .082 : .076;
+    const calfR = girl ? .045 : bottomStyle === 'cargos' ? .066 : .058;
+    const leg = limbSegment(model, thighMat, legX, base + .02, .01, .44, thighR);
+    if (skirt) block(leg, bottom, 0, -.07, 0, thighR * 1.08, .14, thighR * 1.08, taper);
+    const knee = limbSegment(leg, calfMat, 0, -.42, 0, .42, calfR);
+    block(knee, shoeMat, 0, -.425, -.036, girl ? .054 : .064, .042, girl ? .112 : .126, ball);
+    block(knee, soleMat, 0, -.454, -.036, girl ? .058 : .068, .018, girl ? .118 : .132);
     legs.push({ leg, knee });
 
     const armX = sign * shoulderW;
-    const arm = limbSegment(spine, top, armX, .405, 0, .25, girl ? .045 : .052);
-    const forearm = limbSegment(arm, longSleeve ? top : face, 0, -.24, 0, .22, girl ? .036 : .042);
-    block(forearm, face, 0, -.235, 0, .038, .044, .036, ball);
-    if (sign < 0) block(forearm, chrome, 0, -.195, 0, .044, .016, .044, rod);
-    forearm.rotation.x = cycling || seated ? .66 : .19;
+    const armR = girl ? .037 : .055;
+    const foreR = girl ? .030 : .043;
+    const arm = limbSegment(spine, varsitySleeve, armX, .402, 0, .25, armR);
+    const forearm = limbSegment(arm, longSleeve ? varsitySleeve : face, 0, -.24, 0, .22, foreR);
+    block(forearm, face, 0, -.235, 0, girl ? .032 : .039, .042, girl ? .030 : .037, ball);
+    if (sign < 0) block(forearm, chrome, 0, -.195, 0, foreR * 1.15, .015, foreR * 1.15, rod);
+    forearm.rotation.x = cycling || seated ? .28 : .16;
     arm.userData.forearm = forearm;
     arms.push(arm);
   }
@@ -388,30 +474,32 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
   for (const [i, { leg, knee }] of actor.legs.entries()) {
     const swing = moving ? Math.sin(phase + i * Math.PI) * Math.min(.67, motion * .38) : 0;
     leg.rotation.set(swing, 0, 0);
-    knee.rotation.x = moving ? Math.max(.04, -swing * .69) : .035;
+    // Negative X rotation bends a downward shin backward at the knee.
+    knee.rotation.set(moving ? -Math.max(.04, -swing * .65) : -.035, 0, 0);
     const arm = actor.arms[i];
     arm.rotation.set(-swing * .62, 0, (i ? 1 : -1) * .09);
-    arm.userData.forearm.rotation.x = moving ? -.19 : -.11;
+    // Positive X rotation bends a downward forearm forward at the elbow.
+    arm.userData.forearm.rotation.x = moving ? .24 : .14;
   }
   const hand = actor.arms[side > 0 ? 0 : 1];
   if (gesture === 'chat') {
-    hand.rotation.x = -.24 - Math.max(0, Math.sin(beat * 3.1)) * .34;
-    hand.userData.forearm.rotation.x = -.61;
+    hand.rotation.x = .38 + Math.max(0, Math.sin(beat * 3.1)) * .34;
+    hand.userData.forearm.rotation.x = .82;
   }
   if (gesture === 'tea') {
-    hand.rotation.x = -.27 - Math.pow(Math.max(0, Math.sin(beat * 1.9)), 3) * .60;
-    hand.userData.forearm.rotation.x = -.84;
+    hand.rotation.x = .35 + Math.pow(Math.max(0, Math.sin(beat * 1.9)), 3) * .55;
+    hand.userData.forearm.rotation.x = 1.08;
   }
   if (gesture === 'wave') {
     const waveArm = actor.arms[1];
-    waveArm.rotation.set(-.55, 0, 2.45 + Math.sin(beat * 7.2) * .36);
-    waveArm.userData.forearm.rotation.x = -.22;
+    waveArm.rotation.set(.35, 0, 2.35 + Math.sin(beat * 7.2) * .35);
+    waveArm.userData.forearm.rotation.x = .32;
   }
   if (gesture === 'highfive') {
     const hiArm = actor.arms[1];
-    hiArm.rotation.set(-1.35 + Math.sin(beat * 6) * .18, 0, .28);
-    hiArm.userData.forearm.rotation.x = -.32;
-    actor.spine.rotation.x = -.08;
+    hiArm.rotation.set(1.52 + Math.sin(beat * 6) * .18, 0, .18);
+    hiArm.userData.forearm.rotation.x = 1.05;
+    actor.spine.rotation.x = -.07;
   }
   if (gesture === 'dance') {
     const bounce = Math.abs(Math.sin(beat * 5.2));
@@ -420,51 +508,58 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     for (const [i, { leg, knee }] of actor.legs.entries()) {
       const step = Math.sin(beat * 5.2 + i * Math.PI) * .24;
       leg.rotation.set(step, 0, (i ? 1 : -1) * .06);
-      knee.rotation.x = .24 + Math.max(0, -step);
-      actor.arms[i].rotation.set(-.85 + Math.cos(beat * 5.2 + i * Math.PI) * .48, 0, (i ? 1 : -1) * .45);
-      actor.arms[i].userData.forearm.rotation.x = -.92;
+      knee.rotation.x = -.24 - Math.max(0, step);
+      actor.arms[i].rotation.set(.85 + Math.cos(beat * 5.2 + i * Math.PI) * .48, 0, (i ? 1 : -1) * .36);
+      actor.arms[i].userData.forearm.rotation.x = 1.02;
     }
   }
   if (gesture === 'cheer') {
     actor.node.position.y = Math.abs(Math.sin(beat * 6.5)) * .12;
     for (const [i, arm] of actor.arms.entries()) {
-      arm.rotation.set(-.35, 0, (i ? 1 : -1) * (2.55 + Math.sin(beat * 9) * .24));
-      arm.userData.forearm.rotation.x = -.28;
+      arm.rotation.set(.35, 0, (i ? 1 : -1) * (2.55 + Math.sin(beat * 9) * .24));
+      arm.userData.forearm.rotation.x = .28;
     }
   }
   if (gesture === 'pair') hand.rotation.z = side * .19;
   if (gesture === 'hug') {
-    actor.spine.rotation.z = side * .12;
+    actor.spine.rotation.x = -.08;
+    actor.spine.rotation.z = side * .06;
     for (const [i, arm] of actor.arms.entries()) {
-      arm.rotation.x = -.76;
-      arm.rotation.z = (i ? 1 : -1) * -.32;
-      arm.userData.forearm.rotation.x = -.58;
+      arm.rotation.set(1.18, 0, (i ? -1 : 1) * .34);
+      arm.userData.forearm.rotation.x = .92;
     }
   }
-  if (gesture === 'pillion') {
-    actor.node.position.y = .22;
-    actor.spine.position.y = actor.base - .18;
-    actor.spine.rotation.x = -.16;
+  if (gesture === 'pillion' || gesture === 'cycle-pillion') {
+    const onScooter = gesture === 'pillion';
+    actor.node.position.y = onScooter ? .20 : .12;
+    actor.spine.position.y = actor.base - (onScooter ? .18 : .22);
+    actor.spine.rotation.x = onScooter ? -.14 : -.16;
     for (const [i, { leg, knee }] of actor.legs.entries()) {
-      leg.position.y = actor.base - .15;
-      leg.rotation.set(-.78, 0, (i ? 1 : -1) * .20);
-      knee.rotation.x = 1.22;
-      actor.arms[i].rotation.set(-.58, 0, (i ? 1 : -1) * -.12);
-      actor.arms[i].userData.forearm.rotation.x = -.44;
+      const sideSign = i ? 1 : -1;
+      leg.position.y = actor.base - (onScooter ? .15 : .19);
+      // Straddle outward past the rear body/wheel, then bend knees down to footrests.
+      leg.rotation.set(onScooter ? .82 : .88, 0, sideSign * (onScooter ? .56 : .34));
+      knee.rotation.set(onScooter ? -1.06 : -1.16, 0, -sideSign * (onScooter ? .36 : .18));
+      actor.arms[i].rotation.set(onScooter ? .78 : .74, 0, (i ? -1 : 1) * .12);
+      actor.arms[i].userData.forearm.rotation.x = .52;
     }
     return;
   }
   if (gesture === 'sit' || gesture === 'car-seat') {
     if (gesture === 'car-seat') {
-      actor.node.position.y = .28;
+      actor.node.position.y = .33;
       actor.spine.position.y -= .26;
+      for (const [i, arm] of actor.arms.entries()) {
+        arm.rotation.set(.62, 0, (i ? -1 : 1) * .08);
+        arm.userData.forearm.rotation.x = .66;
+      }
     } else {
       actor.spine.position.y -= .42;
     }
     for (const { leg, knee } of actor.legs) {
-      leg.position.y = actor.base - (gesture === 'car-seat' ? .25 : .39);
-      leg.rotation.x = -1.30;
-      knee.rotation.x = 1.31;
+      leg.position.y = actor.base - (gesture === 'car-seat' ? .24 : .39);
+      leg.rotation.x = 1.24;
+      knee.rotation.x = -1.26;
     }
   } else {
     for (const { leg } of actor.legs) leg.position.y = actor.base + .01;
@@ -495,14 +590,29 @@ function makeCycle(parked = false, profile = {}) {
   }
   const frame = [[0, .42, .07], [0, .88, .26], [0, .78, -.43], [0, .347, .61]];
   for (const [a, b] of [[0, 1], [0, 2], [1, 2], [1, 3], [0, 3]]) bar(model, paint, frame[a], frame[b], .025);
-  bar(model, grey, frame[2], [0, .347, -.61], .025);
-  bar(model, grey, frame[2], [0, .98, -.51], .021);
-  bar(model, black, [-.26, .99, -.53], [.26, .99, -.53], .025);
+  const bars = new T.Group();
+  bars.position.set(0, .78, -.43);
+  bar(bars, grey, [0, 0, 0], [0, -.433, -.18], .024);
+  bar(bars, grey, [0, 0, 0], [0, .20, -.08], .021);
+  bar(bars, black, [-.26, .21, -.10], [.26, .21, -.10], .024);
+  for (const sign of [-1, 1]) block(bars, rubber, sign * .22, .21, -.10, .09, .030, .030, rod).rotation.z = Math.PI / 2;
+  model.add(bars);
+  const crank = new T.Group();
+  crank.position.set(0, .42, .07);
+  block(crank, grey, 0, 0, 0, .03, .11, .11, rod).rotation.z = Math.PI / 2;
+  for (const sign of [-1, 1]) {
+    bar(crank, chrome, [sign * .05, 0, 0], [sign * .09, sign * .15, 0], .012);
+    block(crank, black, sign * .13, sign * .15, 0, .065, .018, .085);
+  }
+  model.add(crank);
+  // Rear carrier rack for a second campus rider.
+  block(model, black, 0, .77, .53, .17, .025, .36);
+  for (const sign of [-1, 1]) bar(model, grey, [sign * .065, .76, .66], [sign * .045, .36, .61], .012);
   block(model, black, 0, .91, .25, .21, .045, .27, ball);
   const rider = parked ? null : person('cycle', profile);
   if (rider) model.add(rider.node);
   else bar(model, black, [0, .36, .19], [.21, .026, .25], .014);
-  return { node: model, wheels, rider, body: model, paint, owned: [paint] };
+  return { node: model, wheels, bars, crank, rider, body: model, paint, owned: [paint] };
 }
 
 function makeScooter(parked = false, profile = {}) {
@@ -527,15 +637,21 @@ function makeScooter(parked = false, profile = {}) {
   bodyProfile(model, paint, [[.11, .51], [.28, .76], [.68, .77], [.86, .65], [.91, .48]], .56);
   block(model, black, 0, .81, .40, .42, .13, .66, ball);
   block(model, black, 0, .38, -.09, .38, .055, .55);
-  block(model, whiteLight, 0, 1.01, -.568, .24, .112, .071, ball);
+  for (const sign of [-1, 1]) block(model, chrome, sign * .27, .35, .42, .08, .020, .06);
   block(model, tail, 0, .64, .856, .23, .071, .06, ball);
   block(model, chrome, 0, .52, .89, .16, .075, .025);
-  bar(model, grey, [.0, .36, -.56], [.0, 1.10, -.45], .047);
-  bar(model, black, [-.30, 1.09, -.43], [.30, 1.09, -.43], .028);
+  bar(model, grey, [.0, .36, -.56], [.0, .92, -.48], .047);
+  const bars = new T.Group();
+  bars.position.set(0, .92, -.48);
+  bar(bars, grey, [0, 0, 0], [0, .18, .03], .042);
+  bar(bars, black, [-.30, .17, .05], [.30, .17, .05], .028);
+  block(bars, whiteLight, 0, .09, -.088, .24, .112, .071, ball);
   for (const sign of [-1, 1]) {
-    bar(model, grey, [sign * .24, 1.09, -.43], [sign * .31, 1.29, -.45], .014);
-    block(model, black, sign * .33, 1.30, -.45, .089, .046, .038, ball);
+    block(bars, rubber, sign * .26, .17, .05, .10, .034, .034, rod).rotation.z = Math.PI / 2;
+    bar(bars, grey, [sign * .24, .17, .05], [sign * .31, .37, .03], .014);
+    block(bars, black, sign * .33, .38, .03, .089, .046, .038, ball);
   }
+  model.add(bars);
   const rider = parked ? null : person('scooter', profile);
   if (rider) {
     rider.node.position.z = .22;
@@ -543,7 +659,7 @@ function makeScooter(parked = false, profile = {}) {
   } else {
     bar(model, black, [0, .32, .20], [.27, .02, .30], .017);
   }
-  return { node: model, wheels, rider, body: model, paint, tail, owned: [paint, tail] };
+  return { node: model, wheels, bars, rider, body: model, paint, tail, owned: [paint, tail] };
 }
 
 function applyVehicleColor(asset, color) {
@@ -605,6 +721,7 @@ export class Player {
     this.emote = 'none';
     this.emoteBeat = 0;
     this.gesture = null;
+    this.roll = 0;
     this.travel = 0;
     this.hit = 0;
     this.setMode(spawn.mode || 'walk');
@@ -638,7 +755,7 @@ export class Player {
 
   setMode(mode, color) {
     this.mode = mode;
-    this.speed = this.steer = this.slip = 0;
+    this.speed = this.steer = this.slip = this.roll = 0;
     this.color = color;
     for (const [id, { node }] of Object.entries(this.assets)) node.visible = id === mode;
     applyVehicleColor(this.assets[mode], color);
@@ -650,7 +767,7 @@ export class Player {
     this.z = point.z;
     this.yaw = point.yaw;
     this.walkDirection = point.yaw;
-    this.speed = this.steer = this.slip = 0;
+    this.speed = this.steer = this.slip = this.roll = 0;
     this.stride = 0;
     this.sync(0, 0, false);
   }
@@ -734,32 +851,45 @@ export class Player {
 
   sync(steer, moved, braking) {
     this.root.position.set(this.x, 0, this.z);
-    this.root.rotation.y = -this.yaw;
+    this.root.rotation.set(0, -this.yaw, this.roll || 0);
     const asset = this.assets[this.mode];
+    const steerAngle = -steer * modes[this.mode].steering / (1 + Math.abs(this.speed) * .08);
     if (asset.wheels) {
       const radius = modes[this.mode].wheel;
       for (const { holder, wheel, front } of asset.wheels) {
         wheel.rotation.x = -this.phase / radius;
-        if (front) holder.rotation.y = -steer * modes[this.mode].steering / (1 + Math.abs(this.speed) * .08);
+        if (front) holder.rotation.y = steerAngle;
       }
     }
+    if (asset.bars) asset.bars.rotation.y = steerAngle;
+    if (asset.crank) asset.crank.rotation.x = -this.phase * 1.4;
     if (asset.tail && braking !== null) asset.tail.emissiveIntensity = braking ? 2.4 : .56;
     if (this.mode === 'car') asset.body.rotation.z = steer * Math.min(.045, Math.abs(this.speed) * .0035);
     if (this.mode === 'cycle') {
-      asset.body.rotation.z = steer * Math.min(.19, Math.abs(this.speed) * .025);
-      asset.rider.arms.forEach(arm => { arm.rotation.x = -.9; });
+      const lean = steer * Math.min(.20, Math.abs(this.speed) * .025);
+      asset.body.rotation.z = lean;
+      asset.rider.spine.rotation.y = steerAngle * .45;
+      asset.rider.arms.forEach((arm, i) => {
+        arm.rotation.set(1.04 + (i ? 1 : -1) * steerAngle * .22, 0, (i ? 1 : -1) * .06);
+        arm.userData.forearm.rotation.x = .24;
+      });
       asset.rider.legs.forEach(({ leg, knee }, i) => {
         const cycle = Math.sin(this.phase * 1.4 + i * Math.PI);
-        leg.rotation.x = -.48 + cycle * .34;
-        knee.rotation.x = .72 - cycle * .29;
+        leg.rotation.x = .66 + cycle * .36;
+        knee.rotation.x = -.88 - Math.cos(this.phase * 1.4 + i * Math.PI) * .32;
       });
     }
     if (this.mode === 'scooter') {
-      asset.body.rotation.z = steer * Math.min(.22, Math.abs(this.speed) * .023);
-      asset.rider.arms.forEach(arm => { arm.rotation.x = -.83; });
-      asset.rider.legs.forEach(({ leg, knee }) => {
-        leg.rotation.x = -.86;
-        knee.rotation.x = 1.25;
+      const lean = steer * Math.min(.22, Math.abs(this.speed) * .023);
+      asset.body.rotation.z = lean;
+      asset.rider.spine.rotation.set(-.09, steerAngle * .42, 0);
+      asset.rider.arms.forEach((arm, i) => {
+        arm.rotation.set(1.10 + (i ? 1 : -1) * steerAngle * .25, 0, (i ? 1 : -1) * .07);
+        arm.userData.forearm.rotation.x = .28;
+      });
+      asset.rider.legs.forEach(({ leg, knee }, i) => {
+        leg.rotation.set(1.06, 0, (i ? 1 : -1) * .12);
+        knee.rotation.x = -1.10;
       });
     }
     if (this.mode === 'walk') {
@@ -784,6 +914,7 @@ export class Player {
       this.phase += travel * alpha * Math.sign(this.speed);
       if (this.mode === 'walk' && travel * alpha > .008) this.stride += dt * (4.2 + Math.abs(this.speed) * 1.15);
     }
+    if (!this.gesture) this.roll = 0;
     this.sync(0, travel * alpha > .008, null);
   }
 

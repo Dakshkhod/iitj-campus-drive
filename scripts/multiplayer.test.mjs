@@ -87,6 +87,15 @@ test('exchanges live poses across two clients, keeps rooms separate, and announc
     const hiAtB = await fromB(evt => evt.kind === 'highfive' && evt.fromId === a.id, 'interaction');
     assert.equal(hiAtB.targetId, b.id);
 
+    for (const seat of ['cycle', 'pillion', 'car']) {
+      assert.equal((await post('pose', {
+        session: a.session,
+        pose: { ...walking, riding: { hostId: b.id, seat } }
+      })).status, 204);
+      const riderView = await fromB(players => players.find(player => player.id === a.id)?.pose?.riding?.seat === seat);
+      assert.equal(riderView.find(player => player.id === a.id).pose.riding.hostId, b.id);
+    }
+
     assert.equal((await post('leave', { session: b.session })).status, 204);
     assert.deepEqual((await fromA(players => players.length === 1)).map(player => player.id), [a.id]);
   } finally {

@@ -8,6 +8,7 @@ const allowedInteractions = new Set([
 ]);
 const allowedGenders = new Set(['boy', 'girl']);
 const allowedOutfits = new Set(['jacket', 'hoodie', 'tee', 'kurti']);
+const allowedBottoms = new Set(['jeans', 'cargos', 'shorts', 'skirt', 'palazzo']);
 const allowedHair = new Set(['fade', 'quiff', 'parted', 'curly', 'waves', 'ponytail', 'braids', 'bun']);
 const allowedEyewear = new Set(['none', 'shades', 'glasses']);
 const maxRoomSize = 16;
@@ -44,6 +45,7 @@ function sanitizeProfile(raw) {
   if (!allowedGenders.has(raw.gender)) return null;
   const profile = { gender: raw.gender };
   if (allowedOutfits.has(raw.outfit)) profile.outfit = raw.outfit;
+  if (allowedBottoms.has(raw.bottomStyle)) profile.bottomStyle = raw.bottomStyle;
   if (allowedHair.has(raw.hairStyle)) profile.hairStyle = raw.hairStyle;
   if (allowedEyewear.has(raw.eyewear)) profile.eyewear = raw.eyewear;
   for (const field of ['top', 'bottom', 'shoes', 'skin', 'hairColor']) {
@@ -57,7 +59,7 @@ function sanitizeProfile(raw) {
 function sanitizeRiding(raw) {
   if (!raw || typeof raw !== 'object') return null;
   if (typeof raw.hostId !== 'string' || !raw.hostId || raw.hostId.length > 32) return null;
-  if (raw.seat !== 'pillion' && raw.seat !== 'car') return null;
+  if (!['pillion', 'cycle', 'car'].includes(raw.seat)) return null;
   return { hostId: raw.hostId, seat: raw.seat };
 }
 

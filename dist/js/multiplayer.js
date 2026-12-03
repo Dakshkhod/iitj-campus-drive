@@ -84,12 +84,15 @@ function disposeSprite(sprite) {
 
 export function seatOffset(hostPose, seat) {
   const sin = Math.sin(hostPose.yaw), cos = Math.cos(hostPose.yaw);
+  if (seat === 'cycle' || hostPose.mode === 'cycle') {
+    return { x: hostPose.x - sin * .52, z: hostPose.z + cos * .52, yaw: hostPose.yaw, gesture: 'cycle-pillion' };
+  }
   if (seat === 'pillion' || hostPose.mode === 'scooter') {
-    return { x: hostPose.x - sin * .50, z: hostPose.z + cos * .50, yaw: hostPose.yaw, gesture: 'pillion' };
+    return { x: hostPose.x - sin * .56, z: hostPose.z + cos * .56, yaw: hostPose.yaw, gesture: 'pillion' };
   }
   return {
-    x: hostPose.x + cos * .44 - sin * .06,
-    z: hostPose.z + sin * .44 + cos * .06,
+    x: hostPose.x + cos * .42 - sin * .08,
+    z: hostPose.z + sin * .42 + cos * .08,
     yaw: hostPose.yaw,
     gesture: 'car-seat'
   };
@@ -277,23 +280,35 @@ export class Multiplayer {
       }
       if (pruned) this.setPeers([...this.localPeers.values()]);
     }
-    for (const state of this.peers.values()) {
+    const syncPeer = (state, isPassenger) => {
       const { peer } = state;
-      if (!peer.pose) continue;
+      if (!peer.pose) return;
+      const ridingPeer = !!peer.pose.riding?.hostId;
+      if (ridingPeer !== isPassenger) return;
       let pose = peer.pose;
       let gesture = null;
-      if (pose.riding?.hostId) {
-        const hostPose = pose.riding.hostId === this.session.id ? player : this.peers.get(pose.riding.hostId)?.peer?.pose;
-        if (hostPose && (hostPose.mode === 'scooter' || hostPose.mode === 'car')) {
-          const seat = seatOffset(hostPose, pose.riding.seat);
+      let roll = 0;
+      if (ridingPeer) {
+        const hostId = pose.riding.hostId;
+        const hostState = hostId === this.session.id ? null : this.peers.get(hostId);
+        const rawHost = hostId === this.session.id ? player : hostState?.peer?.pose;
+        if (rawHost && ['cycle', 'scooter', 'car'].includes(rawHost.mode)) {
+          const hostRef = hostState?.avatar
+            ? { x: hostState.avatar.x, z: hostState.avatar.z, yaw: hostState.avatar.yaw, mode: rawHost.mode }
+            : rawHost;
+          const seat = seatOffset(hostRef, pose.riding.seat);
           pose = { ...pose, x: seat.x, z: seat.z, yaw: seat.yaw, mode: 'walk', speed: 0 };
           gesture = seat.gesture;
+          if (rawHost.mode === 'cycle' || rawHost.mode === 'scooter') {
+            const hostObj = hostId === this.session.id ? player : hostState?.avatar;
+            roll = hostObj?.assets?.[rawHost.mode]?.body?.rotation?.z || 0;
+          }
         }
       }
       const distance = Math.hypot(pose.x - player.x, pose.z - player.z);
       if (distance > 325) {
         if (state.avatar) state.avatar.root.visible = false;
-        continue;
+        return;
       }
       const profile = peer.profile || pose.profile;
       if (!state.avatar) {
@@ -308,9 +323,12 @@ export class Multiplayer {
         state.bubble = null;
       }
       state.avatar.gesture = gesture;
+      state.avatar.roll = roll;
       state.avatar.root.visible = true;
       state.avatar.followPose(pose, dt);
-    }
+    };
+    for (const state of this.peers.values()) syncPeer(state, false);
+    for (const state of this.peers.values()) syncPeer(state, true);
     if (this.pending || time - this.lastSend < 90) return;
     this.lastSend = time;
     const yaw = Math.atan2(Math.sin(player.yaw), Math.cos(player.yaw));
