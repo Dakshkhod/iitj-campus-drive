@@ -1,0 +1,29 @@
+{
+  "source": "OpenStreetMap contributors, retrieved 2026-12-03",
+  "areas": [
+    {
+      "type": "Feature",
+      "properties": {
+        "osm_id": "1525677939",
+        "name": "Skatepark",
+        "area_type": "pitch",
+        "sport": "skateboard",
+        "source": "osm"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[73.117443, 26.4768628], [73.117422, 26.4765672], [73.1176671, 26.4765508], [73.1176673, 26.4768496], [73.117443, 26.4768628]]]
+      }
+    }
+  ],
+  "places": [
+    { "id": "1525677939", "name": "Skatepark", "category": "sports", "lng": 73.11754985, "lat": 26.4767076 }
+  ],
+  "crossings": [
+    { "id": "12979131804", "lng": 73.1170592, "lat": 26.4710397 },
+    { "id": "13930568804", "lng": 73.1213152, "lat": 26.4807019 },
+    { "id": "13942299840", "lng": 73.1152677, "lat": 26.4774043 },
+    { "id": "13942299841", "lng": 73.1162163, "lat": 26.4819172 },
+    { "id": "13942299842", "lng": 73.1171934, "lat": 26.4771655 }
+  ]
+}

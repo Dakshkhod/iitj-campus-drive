@@ -8,8 +8,8 @@ export const modes = {
 };
 
 const material = (color, roughness = .78, metalness = .04) => new T.MeshStandardMaterial({ color, roughness, metalness });
-const gold = material(0xe6aa32, .40, .17);
-const goldDark = material(0xae761e, .55, .16);
+const gold = material(0xf8a71a, .34, .13);
+const goldDark = material(0xb95820, .49, .16);
 const rubber = material(0x222725);
 const black = material(0x272e2d, .49, .13);
 const grey = material(0x727a76, .39, .38);
@@ -17,8 +17,8 @@ const glass = material(0x354a52, .23, .28);
 const chrome = material(0xd5d8c7, .44, .35);
 const whiteLight = new T.MeshStandardMaterial({ color: 0xfff7d5, emissive: 0xffe6af, emissiveIntensity: .32 });
 const redLight = new T.MeshStandardMaterial({ color: 0xd73525, emissive: 0xe23624, emissiveIntensity: .56 });
-const red = material(0xcf5940, .57, .18);
-const shirt = material(0xa7c5ad);
+const red = material(0xf04e4d, .48, .14);
+const shirt = material(0x4ed2b0);
 const pants = material(0x354e55);
 const skin = material(0xb98061);
 const box = new T.BoxGeometry(1, 1, 1);

@@ -6,7 +6,8 @@ import { Campus } from '../dist/js/campus.js';
 import { project, unproject } from '../dist/js/geo.js';
 
 const readData = name => readFileSync(new URL('../dist/data/' + name, import.meta.url));
-const campus = new Campus(JSON.parse(readData('campus.json')));
+const details = JSON.parse(readData('campus-details.json'));
+const campus = new Campus(JSON.parse(readData('campus.json')), details);
 const models = JSON.parse(readData('models.json'));
 const data = readData('models.bin');
 const binary = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
@@ -60,6 +61,18 @@ test('preserves mapped coordinates and campus limits', () => {
   assert.equal(campus.inside(-5000, 0), false);
   assert.ok(campus.roads.some(road => road.type === 'cycleway' && road.cycle && !road.drive));
   assert.ok(campus.roads.some(road => road.type === 'footway' && road.foot && !road.drive));
+});
+
+test('keeps supplemental skatepark and crossing geometry on the campus map', () => {
+  const skatepark = campus.areas.find(({ props }) => props.osm_id === '1525677939');
+  assert.equal(skatepark?.props.sport, 'skateboard');
+  assert.equal(campus.places.find(place => place.id === '1525677939')?.name, 'Skatepark');
+  assert.ok(campus.crossings.length >= 5);
+  for (const [x, z] of campus.crossings) {
+    assert.ok(campus.inside(x, z));
+    const road = campus.nearest(x, z, 'car');
+    assert.ok(road && road.d < 12);
+  }
 });
 
 test('routes all championship checkpoints and starts outside the first trigger', () => {

@@ -33,15 +33,19 @@ function projectPolygons(features) {
 }
 
 export class Campus {
-  constructor(map) {
-    this.places = map.places;
+  constructor(map, supplement = {}) {
+    const knownPlaces = new Set(map.places.map(place => String(place.id)));
+    this.places = map.places.concat((supplement.places || []).filter(place => !knownPlaces.has(String(place.id))));
     this.entrances = map.entrances;
     const university = map.areas.filter(feature => ['603118968', '603118969'].includes(String(feature.properties.osm_id)));
     this.boundaries = projectPolygons(university);
     this.bounds = extent(this.boundaries.flatMap(({ rings }) => rings[0]));
     this.buildings = projectPolygons(map.buildings).filter(building => !/^proposed/i.test(building.props.name || ''));
     this.greens = projectPolygons(map.greens);
-    this.areas = projectPolygons(map.areas).filter(area => !university.some(feature => feature.properties === area.props));
+    const knownAreas = new Set(map.areas.map(feature => String(feature.properties.osm_id)));
+    const areas = map.areas.concat((supplement.areas || []).filter(feature => !knownAreas.has(String(feature.properties.osm_id))));
+    this.areas = projectPolygons(areas).filter(area => !university.some(feature => feature.properties === area.props));
+    this.crossings = (supplement.crossings || []).map(({ lng, lat }) => project([lng, lat]));
     this.berms = projectPolygons(map.berms);
     this.trees = map.trees;
     this.roadGrid = new Grid(56);

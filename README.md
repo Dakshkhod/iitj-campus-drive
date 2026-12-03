@@ -35,7 +35,7 @@ Rooms support up to 16 players. You can see nearby players' names, position and 
 
 ## Campus data
 
-The game imports the published map layers and bundled overlay from the sibling IITJ Maps checkout. Real coordinates drive placement, routing, discovery and the minimap. Detailed landmark meshes are baked from the existing 3D builders and Brain Tree OBJ using their existing placements and dimensions. Remaining mapped buildings use footprint-based geometry with inferred heights and façades. The world models campus exteriors on level ground.
+The game imports the published map layers and bundled overlay from the sibling IITJ Maps checkout. Real coordinates drive placement, routing, discovery and the minimap. The [skatepark footprint](https://www.openstreetmap.org/way/1525677939) and five mapped crossings come from a separate OpenStreetMap extract saved in `dist/data/campus-details.json`. Field, running track and crossing surface markings are illustrative and follow mapped footprints or positions. Detailed landmark meshes are baked from the existing 3D builders and Brain Tree OBJ using their existing placements and dimensions. Remaining mapped buildings use footprint-based geometry with inferred heights and façades. The world models campus exteriors on level ground.
 
 To refresh the imported map and models, run `npm.cmd run import-campus`. Pass the full IITJ Maps checkout path after `--` if the checkout is located elsewhere. The importer reads the source checkout and writes the game's assets in `dist/`.
 

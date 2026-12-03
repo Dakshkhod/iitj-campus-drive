@@ -105,12 +105,12 @@ async function start() {
   const context = canvas.getContext('webgl2', settings) || canvas.getContext('webgl', settings);
   if (!context) throw new Error(blockedMessage);
 
-  const [{ World }, { Player, modes }, data, models, meshes] = await Promise.all([
-    import('./scene.js'), import('./player.js'), loadFile('data/campus.json'),
+  const [{ World }, { Player, modes }, data, details, models, meshes] = await Promise.all([
+    import('./scene.js'), import('./player.js'), loadFile('data/campus.json'), loadFile('data/campus-details.json'),
     loadFile('data/models.json'), loadFile('data/models.bin', 'arrayBuffer')
   ]);
 
-  const campus = new Campus(data);
+  const campus = new Campus(data, details);
   const home = campus.spawn({ x: -128, z: 366 }, 'car', Math.PI / 2);
   const world = new World(canvas, context, campus, models, meshes);
   const player = new Player(world.scene, home);

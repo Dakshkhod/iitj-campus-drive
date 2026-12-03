@@ -1,13 +1,13 @@
-import { extent, project } from './geo.js';
+import { extent, pointInPolygon, project } from './geo.js';
 
 const T = globalThis.THREE;
 const paint = (color, options = {}) => new T.MeshStandardMaterial({ color, roughness: .94, ...options });
 const boxGeometry = new T.BoxGeometry(1, 1, 1);
 
 export const lighting = [
-  { name: 'Golden hour', sky: 0x7aa8bd, horizon: 0xf9ce9e, fog: 0xb9a994, dust: 0xc9a27a, sun: 0xffe0b1, ambient: 0xdbe9f8, ground: 0x99795f, power: 1.8, fill: 1.12, altitude: .32 },
-  { name: 'Daylight', sky: 0x70acda, horizon: 0xe4e1bd, fog: 0xc6c9b3, dust: 0xc8ae85, sun: 0xfff0cd, ambient: 0xe0f1ff, ground: 0xb29266, power: 2, fill: 1.15, altitude: .74 },
-  { name: 'Blue hour', sky: 0x263f69, horizon: 0xba8c94, fog: 0x6a7890, dust: 0xb59e87, sun: 0xf0b69f, ambient: 0x9cbdf8, ground: 0x746a80, power: .43, fill: 1.1, altitude: .14 }
+  { name: 'Golden hour', sky: 0x277fc4, horizon: 0xffc182, fog: 0xbaac9d, dust: 0xcf985b, sun: 0xffdfaa, ambient: 0xc0ddff, ground: 0xa66d48, power: 2.12, fill: .94, altitude: .39 },
+  { name: 'Daylight', sky: 0x258fd3, horizon: 0xc9e9f4, fog: 0xbacbd3, dust: 0xdab678, sun: 0xffefcf, ambient: 0xd4edff, ground: 0xb08153, power: 2.04, fill: 1.02, altitude: .74 },
+  { name: 'Blue hour', sky: 0x233875, horizon: 0xde92a6, fog: 0x6e7ba5, dust: 0xb98b6e, sun: 0xffa580, ambient: 0x9abcfb, ground: 0x78657c, power: .77, fill: .97, altitude: .14 }
 ];
 
 function random(seed) {
@@ -54,11 +54,25 @@ function buildSky(scene) {
       uniform vec3 sun;
       uniform vec3 direction;
       uniform float glow;
+      float cloudNoise(vec2 p) {
+        vec2 f = fract(p);
+        vec2 i = floor(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        vec4 n = fract(sin(vec4(dot(i, vec2(13.13, 71.7)),
+          dot(i+vec2(1.0,0.0), vec2(13.13,71.7)),
+          dot(i+vec2(0.0,1.0), vec2(13.13,71.7)),
+          dot(i+vec2(1.0,1.0), vec2(13.13,71.7)))) * 4375.854);
+        return mix(mix(n.x,n.y,u.x),mix(n.z,n.w,u.x),u.y);
+      }
       void main() {
         vec3 dir = normalize(vSky);
         float blend = pow(clamp(dir.y * 1.65, 0.0, 1.0), 0.52);
         float d = max(0.0, dot(dir, direction));
         vec3 c = mix(horizon, top, blend);
+        vec2 clouds = dir.xz / max(0.15, dir.y + 0.14) * vec2(2.6, 6.0);
+        float streak = cloudNoise(clouds) * .78 + cloudNoise(clouds * 2.7) * .22;
+        float veil = smoothstep(.63, .82, streak) * smoothstep(.07, .34, dir.y);
+        c = mix(c, mix(horizon, sun, .65), veil * .32 * glow);
         c += sun * (pow(d, 28.0) * 0.18 + pow(d, 300.0) * 0.26) * glow;
         c = mix(c, sun * 1.37, smoothstep(0.99979, 0.99995, d) * glow);
         gl_FragColor = vec4(c, 1.0);
@@ -163,11 +177,11 @@ function strip(points, width, y, closed = false) {
 }
 
 function pavement(campus, batches, texture) {
-  const asphalt = paint(0x555856, { map: texture, side: T.DoubleSide });
-  const paving = paint(0xa69178, { map: texture, side: T.DoubleSide });
-  const track = paint(0x9c805e, { map: texture, side: T.DoubleSide });
-  const verge = paint(0xaa9077, { map: texture, side: T.DoubleSide });
-  const marking = paint(0xeedcae, { side: T.DoubleSide });
+  const asphalt = paint(0x34444d, { map: texture, side: T.DoubleSide });
+  const paving = paint(0xba805d, { map: texture, side: T.DoubleSide });
+  const track = paint(0xb67e48, { map: texture, side: T.DoubleSide });
+  const verge = paint(0xc59b73, { map: texture, side: T.DoubleSide });
+  const marking = paint(0xffdf92, { side: T.DoubleSide });
   for (const road of campus.roads) {
     const { points, width, closed, path, type } = road;
     const [x0, z0] = points[Math.floor(points.length / 2)];
@@ -201,31 +215,142 @@ function terrain(scene, campus, batches, texture) {
   const sand = new T.Mesh(plane, ground);
   sand.receiveShadow = true;
   scene.add(sand);
-  const campusGround = paint(0xc3a179, { map: texture });
-  const lawn = paint(0x7d8e55, { map: texture });
-  const pitch = paint(0x7e9163, { map: texture });
-  const park = paint(0x8f955d, { map: texture });
-  const lot = paint(0x7e7b71, { map: texture });
-  const court = paint(0xa68568, { map: texture });
+  const campusGround = paint(0xd1a16b, { map: texture });
+  const lawn = paint(0x5d904c, { map: texture });
+  const pitch = paint(0x438357, { map: texture });
+  const park = paint(0x75964e, { map: texture });
+  const scrub = paint(0xa08c50, { map: texture });
+  const forest = paint(0x52784b, { map: texture });
+  const lot = paint(0x515e63, { map: texture });
+  const tennis = paint(0x387aba, { map: texture });
+  const basket = paint(0xbe624a, { map: texture });
+  const volley = paint(0x2c8990, { map: texture });
+  const skate = paint(0xcb8a64, { map: texture });
   for (const { rings } of campus.boundaries) batches.add(horizontal(rings, .012), campusGround, ...rings[0][0]);
   for (const { rings, props } of campus.greens) {
-    batches.add(horizontal(rings, .026), props.g === 'pitch' ? pitch : lawn, ...rings[0][0]);
+    const cover = { pitch, grass: lawn, scrub, forest };
+    batches.add(horizontal(rings, .026), cover[props.g] || lawn, ...rings[0][0]);
   }
   for (const { rings, props } of campus.areas) {
     let material;
+    const name = props.name || '';
     if (props.area_type === 'parking' || props.area_type === 'bicycle_parking') material = lot;
-    else if (props.area_type === 'track' || /Court|Volleyball/.test(props.name || '')) material = court;
+    else if (props.sport === 'skateboard') material = skate;
+    else if (/Tennis/.test(name)) material = tennis;
+    else if (/Basketball/.test(name)) material = basket;
+    else if (/Volleyball/.test(name)) material = volley;
+    else if (props.area_type === 'pitch') material = pitch;
     else if (['park', 'garden', 'grassland', 'plant_nursery'].includes(props.area_type)) material = park;
     if (material) batches.add(horizontal(rings, .034), material, ...rings[0][0]);
   }
   return ground;
 }
 
+function surfaceFrame(ring) {
+  let longest = 0, ux = 1, uz = 0;
+  for (let i = 1; i < ring.length; i++) {
+    const dx = ring[i][0] - ring[i - 1][0], dz = ring[i][1] - ring[i - 1][1];
+    const length = Math.hypot(dx, dz);
+    if (length > longest) {
+      longest = length;
+      ux = dx / length;
+      uz = dz / length;
+    }
+  }
+  const [u0, v0, u1, v1] = extent(ring.map(([x, z]) => [x * ux + z * uz, -x * uz + z * ux]));
+  return {
+    length: u1 - u0, width: v1 - v0,
+    at(u, v) {
+      const a = u0 + (u1 - u0) * u;
+      const b = v0 + (v1 - v0) * v;
+      return [a * ux - b * uz, a * uz + b * ux];
+    }
+  };
+}
+
+function sportsSurfaceDetails(campus, batches) {
+  const linePaint = paint(0xfff0cc, { side: T.DoubleSide });
+  const lanePaint = paint(0xffe0b4, { side: T.DoubleSide });
+  const trackPaint = paint(0xb95845);
+  const cricketStrip = paint(0xcf9e61);
+  const courtSports = /Football|Hockey|Basketball|Tennis|Volleyball/;
+  for (const { rings, props } of campus.areas) {
+    const [ring] = rings;
+    const [x, z] = ring[0];
+    const name = props.name || '';
+    if (props.area_type === 'track') {
+      const [cx, cz] = surfaceFrame(ring).at(.5, .5);
+      const inset = meters => ring.map(([px, pz]) => {
+        const dx = cx - px, dz = cz - pz;
+        const d = Math.hypot(dx, dz) || 1;
+        return [px + dx / d * meters, pz + dz / d * meters];
+      });
+      batches.add(horizontal([ring, inset(8.1)], .047), trackPaint, x, z);
+      for (let lane = 1; lane <= 6; lane++) {
+        batches.add(strip(inset(lane * 1.12), .075, .057, true), lanePaint, x, z);
+      }
+      continue;
+    }
+    if (props.area_type !== 'pitch') continue;
+    const frame = surfaceFrame(ring);
+    const outline = (left, top, right, bottom) => [
+      [left, top], [right, top], [right, bottom], [left, bottom], [left, top]
+    ].map(point => frame.at(...point));
+    const draw = (points, loop = false) => {
+      if (points.every(([px, pz]) => pointInPolygon(px, pz, rings))) {
+        batches.add(strip(points, frame.length > 45 ? .14 : .083, .050, loop), linePaint, x, z);
+      }
+    };
+    if (props.sport === 'skateboard') continue;
+    if (/Cricket Ground/.test(name)) {
+      const halfLength = Math.min(.16, 10 / frame.length), halfWidth = Math.min(.09, 1.55 / frame.width);
+      const wicket = outline(.5 - halfLength, .5 - halfWidth, .5 + halfLength, .5 + halfWidth);
+      if (wicket.every(([px, pz]) => pointInPolygon(px, pz, rings))) {
+        batches.add(horizontal([wicket], .042), cricketStrip, x, z);
+      }
+      continue;
+    }
+    if (!courtSports.test(name)) continue;
+    draw(outline(.10, .12, .90, .88), true);
+    draw([frame.at(.5, .12), frame.at(.5, .88)]);
+    if (/Tennis/.test(name)) {
+      for (const side of [.23, .77]) draw([frame.at(.10, side), frame.at(.90, side)]);
+      for (const end of [.30, .70]) draw([frame.at(end, .23), frame.at(end, .77)]);
+      draw([frame.at(.30, .50), frame.at(.70, .50)]);
+    } else if (/Volleyball/.test(name)) {
+      for (const end of [.36, .64]) draw([frame.at(end, .12), frame.at(end, .88)]);
+    } else {
+      const radius = Math.min(frame.width * .16, frame.length * .12, 8);
+      const circle = Array.from({ length: 33 }, (_, step) => {
+        const theta = step / 32 * Math.PI * 2;
+        return frame.at(.5 + Math.cos(theta) * radius / frame.length, .5 + Math.sin(theta) * radius / frame.width);
+      });
+      circle[circle.length - 1] = circle[0];
+      draw(circle, true);
+      for (const [left, right] of [[.10, .24], [.76, .90]]) draw(outline(left, .28, right, .72), true);
+    }
+  }
+}
+
+function crossingSurfaces(campus, batches) {
+  const stone = paint(0xe2bd91, { side: T.DoubleSide });
+  for (const [x, z] of campus.crossings) {
+    const match = campus.nearest(x, z, 'car');
+    if (!match || match.d > match.segment.road.width / 2 + 2) continue;
+    const { a, b, length, road } = match.segment;
+    const dx = (b[0] - a[0]) / length, dz = (b[1] - a[1]) / length;
+    const angle = Math.atan2(-dz, dx);
+    const crossing = boxGeometry.clone().scale(2.6, .016, road.width * .92)
+      .rotateY(angle).translate(match.x, .091, match.z);
+    batches.add(crossing, stone, match.x, match.z);
+  }
+}
+
 function plainBuildings(campus, batches, replaced, texture) {
-  const wall = [0xba9372, 0xb18f70, 0xc7aa88, 0xad8571, 0xcab095].map(color => paint(color, { map: texture }));
-  const roof = paint(0xcec1a8, { map: texture });
-  const foundation = paint(0x9b785d, { map: texture });
-  const windows = paint(0x515e57, { roughness: .74 });
+  const wall = [0xcc9970, 0xc18562, 0xd8ad7a, 0xc48271, 0xe0b582].map(color => paint(color, { map: texture }));
+  const roof = paint(0xe2d2b3, { map: texture });
+  const foundation = paint(0x9b5f44, { map: texture });
+  const windows = paint(0x364f5e, { roughness: .64 });
   const rng = random(44);
   for (const { rings, props } of campus.buildings) {
     if (replaced.has(String(props.osm_id))) continue;
@@ -276,7 +401,10 @@ function addModels(scene, data, binary) {
       let material = materials.get(key);
       if (!material) {
         const [color, roughness, metalness, side, emissive, emissiveIntensity] = style;
-        material = paint(color, { roughness, metalness: metalness * .43, side, emissive, emissiveIntensity });
+        const finish = new T.Color(color);
+        const hsl = finish.getHSL({});
+        if (hsl.s > .06 && hsl.l > .21 && hsl.l < .91) finish.setHSL(hsl.h, Math.min(.88, hsl.s * 1.19), hsl.l);
+        material = paint(finish, { roughness, metalness: metalness * .43, side, emissive, emissiveIntensity });
         materials.set(key, material);
       }
       const geometry = new T.BufferGeometry();
@@ -306,7 +434,7 @@ function vegetation(scene, campus) {
   }
   const leaves = paint(0xffffff, { flatShading: true });
   const litter = paint(0xffffff, { flatShading: true });
-  const bark = paint(0x805e42);
+  const bark = paint(0x875033);
   const crownGeo = new T.IcosahedronGeometry(1, 1);
   const twigGeo = new T.CylinderGeometry(.10, .17, 1, 6);
   const shrubGeo = new T.IcosahedronGeometry(1, 0);
@@ -322,7 +450,7 @@ function vegetation(scene, campus) {
   put(full, 'full');
   put(shrubs, 'shrubs');
   const dummy = new T.Object3D();
-  const greens = [0x728751, 0x526c47, 0x839352, 0x607744, 0x6d7f48].map(c => new T.Color(c));
+  const greens = [0x6f994a, 0x41764a, 0x92aa4e, 0x408450, 0x779140].map(c => new T.Color(c));
   const set = (mesh, i, x, y, z, yaw, sx, sy, sz, color) => {
     dummy.position.set(x, y, z);
     dummy.rotation.y = yaw;
@@ -383,7 +511,7 @@ export class World {
   constructor(canvas, context, campus, models, binary) {
     this.campus = campus;
     this.scene = new T.Scene();
-    this.scene.fog = new T.FogExp2(0xb9a994, .00155);
+    this.scene.fog = new T.FogExp2(0xbaac9d, .00129);
     this.camera = new T.PerspectiveCamera(60, 1, .14, 4200);
     this.renderer = new T.WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, matchMedia('(pointer: coarse)').matches ? 1.45 : 1.75));
@@ -408,6 +536,8 @@ export class World {
     const batches = new Batches(this.scene);
     this.ground = terrain(this.scene, campus, batches, texture);
     pavement(campus, batches, texture);
+    sportsSurfaceDetails(campus, batches);
+    crossingSurfaces(campus, batches);
     plainBuildings(campus, batches, new Set(models.flatMap(model => model.replaces)), texture);
     batches.flush();
     addModels(this.scene, models, binary);

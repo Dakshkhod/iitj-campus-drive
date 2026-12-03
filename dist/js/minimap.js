@@ -1,7 +1,7 @@
 const palette = {
-  background: '#292f28', campus: '#414939', grass: '#515d3d', pitch: '#68754d',
-  building: '#a59b81', road: '#92917e', path: '#737865', accent: '#f5dc7d',
-  stamp: '#d8c99b', player: '#fff0a5'
+  background: '#102836', campus: '#2e4646', grass: '#38634f', pitch: '#5b8e5d',
+  building: '#dfad7c', road: '#b8cbd1', path: '#8ca7a8', accent: '#ffcb55',
+  stamp: '#ffd6a6', player: '#fff4b2'
 };
 
 function polygon(context, rings) {
@@ -56,9 +56,15 @@ export class CampusMap {
         line(ctx, road.points);
       }
     }
+    for (const { rings, props } of campus.areas) {
+      if (props.sport === 'skateboard') ctx.fillStyle = '#bc695d';
+      else if (/Tennis|Basketball|Volleyball/.test(props.name || '')) ctx.fillStyle = '#5d88a9';
+      else continue;
+      polygon(ctx, rings);
+    }
     ctx.fillStyle = palette.building;
     for (const { rings } of campus.buildings) polygon(ctx, rings);
-    ctx.fillStyle = '#6e7f79';
+    ctx.fillStyle = '#62959a';
     for (const { rings } of campus.berms) polygon(ctx, rings);
   }
 
@@ -84,7 +90,7 @@ export class CampusMap {
     const [x, z] = xy(this.x0, this.z0);
     ctx.drawImage(this.layer, x, z, this.width * scale, this.height * scale);
     const step = (mini ? 50 : 250) * scale;
-    ctx.strokeStyle = 'rgba(225,223,174,.09)';
+    ctx.strokeStyle = 'rgba(158,211,214,.11)';
     ctx.lineWidth = 1;
     for (let px = ((x % step) + step) % step; px < w; px += step) line(ctx, [[px, 0], [px, h]]);
     for (let py = ((z % step) + step) % step; py < h; py += step) line(ctx, [[0, py], [w, py]]);
@@ -103,6 +109,12 @@ export class CampusMap {
       ctx.arc(...marker, (mini ? 4.1 : 5.4) * ratio, 0, Math.PI * 2);
       ctx.fill();
     }
+    for (const [xc, zc] of this.campus.crossings) {
+      ctx.fillStyle = '#b3f3de';
+      const [px, py] = xy(xc, zc);
+      if (px < 0 || py < 0 || px > w || py > h) continue;
+      ctx.fillRect(px - 1.25 * ratio, py - 1.25 * ratio, 2.5 * ratio, 2.5 * ratio);
+    }
     if (!mini) {
       this.fullTransform = { scale, centerX, centerZ };
       ctx.textBaseline = 'middle';
@@ -110,14 +122,14 @@ export class CampusMap {
       for (const destination of this.campus.destinations) {
         const [px, py] = xy(destination.x, destination.z);
         const visited = stamps.has(destination.id);
-        ctx.fillStyle = visited ? '#a8be82' : palette.stamp;
+        ctx.fillStyle = visited ? '#78e7b8' : palette.stamp;
         ctx.beginPath();
         ctx.arc(px, py, 3.5 * ratio, 0, Math.PI * 2);
         ctx.fill();
         const left = destination.id === 'akash' || destination.id === 'mess';
         const labelX = px + (left ? -7 : 7) * ratio;
         ctx.textAlign = left ? 'right' : 'left';
-        ctx.strokeStyle = '#262d23';
+        ctx.strokeStyle = '#112b39';
         ctx.lineWidth = 3.5 * ratio;
         ctx.strokeText(destination.name, labelX, py);
         ctx.fillStyle = '#eeead4';
