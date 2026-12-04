@@ -402,7 +402,8 @@ export class Multiplayer {
     this.lastSend = time;
     const yaw = Math.atan2(Math.sin(player.yaw), Math.cos(player.yaw));
     const pose = {
-      x: player.x, z: player.z, yaw, speed: player.speed, mode: player.mode, color: player.color,
+      x: player.x, y: player.elevation ? Math.round(player.elevation * 100) / 100 : 0,
+      z: player.z, yaw, speed: player.speed, mode: player.mode, color: player.color,
       emote: player.emote || 'none', riding: riding || null
     };
     const refreshProfile = this.transport === 'cloud' && time - this.lastProfileSend > 3000;

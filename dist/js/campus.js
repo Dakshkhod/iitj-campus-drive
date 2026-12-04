@@ -1,4 +1,5 @@
 import { closestOnSegment, extent, Grid, heading, pointInPolygon, project } from './geo.js';
+import { createShamiyanaLayout, SHAMIYANA_STORE_IDS } from './shamiyana-data.js';
 
 const roadPaths = feature => feature.geometry.type === 'LineString' ? [feature.geometry.coordinates]
   : feature.geometry.type === 'MultiLineString' ? feature.geometry.coordinates : [];
@@ -35,7 +36,8 @@ function projectPolygons(features) {
 export class Campus {
   constructor(map, supplement = {}) {
     const knownPlaces = new Set(map.places.map(place => String(place.id)));
-    this.places = map.places.concat((supplement.places || []).filter(place => !knownPlaces.has(String(place.id))));
+    this.places = map.places.concat((supplement.places || []).filter(place => !knownPlaces.has(String(place.id))))
+      .map(place => String(place.id) === '1412504068' ? { ...place, name: 'Just Coffee' } : place);
     this.entrances = map.entrances;
     const university = map.areas.filter(feature => ['603118968', '603118969'].includes(String(feature.properties.osm_id)));
     this.boundaries = projectPolygons(university);
@@ -56,6 +58,7 @@ export class Campus {
     const knownRoads = new Set(map.roads.map(feature => String(feature.properties.osm_id)));
     const roads = map.roads.concat((supplement.roads || []).filter(feature => !knownRoads.has(String(feature.properties.osm_id))));
     this.addRoads(roads);
+    this.shamiyana = createShamiyanaLayout(this.buildings);
     this.addObstacles();
     this.destinations = this.createDestinations();
   }
@@ -103,6 +106,7 @@ export class Campus {
 
   addObstacles() {
     for (const item of [...this.buildings, ...this.berms]) {
+      if (SHAMIYANA_STORE_IDS.has(String(item.props.osm_id))) continue;
       const [left, top, right, bottom] = extent(item.rings[0]);
       this.obstacles.add([left - 4, top - 4, right + 4, bottom + 4], item);
     }
@@ -110,9 +114,14 @@ export class Campus {
     this.roundabout = { x: tree[0], z: tree[1], radius: 31.5 };
   }
 
-  blocked(x, z, radius = .28) {
+  elevation(x, z, currentY = 0) {
+    return this.shamiyana ? this.shamiyana.elevation(x, z, currentY) : 0;
+  }
+
+  blocked(x, z, radius = .28, elevation = 0) {
     const dx = x - this.roundabout.x, dz = z - this.roundabout.z;
     if (Math.hypot(dx, dz) < this.roundabout.radius + radius) return true;
+    if (this.shamiyana?.blocked(x, z, radius, elevation)) return true;
     for (const { rings, props } of this.obstacles.at(x, z)) {
       // The mapped ribbons include their gate aprons. Let players pass on a
       // mapped road where it crosses an earthwork.

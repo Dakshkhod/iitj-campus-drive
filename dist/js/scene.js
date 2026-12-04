@@ -1,4 +1,6 @@
 import { clamp, closestOnSegment, extent, pointInPolygon, project, turnTo } from './geo.js';
+import { SHAMIYANA_STORE_IDS } from './shamiyana-data.js';
+import { buildShamiyana } from './shamiyana-3d.js';
 
 const T = globalThis.THREE;
 const paint = (color, options = {}) => new T.MeshStandardMaterial({ color, roughness: .94, ...options });
@@ -435,6 +437,7 @@ function plainBuildings(campus, batches, replaced, texture) {
 function addModels(scene, data, binary) {
   const materials = new Map();
   for (const model of data) {
+    if (model.id === 'shamiyana-3d') continue;
     const group = new T.Group();
     const [x, z] = project([model.lng, model.lat]);
     group.position.set(x, .012, z);
@@ -585,14 +588,16 @@ export class World {
     roadEdges(campus, batches);
     sportsSurfaceDetails(campus, batches);
     crossingSurfaces(campus, batches);
-    plainBuildings(campus, batches, new Set(models.flatMap(model => model.replaces)), texture);
+    const replaced = new Set([...models.flatMap(model => model.replaces), ...SHAMIYANA_STORE_IDS]);
+    plainBuildings(campus, batches, replaced, texture);
     batches.flush();
     addModels(this.scene, models, binary);
+    this.shamiyana = buildShamiyana(this.scene, campus, texture);
     vegetation(this.scene, campus);
     this.marker = checkpoint();
     this.headlight = new T.SpotLight(0xffe4bd, 0, 65, .46, .54, 1.08);
     this.pool = new T.PointLight(0xffc28a, 0, 34, 1.24);
-    this.litPlaces = campus.places.filter(place => /tapri|neem cafe|mess|fountain|skatepark/i.test(place.name))
+    this.litPlaces = campus.places.filter(place => /tapri|shamiyana|neem cafe|mess|fountain|skatepark/i.test(place.name))
       .map(place => project([place.lng, place.lat]));
     this.scene.add(this.marker.node, this.headlight, this.headlight.target, this.pool);
     this.shadowAt = new T.Vector3(Infinity, 0, Infinity);
@@ -624,6 +629,7 @@ export class World {
     this.sky.material.uniforms.sun.value.set(light.sun);
     this.sky.material.uniforms.direction.value.copy(direction);
     this.night = !!light.night;
+    this.shamiyana?.setNight(this.night);
     this.sky.material.uniforms.glow.value = light.night ? .13 : index === 2 ? .35 : 1;
     this.sky.material.uniforms.stars.value = light.night ? .70 : 0;
     this.sunDirection = direction;
@@ -674,10 +680,11 @@ export class World {
         this.pool.intensity = 3.25;
       }
     }
+    const lift = player.elevation || 0;
     const pitchOffset = view.pitch || 0;
     let cx, cy, cz, targetX, targetY, targetZ;
     if (first) {
-      const eyeY = mode === 'car' ? 1.85 : 1.72;
+      const eyeY = lift + (mode === 'car' ? 1.85 : 1.72);
       const lookPitch = clamp(pitchOffset, -.65, .65);
       cx = x;
       cy = eyeY;
@@ -689,31 +696,31 @@ export class World {
       const gap = 31;
       cx = x - fx * gap;
       cz = z - fz * gap;
-      cy = 19 + clamp(pitchOffset * 12, -5, 10);
+      cy = lift + 19 + clamp(pitchOffset * 12, -5, 10);
       targetX = x + fx * 10;
-      targetY = 2.1;
+      targetY = lift + 2.1;
       targetZ = z + fz * 10;
     } else {
       const baseGap = mode === 'car' ? 6.6 : mode === 'walk' ? 4.2 : mode === 'scooter' ? 5.1 : 4.9;
       const pull = mode === 'walk' ? (Math.abs(speed) > 4.2 ? .55 : 0) : Math.min(2.2, chaseSpeed * .085);
       const gap = baseGap + pull;
-      const focusY = mode === 'car' ? 1.62 : mode === 'walk' ? 1.52 : 1.48;
+      const focusY = lift + (mode === 'car' ? 1.62 : mode === 'walk' ? 1.52 : 1.48);
       const baseElevation = mode === 'walk' ? .18 : .17;
       const elevation = clamp(baseElevation + pitchOffset, -.08, .64);
       const horiz = gap * Math.cos(elevation);
       let scale = 1;
       cx = x - fx * horiz;
       cz = z - fz * horiz;
-      if (this.campus.blocked(cx, cz, .28)) {
+      if (this.campus.blocked(cx, cz, .28, lift)) {
         for (const candidate of [.78, .58, .42, .28]) {
           const tx = x - fx * horiz * candidate, tz = z - fz * horiz * candidate;
           cx = tx;
           cz = tz;
           scale = candidate;
-          if (!this.campus.blocked(tx, tz, .28)) break;
+          if (!this.campus.blocked(tx, tz, .28, lift)) break;
         }
       }
-      cy = Math.max(.55, focusY + gap * scale * Math.sin(elevation));
+      cy = Math.max(lift + .55, focusY + gap * scale * Math.sin(elevation));
       const ahead = mode === 'car' ? 2.6 + Math.min(2.0, chaseSpeed * .08) : mode === 'walk' ? 1.2 : 1.8 + Math.min(1.4, chaseSpeed * .06);
       targetX = x + fx * ahead;
       targetY = focusY;

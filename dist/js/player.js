@@ -458,7 +458,40 @@ function person(pose = 'walk', rawProfile = {}) {
     arms.push(arm);
   }
   model.scale.setScalar(profile.height || 1);
-  return { node: model, spine, legs, arms, base };
+  const props = {};
+  if (pose === 'walk') {
+    const forearm = arms[0].userData.forearm;
+    const teaCup = new T.Group();
+    block(teaCup, material(0xc66d3b, .84), 0, 0, 0, .031, .082, .031, taper);
+    block(teaCup, material(0x613820, .55), 0, .032, 0, .026, .012, .026, rod);
+    teaCup.position.set(.004, -.222, -.026);
+    teaCup.rotation.x = Math.PI * .36;
+    teaCup.visible = false;
+    forearm.add(teaCup);
+    props.tea = teaCup;
+
+    const coffeeCup = new T.Group();
+    block(coffeeCup, material(0xebe7df, .42, .05), 0, 0, 0, .035, .105, .035, taper);
+    block(coffeeCup, material(0x3a2417, .65), 0, .005, 0, .036, .038, .036, rod);
+    block(coffeeCup, material(0xf7f5f0, .35), 0, .056, 0, .038, .016, .038, rod);
+    block(coffeeCup, material(0x3ec49f, .3), .006, .088, 0, .005, .072, .005, rod).rotation.z = -.18;
+    coffeeCup.position.set(.004, -.226, -.028);
+    coffeeCup.rotation.x = Math.PI * .34;
+    coffeeCup.visible = false;
+    forearm.add(coffeeCup);
+    props.coffee = coffeeCup;
+
+    const snackPlate = new T.Group();
+    block(snackPlate, material(0xf4eee4, .65), 0, 0, 0, .145, .018, .115);
+    block(snackPlate, material(0xe3953d, .78), 0, .018, 0, .095, .028, .082);
+    block(snackPlate, material(0xd14234, .7), .012, .033, .01, .024, .008, .024);
+    snackPlate.position.set(.018, -.215, -.058);
+    snackPlate.rotation.x = Math.PI * .46;
+    snackPlate.visible = false;
+    forearm.add(snackPlate);
+    props.snack = snackPlate;
+  }
+  return { node: model, spine, legs, arms, base, props };
 }
 
 export function makeStudent(profile) {
@@ -482,13 +515,22 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     arm.userData.forearm.rotation.x = moving ? .24 : .14;
   }
   const hand = actor.arms[side > 0 ? 0 : 1];
+  if (actor.props) {
+    for (const [kind, mesh] of Object.entries(actor.props)) mesh.visible = kind === gesture;
+  }
   if (gesture === 'chat') {
     hand.rotation.x = .38 + Math.max(0, Math.sin(beat * 3.1)) * .34;
     hand.userData.forearm.rotation.x = .82;
   }
-  if (gesture === 'tea') {
-    hand.rotation.x = .35 + Math.pow(Math.max(0, Math.sin(beat * 1.9)), 3) * .55;
+  if (gesture === 'tea' || gesture === 'coffee') {
+    const sip = gesture === 'coffee' ? Math.pow(Math.max(0, Math.sin(beat * 1.65)), 3) * .50
+      : Math.pow(Math.max(0, Math.sin(beat * 1.9)), 3) * .55;
+    hand.rotation.x = .35 + sip;
     hand.userData.forearm.rotation.x = 1.08;
+  }
+  if (gesture === 'snack') {
+    hand.rotation.x = .32 + Math.pow(Math.max(0, Math.sin(beat * 1.75)), 4) * .42;
+    hand.userData.forearm.rotation.x = .94;
   }
   if (gesture === 'wave') {
     const waveArm = actor.arms[1];
@@ -721,6 +763,7 @@ export class Player {
     this.emote = 'none';
     this.emoteBeat = 0;
     this.gesture = null;
+    this.elevation = 0;
     this.roll = 0;
     this.travel = 0;
     this.hit = 0;
@@ -756,6 +799,10 @@ export class Player {
   setMode(mode, color) {
     this.mode = mode;
     this.speed = this.steer = this.slip = this.roll = 0;
+    if (mode !== 'walk') {
+      this.elevation = 0;
+      if (['tea', 'coffee', 'snack', 'sit', 'wave', 'dance', 'cheer', 'hug', 'highfive'].includes(this.emote)) this.emote = 'none';
+    }
     this.color = color;
     for (const [id, { node }] of Object.entries(this.assets)) node.visible = id === mode;
     applyVehicleColor(this.assets[mode], color);
@@ -765,6 +812,7 @@ export class Player {
   moveTo(point) {
     this.x = point.x;
     this.z = point.z;
+    this.elevation = Number.isFinite(point.elevation) ? point.elevation : 0;
     this.yaw = point.yaw;
     this.walkDirection = point.yaw;
     this.speed = this.steer = this.slip = this.roll = 0;
@@ -810,12 +858,13 @@ export class Player {
     const dx = (sine * this.speed + cosine * this.slip) * dt;
     const dz = (-cosine * this.speed + sine * this.slip) * dt;
     const canMove = (x, z) => {
-      if (!campus.inside(x, z) || campus.blocked(x, z, config.radius) || this.obstacleAt?.(x, z, config.radius)) return false;
+      const nextY = onFoot && campus.elevation ? campus.elevation(x, z, this.elevation) : 0;
+      if (!campus.inside(x, z) || campus.blocked(x, z, config.radius, nextY) || this.obstacleAt?.(x, z, config.radius)) return false;
       if (this.mode !== 'car') return true;
       for (const sign of [-1, 1]) {
         const offset = sign * 1.17;
         const tx = x + sine * offset, tz = z - cosine * offset;
-        if (campus.blocked(tx, tz, .84) || this.obstacleAt?.(tx, tz, .84)) return false;
+        if (campus.blocked(tx, tz, .84, 0) || this.obstacleAt?.(tx, tz, .84)) return false;
       }
       return true;
     };
@@ -839,10 +888,13 @@ export class Player {
       if (!onFoot && moved < Math.hypot(dx, dz) * .85) this.speed *= .9;
       this.travel += moved;
     }
+    this.elevation = onFoot && campus.elevation ? campus.elevation(this.x, this.z, this.elevation) : 0;
     this.phase += moved * (this.speed < 0 ? -1 : 1);
+    const holdingDrink = ['tea', 'coffee', 'snack'].includes(this.emote);
     if (onFoot && moved > 0) {
       this.stride += dt * (4.2 + Math.abs(this.speed) * 1.15);
-      if (this.emote !== 'none' && Math.abs(this.speed) > .35) this.emote = 'none';
+      if (this.emote !== 'none' && !holdingDrink && Math.abs(this.speed) > .35) this.emote = 'none';
+      if (holdingDrink) this.emoteBeat += dt;
     } else if (this.emote !== 'none' || onFoot) {
       this.emoteBeat += dt;
     }
@@ -850,7 +902,7 @@ export class Player {
   }
 
   sync(steer, moved, braking) {
-    this.root.position.set(this.x, 0, this.z);
+    this.root.position.set(this.x, this.elevation || 0, this.z);
     this.root.rotation.set(0, -this.yaw, this.roll || 0);
     const asset = this.assets[this.mode];
     const steerAngle = -steer * modes[this.mode].steering / (1 + Math.abs(this.speed) * .08);
@@ -908,6 +960,7 @@ export class Player {
     const alpha = travel > 50 || this.gesture ? 1 : 1 - Math.exp(-dt * 13);
     this.x += (pose.x - oldX) * alpha;
     this.z += (pose.z - oldZ) * alpha;
+    this.elevation += ((pose.y || 0) - this.elevation) * alpha;
     this.yaw += turnTo(this.yaw, pose.yaw) * alpha;
     this.speed = pose.speed;
     if (travel < 50) {

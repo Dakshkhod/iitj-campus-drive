@@ -96,6 +96,11 @@ export class Students {
     const second = { x: home.x - 6, z: home.z - 62 };
     this.addWalkers(first, second, 3, 'roam', .12);
     this.addHangout({ x: home.x + 13, z: home.z - 25 }, 'chat', 3);
+    this.groups.push(
+      { point: { x: -50.6, z: -448.6, yaw: .4 }, behavior: 'tea', sit: false, members: this.people(2, 'tea'), phase: 2.1 },
+      { point: { x: -49.5, z: -461.8, yaw: 1.1 }, behavior: 'tea', sit: false, members: this.people(3, 'tea'), phase: 5.4 },
+      { point: { x: -33.4, z: -454.8, yaw: -1.4 }, behavior: 'chat', sit: false, members: this.people(2, 'chat'), phase: 8.2 }
+    );
     this.addPairs(home);
   }
 

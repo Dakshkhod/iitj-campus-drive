@@ -187,6 +187,10 @@ async function start() {
   let passportGuidance = false;
   let rideTarget = null;
   let lastRideLabel = '';
+  let lastStoreLabel = '';
+  let activeStoreId = campus.shamiyana?.stores?.[0]?.id || null;
+  let activeStoreCategory = 'all';
+  let recentOrder = null;
   let lanAvailability;
   let creatorOpen = false, firstStart = true, previewOrbit = .32, creatorDrag = null;
   let riding = null, pendingInvite = null, peerRace = null, lastPeerUi = '';
@@ -289,7 +293,12 @@ async function start() {
       return;
     }
     const available = fleet.nearby(player, preferredMode);
-    if (!available) { say('Walk closer to a parked vehicle.'); return; }
+    if (!available) {
+      const storeHit = campus.shamiyana?.nearestStore(player.x, player.z, 3.9, player.elevation);
+      if (storeHit && player.mode === 'walk') { openStorePanel(storeHit.store); return; }
+      say('Walk closer to a parked vehicle.');
+      return;
+    }
     if (fleet.board(available, player)) afterVehicleChange();
   }
 
@@ -329,6 +338,128 @@ async function start() {
     button.setAttribute('aria-label', text);
     button.innerHTML = vectorIcon(travelIcons[available.mode]) + '<span></span><kbd>Enter</kbd>';
     button.querySelector('span').textContent = text;
+  }
+
+  function updateStorePrompt() {
+    const button = $('store-action');
+    if (!campus.shamiyana || trial || riding || player.mode !== 'walk') {
+      button.hidden = true;
+      lastStoreLabel = '';
+      return;
+    }
+    const nearStore = campus.shamiyana.nearestStore(player.x, player.z, 3.9, player.elevation);
+    const inPlaza = campus.shamiyana.insidePlaza(player.x, player.z);
+    if (!nearStore && !inPlaza) {
+      button.hidden = true;
+      lastStoreLabel = '';
+      return;
+    }
+    const keyHint = nearStore ? 'E' : 'B';
+    const text = nearStore ? 'Order · ' + nearStore.store.name : 'Shamiyana menus';
+    const label = text + ':' + keyHint;
+    button.hidden = false;
+    button.onclick = () => openStorePanel(nearStore?.store || null);
+    if (label === lastStoreLabel) return;
+    lastStoreLabel = label;
+    button.setAttribute('aria-label', text);
+    button.innerHTML = vectorIcon('cup') + '<span></span><kbd>' + keyHint + '</kbd>';
+    button.querySelector('span').textContent = text;
+  }
+
+  function renderStorePanel() {
+    const stores = campus.shamiyana?.stores || [];
+    if (!stores.length) return;
+    const current = stores.find(s => s.id === activeStoreId) || stores[0];
+    activeStoreId = current.id;
+    const tabsHost = $('store-tabs');
+    tabsHost.replaceChildren();
+    for (const store of stores) {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = 'store-tab';
+      tab.role = 'tab';
+      tab.textContent = store.name;
+      tab.setAttribute('aria-selected', String(store.id === current.id));
+      tab.onclick = () => { activeStoreId = store.id; renderStorePanel(); };
+      tabsHost.append(tab);
+    }
+    $('store-name').textContent = current.name;
+    const insideStore = campus.shamiyana.insidePlaza(player.x, player.z);
+    $('store-meta').textContent = current.subtitle + ' · Open ' + current.hours + (current.hasRooftop ? ' · Rooftop stairs open' : '');
+    for (const pill of document.querySelectorAll('#store-filters [data-cat]')) {
+      pill.setAttribute('aria-pressed', String(pill.dataset.cat === activeStoreCategory));
+    }
+    const itemsHost = $('store-items');
+    itemsHost.replaceChildren();
+    const visibleItems = current.items.filter(item => activeStoreCategory === 'all' || item.category === activeStoreCategory);
+    for (const item of visibleItems) {
+      const card = document.createElement('article');
+      card.className = 'store-item';
+      const top = document.createElement('div');
+      top.className = 'store-item-top';
+      const title = document.createElement('b');
+      title.textContent = item.name;
+      const badge = document.createElement('span');
+      badge.className = 'store-badge';
+      badge.textContent = item.category;
+      top.append(title, badge);
+      const note = document.createElement('p');
+      note.textContent = item.note;
+      const foot = document.createElement('div');
+      foot.className = 'store-item-foot';
+      const price = document.createElement('span');
+      price.className = 'store-price';
+      price.textContent = '₹' + item.price;
+      const orderBtn = document.createElement('button');
+      orderBtn.type = 'button';
+      orderBtn.className = 'action store-order-btn';
+      orderBtn.textContent = insideStore ? 'Order' : 'Go & Order';
+      orderBtn.onclick = () => placeRefreshmentOrder(current, item);
+      foot.append(price, orderBtn);
+      card.append(top, note, foot);
+      itemsHost.append(card);
+    }
+    $('store-order-status').textContent = recentOrder
+      ? 'Last order: ' + recentOrder.item + ' from ' + recentOrder.store + ' (₹' + recentOrder.price + ')'
+      : insideStore ? 'Walk inside any counter bay or pipe pod, order a drink or snack, and explore Shamiyana!'
+        : 'Head inside Shamiyana Café to order fresh from any counter.';
+  }
+
+  function placeRefreshmentOrder(store, item) {
+    if (!campus.shamiyana.insidePlaza(player.x, player.z)) {
+      const storePlace = byId.get(store.id) || { id: store.id, name: store.name, x: store.frontApronPoint[0], z: store.frontApronPoint[1], marker: { x: store.frontApronPoint[0], z: store.frontApronPoint[1] } };
+      rideTarget = null;
+      waypoint = storePlace;
+      panel.close();
+      selectTarget();
+      say('Waypoint set to ' + store.name + ' inside Shamiyana');
+      return;
+    }
+    if (player.mode !== 'walk') {
+      say('Park and step off your ride to order inside Shamiyana.');
+      return;
+    }
+    recentOrder = { store: store.name, item: item.name, price: item.price };
+    panel.close();
+    audio.chime();
+    triggerEmote(item.prop || 'tea', 32000);
+    const bubbleText = (item.prop === 'tea' ? 'Sipping ' : item.prop === 'coffee' ? 'Enjoying ' : 'Grabbed ') + item.name + '!';
+    showSelfBubble(bubbleText);
+    say('Ordered ' + item.name + ' at ' + store.name + ' · ₹' + item.price);
+    if (network.session) {
+      network.sendChat('Ordered ' + item.name + ' from ' + store.name + '!').catch(() => {});
+    }
+  }
+
+  function openStorePanel(preferredStore = null) {
+    if (!campus.shamiyana) return;
+    if (preferredStore) activeStoreId = preferredStore.id;
+    else {
+      const near = campus.shamiyana.nearestStore(player.x, player.z, 3.9, player.elevation);
+      if (near) activeStoreId = near.store.id;
+    }
+    if (panel.open && activePanel === 'store' && !preferredStore) { panel.close(); return; }
+    openPanel('store');
   }
 
   function checkVisits(dt) {
@@ -447,12 +578,13 @@ async function start() {
   function openPanel(kind) {
     if (panel.open && kind === activePanel) { panel.close(); return; }
     resetInput();
-    const names = { map: 'Campus map', passport: 'Campus passport', circuit: 'Time trials', online: 'Multiplayer rooms', help: 'Game controls' };
+    const names = { map: 'Campus map', passport: 'Campus passport', circuit: 'Time trials', online: 'Multiplayer rooms', store: 'Shamiyana Institute Café', help: 'Game controls' };
     for (const id of Object.keys(names)) $(id + '-panel').hidden = id !== kind;
     activePanel = kind;
     $('panel-title').textContent = names[kind];
     if (kind === 'passport') fillPassport();
     if (kind === 'circuit') fillCourses();
+    if (kind === 'store') renderStorePanel();
     if (kind === 'online') {
       updateRoom();
       checkRoomHost();
@@ -883,12 +1015,19 @@ async function start() {
     UI.surface.textContent = riding ? 'PASSENGER' : player.mode === 'walk' ? 'ON FOOT'
       : player.speed < -.1 && player.mode === 'car' ? 'REVERSE' : campus.surface(player.x, player.z).name;
     updateRidePrompt();
+    updateStorePrompt();
     UI.distanceDriven.textContent = displayDistance(save.distance + player.travel);
     const closest = campus.destinations.reduce((best, item) => {
       const distance = Math.hypot(item.x - player.x, item.z - player.z);
       return distance < best.distance ? { item, distance } : best;
     }, { distance: Infinity });
-    UI.location.textContent = closest.distance < 120 ? closest.item.name + ' area' : 'IIT Jodhpur campus';
+    if (campus.shamiyana?.insidePlaza(player.x, player.z)) {
+      const hitStore = campus.shamiyana.nearestStore(player.x, player.z, 3.9, player.elevation);
+      UI.location.textContent = player.elevation >= 2.0 ? 'Shamiyana · Rooftop Deck'
+        : hitStore ? 'Shamiyana · ' + hitStore.store.name : 'Shamiyana Institute Café';
+    } else {
+      UI.location.textContent = closest.distance < 120 ? closest.item.name + ' area' : 'IIT Jodhpur campus';
+    }
     const [lng, lat] = unproject(player.x, player.z);
     UI.coords.textContent = lat.toFixed(4) + '° N · ' + lng.toFixed(4) + '° E';
     const yaw = player.mode === 'walk' ? view.walkYaw + view.orbit : player.yaw;
@@ -1114,6 +1253,9 @@ async function start() {
     toggleChat();
     if (chatVisible) $('chat-input').focus();
   };
+  for (const btn of document.querySelectorAll('#store-filters [data-cat]')) {
+    btn.onclick = () => { activeStoreCategory = btn.dataset.cat; renderStorePanel(); };
+  }
   for (const btn of document.querySelectorAll('#emote-bar [data-emote]')) {
     btn.onclick = () => triggerEmote(btn.dataset.emote);
   }
@@ -1379,7 +1521,7 @@ async function start() {
       Digit1: () => chooseTransport('walk'), Digit2: () => chooseTransport('cycle'),
       Digit3: () => chooseTransport('scooter'), Digit4: () => chooseTransport('car'),
       KeyM: () => openPanel('map'), KeyG: () => openPanel('online'), KeyH: () => openPanel('help'),
-      KeyP: () => openCreator(false), KeyQ: () => toggleEmoteBar(),
+      KeyB: () => openStorePanel(), KeyP: () => openCreator(false), KeyQ: () => toggleEmoteBar(),
       KeyY: () => { if (network.session) { toggleChat(true); $('chat-input').focus(); } else openPanel('online'); },
       Slash: () => { if (network.session) { toggleChat(true); $('chat-input').focus(); } },
       KeyF: () => { if (!triggerPrimaryPeerAction()) say('Walk closer to another player to interact.'); },

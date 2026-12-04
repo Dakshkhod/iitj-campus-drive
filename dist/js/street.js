@@ -68,6 +68,7 @@ const stops = [
   ['Department of Mechanical Engineering', 'cycle', 'scooter'],
   ['Dept. BB', 'cycle', 'scooter'],
   ['New Mess', 'cycle', 'cycle', 'scooter'],
+  ['Shamiyana', 'cycle', 'cycle', 'scooter'],
   ['NeeM Cafe', 'cycle', 'scooter', 'car'],
   ['Akash Complex', 'cycle', 'scooter', 'car']
 ];

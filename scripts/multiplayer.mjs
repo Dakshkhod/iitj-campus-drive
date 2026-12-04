@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 const roomCode = value => typeof value === 'string' ? value.trim().toUpperCase() : '';
 const bios = new Set(['walk', 'cycle', 'scooter', 'car']);
-const allowedEmotes = new Set(['none', 'wave', 'dance', 'cheer', 'sit', 'tea', 'hug', 'highfive']);
+const allowedEmotes = new Set(['none', 'wave', 'dance', 'cheer', 'sit', 'tea', 'coffee', 'snack', 'hug', 'highfive']);
 const allowedInteractions = new Set([
   'wave', 'highfive', 'hug', 'dance', 'ride-request', 'ride-leave', 'race-invite', 'race-accept', 'race-decline', 'race-finish'
 ]);
@@ -66,6 +66,7 @@ function sanitizeRiding(raw) {
 function validPose(data) {
   if (!data || !bios.has(data.mode)) return false;
   const limits = { x: 2400, z: 2400, yaw: Math.PI * 2, speed: 30 };
+  if (data.y !== undefined && (!Number.isFinite(data.y) || data.y < -1 || data.y > 20)) return false;
   if (data.color !== undefined && !isHexColor(data.color)) return false;
   if (data.emote !== undefined && !allowedEmotes.has(data.emote)) return false;
   if (data.riding !== undefined && data.riding !== null && !sanitizeRiding(data.riding)) return false;

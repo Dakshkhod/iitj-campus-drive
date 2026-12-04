@@ -258,4 +258,51 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
   player.gesture = null;
   world.drawPreview(player, .3, 1);
   assert.ok(characterOptions.boyHair.includes('quiff') && characterOptions.girlHair.includes('waves'));
+  assert.ok(world.scene.getObjectByName('Shamiyana Diner'));
+});
+
+test('makes all 9 Shamiyana stores, pipe pods, and rooftop accessible with curated menus', () => {
+  const layout = campus.shamiyana;
+  assert.ok(layout && layout.stores.length === 9);
+  for (const store of layout.stores) {
+    assert.ok(store.items.length >= 5, store.name);
+    for (const item of store.items) {
+      assert.ok(item.price > 0 && ['tea', 'coffee', 'snack'].includes(item.prop), item.name);
+    }
+    const [bx, bz] = store.insideBayPoint;
+    assert.equal(campus.blocked(bx, bz, .32, 0), false, store.name + ' bay should be walkable');
+    assert.equal(campus.blocked(store.center[0], store.center[1], .28, 0), true, store.name + ' kitchen core should block');
+    const hit = layout.nearestStore(bx, bz, 3.9, 0);
+    assert.equal(hit?.store.id, store.id, store.name + ' counter prompt match');
+  }
+  assert.equal(layout.pods.length, 5);
+  for (const pod of layout.pods) {
+    assert.equal(campus.blocked(pod.cx, pod.cz, .28, 0), false, pod.name + ' interior should be walkable');
+  }
+
+  // Test Amritsari Kulcha rooftop staircase climbing and parapet containment
+  const kulcha = layout.stores.find(s => s.hasRooftop);
+  assert.ok(kulcha);
+  const stairMidU = (kulcha.stair.startU + kulcha.stair.endU) / 2;
+  const midX = kulcha.center[0] + kulcha.t[0] * stairMidU + kulcha.n[0] * kulcha.stair.sideV;
+  const midZ = kulcha.center[1] + kulcha.t[1] * stairMidU + kulcha.n[1] * kulcha.stair.sideV;
+  const midY = campus.elevation(midX, midZ, 0);
+  assert.ok(midY > 1.0 && midY < 2.5);
+  const topU = kulcha.stair.endU + .4;
+  const topX = kulcha.center[0] + kulcha.t[0] * topU + kulcha.n[0] * kulcha.stair.sideV;
+  const topZ = kulcha.center[1] + kulcha.t[1] * topU + kulcha.n[1] * kulcha.stair.sideV;
+  const topY = campus.elevation(topX, topZ, midY);
+  assert.equal(topY, kulcha.height);
+  assert.equal(campus.blocked(topX, topZ, .32, topY), false);
+  assert.equal(campus.elevation(kulcha.center[0], kulcha.center[1], topY), kulcha.height);
+  assert.equal(campus.blocked(kulcha.center[0], kulcha.center[1], .32, kulcha.height), false);
+
+  // Test handheld tea/coffee/snack props stay active while strolling on foot
+  const drinker = new Player(new THREE.Scene(), { x: -50, z: -458, yaw: 0 });
+  for (const kind of ['tea', 'coffee', 'snack']) {
+    drinker.setEmote(kind);
+    drinker.update(.016, { forward: true }, campus);
+    assert.equal(drinker.emote, kind);
+    assert.equal(drinker.assets.walk.props[kind].visible, true);
+  }
 });
