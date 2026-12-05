@@ -3,10 +3,20 @@ import { clamp, turnTo } from './geo.js';
 const T = globalThis.THREE;
 export const modes = {
   walk: { speed: 3.4, boost: 6.4, reverse: 2.2, accel: 13, brake: 16, drag: 12, radius: .32, name: 'On foot' },
-  cycle: { speed: 11.4, boost: 14.8, reverse: 2.2, accel: 7.6, brake: 11.5, drag: 1.5, radius: .38, base: 1.24, steering: .57, grip: 8, wheel: .347, name: 'Cycle' },
-  scooter: { speed: 19.2, boost: 22.5, reverse: 2.5, accel: 9.8, brake: 14.0, drag: 1.7, radius: .42, base: 1.28, steering: .56, grip: 7.5, wheel: .265, name: 'Scooter' },
-  car: { speed: 23.6, boost: 27.2, reverse: 5.2, accel: 11.6, brake: 16.0, drag: 1.85, radius: 1.0, base: 2.49, steering: .65, grip: 5.6, wheel: .415, name: 'Car' }
+  cycle: { speed: 11.4, boost: 14.8, reverse: 2.2, accel: 7.6, brake: 11.5, drag: 1.5, radius: .38, base: 1.24, steering: .57, grip: 8, wheel: .347, name: 'Cycle',
+    steerIn: 7.5, steerOut: 10, calm: .45, fade: .015, maxYaw: 2.0, yawLag: 16, corner: .10, lean: .26 },
+  scooter: { speed: 19.2, boost: 22.5, reverse: 2.5, accel: 9.8, brake: 14.0, drag: 1.7, radius: .42, base: 1.28, steering: .56, grip: 7.5, wheel: .265, name: 'Scooter',
+    steerIn: 6.5, steerOut: 9.5, calm: .40, fade: .0145, maxYaw: 1.9, yawLag: 14, corner: .16, lean: .30 },
+  car: { speed: 23.6, boost: 27.2, reverse: 5.2, accel: 11.6, brake: 16.0, drag: 1.85, radius: 1.0, base: 2.49, steering: .65, grip: 5.6, wheel: .415, name: 'Car',
+    steerIn: 6.2, steerOut: 8.5, calm: .25, fade: .0105, maxYaw: 1.6, yawLag: 13, corner: .20 }
 };
+// Vehicle handling, per mode:
+//   steerIn / steerOut  how fast the wheel turns towards full lock and back to centre (lock per second)
+//   calm                how much slower the wheel turns in at top speed than at a standstill
+//   fade                how much steering lock is given up as speed rises: lock / (1 + fade * v^2)
+//   maxYaw, yawLag      the fastest the vehicle can turn (rad/s) and how quickly it settles into a turn
+//   corner              share of top speed shed while steering hard at speed, so it settles into the turn
+//   lean                how far a two-wheeler banks into a corner
 
 const material = (color, roughness = .78, metalness = .04) => new T.MeshStandardMaterial({ color, roughness, metalness });
 const gold = material(0xf8a71a, .34, .13);
@@ -1292,7 +1302,7 @@ export class Player {
 
   setMode(mode, color) {
     this.mode = mode;
-    this.speed = this.steer = this.slip = this.roll = 0;
+    this.speed = this.steer = this.slip = this.roll = this.yawRate = 0;
     if (mode !== 'walk') {
       this.elevation = 0;
       if (['tea', 'coffee', 'snack', 'sit', 'wave', 'dance', 'cheer', 'hug', 'highfive'].includes(this.emote)) this.emote = 'none';
@@ -1309,7 +1319,7 @@ export class Player {
     this.elevation = Number.isFinite(point.elevation) ? point.elevation : 0;
     this.yaw = point.yaw;
     this.walkDirection = point.yaw;
-    this.speed = this.steer = this.slip = this.roll = 0;
+    this.speed = this.steer = this.slip = this.roll = this.yawRate = 0;
     this.stride = 0;
     this.sync(0, 0, false);
   }
@@ -1325,7 +1335,9 @@ export class Player {
     const hard = this.mode === 'car' || this.mode === 'scooter';
     // Sand, grass and dirt tracks no longer cap speed; only motor vehicles on narrow footpaths are held back.
     const traction = onFoot ? 1 : surface === 'PATH' && hard ? .40 : 1;
-    const max = (input.boost ? config.boost : config.speed) * traction;
+    // Steering hard at speed lowers the speed the vehicle can hold, so it settles into a tighter arc.
+    const cornering = onFoot ? 1 : 1 - config.corner * Math.abs(this.steer) * Math.min(1, size / config.speed);
+    const max = (input.boost ? config.boost : config.speed) * traction * cornering;
     const directionChange = !onFoot && intent * this.speed < -.34;
     const target = input.brake || directionChange ? 0 : intent > 0 ? max : intent < 0 ? -config.reverse : 0;
     const power = Math.max(.24, 1 - size / Math.max(max, .1) * .70);
@@ -1337,13 +1349,23 @@ export class Player {
       if (intent) this.walkDirection = (input.walkHeading ?? this.yaw) + Math.atan2(steer, motion);
       this.yaw += turnTo(this.yaw, this.walkDirection) * (1 - Math.exp(-dt * 13));
     } else {
-      this.steer += (steer - this.steer) * (1 - Math.exp(-dt * (this.mode === 'car' ? 8.2 : 11)));
+      // Keys are on or off, so the wheel turns progressively: quickly at low speed for tight manoeuvres,
+      // more gently at speed so a tap is a small correction. Letting go, or swinging to the other side,
+      // recentres faster than it turns in.
+      const sensitivity = clamp(Number(input.steerSensitivity) || 1, .5, 1.6);
+      const pace = Math.min(1, size / config.speed);
+      const recentring = Math.abs(steer) < Math.abs(this.steer) || steer * this.steer < 0;
+      const wheelRate = (recentring ? config.steerOut : config.steerIn * (1 - config.calm * pace) * sensitivity) * dt;
+      this.steer += clamp(steer - this.steer, -wheelRate, wheelRate);
       const grip = config.grip * (surface === 'DESERT' ? .86 : 1);
-      const speedSteerDrop = this.mode === 'car' ? .014 : .017;
-      const angle = this.steer * config.steering / (1 + size * size * speedSteerDrop);
-      const rotation = clamp(this.speed / config.base * Math.tan(angle), -1.72, 1.72);
-      this.yaw += rotation * dt * (input.brake && this.mode === 'car' ? 1.13 : 1);
-      const lateral = -rotation * size * (input.brake && this.mode === 'car' ? .10 : .035);
+      const angle = this.steer * config.steering * (.75 + .25 * sensitivity) / (1 + size * size * config.fade);
+      // Braking hard while steering swings the car's tail round for a tighter turn.
+      const handbrake = input.brake && this.mode === 'car' && size > 5;
+      const yawTarget = clamp(this.speed / config.base * Math.tan(angle), -config.maxYaw, config.maxYaw) * (handbrake ? 1.3 : 1);
+      // The vehicle settles into a turn over a fraction of a second rather than snapping to it.
+      this.yawRate += (yawTarget - this.yawRate) * (1 - Math.exp(-dt * config.yawLag));
+      this.yaw += this.yawRate * dt;
+      const lateral = -this.yawRate * size * (handbrake ? .10 : .03);
       this.slip += (lateral - this.slip) * (1 - Math.exp(-dt * grip));
     }
 
@@ -1378,8 +1400,10 @@ export class Player {
         if (Math.abs(this.speed) > 2) this.hit = Math.abs(this.speed);
         this.speed *= .18;
         this.slip = 0;
+        this.yawRate *= .5;
       }
-      if (!onFoot && moved < Math.hypot(dx, dz) * .85) this.speed *= .9;
+      // Scraping along a wall costs speed steadily, whatever the frame rate, instead of stopping dead.
+      if (!onFoot && moved < Math.hypot(dx, dz) * .85) this.speed *= Math.exp(-dt * 3);
       this.travel += moved;
     }
     this.elevation = onFoot && campus.elevation ? campus.elevation(this.x, this.z, this.elevation) : 0;
@@ -1392,10 +1416,11 @@ export class Player {
     } else if (this.emote !== 'none' || onFoot) {
       this.emoteBeat += dt;
     }
-    this.sync(onFoot ? steer : this.steer, moved, input.brake || directionChange);
+    this.sync(onFoot ? steer : this.steer, moved, input.brake || directionChange, onFoot ? 0 : this.yawRate * this.speed);
   }
 
-  sync(steer, moved, braking) {
+  // lateral is the sideways acceleration in a turn (m/s²): two-wheelers bank into it and the car rolls with it.
+  sync(steer, moved, braking, lateral = 0) {
     this.root.position.set(this.x, this.elevation || 0, this.z);
     this.root.rotation.set(0, -this.yaw, this.roll || 0);
     const asset = this.assets[this.mode];
@@ -1410,9 +1435,9 @@ export class Player {
     if (asset.bars) asset.bars.rotation.y = steerAngle;
     if (asset.crank) asset.crank.rotation.x = -this.phase * 1.4;
     if (asset.tail && braking !== null) asset.tail.emissiveIntensity = braking ? 2.4 : .56;
-    if (this.mode === 'car') asset.body.rotation.z = steer * Math.min(.045, Math.abs(this.speed) * .0035);
+    if (this.mode === 'car') asset.body.rotation.z = clamp(lateral * .0024, -.05, .05);
     if (this.mode === 'cycle') {
-      const lean = steer * Math.min(.20, Math.abs(this.speed) * .025);
+      const lean = clamp(lateral * .016, -modes.cycle.lean, modes.cycle.lean);
       asset.body.rotation.z = lean;
       asset.rider.spine.rotation.y = steerAngle * .45;
       asset.rider.arms.forEach((arm, i) => {
@@ -1426,7 +1451,7 @@ export class Player {
       });
     }
     if (this.mode === 'scooter') {
-      const lean = steer * Math.min(.22, Math.abs(this.speed) * .023);
+      const lean = clamp(lateral * .017, -modes.scooter.lean, modes.scooter.lean);
       asset.body.rotation.z = lean;
       asset.rider.spine.rotation.set(-.09, steerAngle * .42, 0);
       asset.rider.arms.forEach((arm, i) => {

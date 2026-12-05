@@ -620,8 +620,10 @@ export class World {
     if (now || this.chaseYaw === null || mode === 'walk' || first || scenic) {
       this.chaseYaw = mode === 'walk' ? (view.walkYaw ?? yaw) : yaw;
     } else {
-      const followRate = speed >= -.4 ? 2.6 + Math.min(3.8, Math.abs(speed) * .17) : 1.4;
-      this.chaseYaw += turnTo(this.chaseYaw, yaw) * (1 - Math.exp(-dt * followRate));
+      const followRate = speed >= -.4 ? 3.4 + Math.min(3.4, Math.abs(speed) * .15) : 1.4;
+      // Aim a little ahead of a turn so the camera looks into the corner instead of trailing behind it.
+      const lead = speed >= -.4 ? (player.yawRate || 0) * .1 : 0;
+      this.chaseYaw += turnTo(this.chaseYaw, yaw + lead) * (1 - Math.exp(-dt * followRate));
     }
     const cameraYaw = this.chaseYaw + (view.orbit || 0);
     const fx = Math.sin(cameraYaw), fz = -Math.cos(cameraYaw);

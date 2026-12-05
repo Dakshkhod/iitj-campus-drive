@@ -190,9 +190,10 @@ async function start() {
       const stored = JSON.parse(localStorage.getItem(lookKey) || '{}');
       return {
         sensitivity: clamp(Number(stored.sensitivity) || 1, .25, 3),
+        steering: clamp(Number(stored.steering) || 1, .5, 1.6),
         invertY: !!stored.invertY
       };
-    } catch { return { sensitivity: 1, invertY: false }; }
+    } catch { return { sensitivity: 1, steering: 1, invertY: false }; }
   })();
   const saveLook = () => { try { localStorage.setItem(lookKey, JSON.stringify(look)); } catch {} };
   const UI = {
@@ -1239,6 +1240,7 @@ async function start() {
       view.pitch += (view.targetPitch - view.pitch) * lookBlend;
       view.zoom += (view.targetZoom - view.zoom) * (forceCamera ? 1 : 1 - Math.exp(-dt * 12));
       input.walkHeading = view.walkYaw + view.orbit;
+      input.steerSensitivity = look.steering;
       if (!riding) {
         const steps = Math.max(1, Math.ceil(dt / .023));
         for (let step = 0; step < steps; step++) player.update(dt / steps, input, campus);
@@ -1680,6 +1682,15 @@ async function start() {
     saveLook();
   };
   invertInput.onchange = () => { look.invertY = invertInput.checked; saveLook(); };
+  const steeringInput = $('steer-sensitivity');
+  const showSteering = () => { $('steer-sensitivity-value').textContent = look.steering.toFixed(2) + '×'; };
+  steeringInput.value = String(look.steering);
+  showSteering();
+  steeringInput.oninput = () => {
+    look.steering = clamp(Number(steeringInput.value) || 1, .5, 1.6);
+    showSteering();
+    saveLook();
+  };
   $('world').addEventListener('webglcontextlost', event => {
     event.preventDefault();
     contextLost = true;
