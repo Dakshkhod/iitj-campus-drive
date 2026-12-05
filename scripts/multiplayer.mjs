@@ -206,8 +206,9 @@ export function createMultiplayer(inviteUrl = null) {
     }
     if (url.pathname === '/multiplayer/pose' && validPose(data.pose)) {
       const now = Date.now();
-      // Poses carry their own sequence number and send time, so clients can interpolate smoothly.
-      if (now - client.seen > 20 || !client.pose || data.pose.seq !== undefined) {
+      // Always keep the latest pose (broadcasts are already paced by the room tick). Poses carry their
+      // own sequence number and send time, so clients can interpolate smoothly.
+      {
         const { x, z, yaw, speed, mode, color, emote, riding, profile } = data.pose;
         const pose = { x, z, yaw, speed, mode, color };
         for (const key of ['y', 'vx', 'vz', 'steer', 'seq', 't']) if (data.pose[key] !== undefined) pose[key] = data.pose[key];
