@@ -227,8 +227,8 @@ export const BERM_SHOPS = [
     ]
   },
   { id: 'berm-salon', name: 'Campus Salons (E-21)', subtitle: 'Men & Women Grooming Parlours', lng: 73.11794626812627, lat: 26.475948892542704, color: 0x623b6c, accent: 0xffc6df, tag: 'SALON · E-21' },
-  { id: 'berm-laundry', name: 'Centralized Laundry (E-22)', subtitle: 'Campus Hostel Wash & Press Drop-Off', lng: 73.11794288963146, lat: 26.476148587391144, color: 0x275f78, accent: 0xa4ecff, tag: 'LAUNDRY · E-22' },
-  { id: 'berm-music', name: 'Music & Dance Clubs', subtitle: 'Sangam Cultural Room · East Berm', lng: 73.11793542589257, lat: 26.474259371216792, color: 0x823045, accent: 0xffd17a, tag: 'CULTURAL · BERM' },
+  { id: 'berm-laundry', name: 'Centralized Laundry (E-22)', subtitle: 'Campus Hostel Wash & Press Drop-Off', lng: 73.117939, lat: 26.476467, color: 0x275f78, accent: 0xa4ecff, tag: 'LAUNDRY · E-22' },
+  { id: 'berm-music', name: 'Music & Dance Clubs', subtitle: 'Sangam Cultural Room · East Berm', lng: 73.117945, lat: 26.474384, color: 0x823045, accent: 0xffd17a, tag: 'CULTURAL · BERM' },
   { id: 'berm-chess', name: 'Chess & Quiz Societies', subtitle: 'Student Activity Rooms · E-15', lng: 73.11787840783745, lat: 26.47366074914558, color: 0x3b4d36, accent: 0xe6e1c5, tag: 'CLUBS · E-15' }
 ];
 
