@@ -605,6 +605,7 @@ export class World {
     this.look = new T.Vector3();
     this.temp = new T.Vector3();
     this.chaseYaw = null;
+    this.chaseDistance = null;
     this.baseFov = 60;
     this.setLight(0);
     this.resize();
@@ -685,7 +686,7 @@ export class World {
     let cx, cy, cz, targetX, targetY, targetZ;
     if (first) {
       const eyeY = lift + (mode === 'car' ? 1.85 : 1.72);
-      const lookPitch = clamp(pitchOffset, -.65, .65);
+      const lookPitch = clamp(pitchOffset, -1.45, 1.45);
       cx = x;
       cy = eyeY;
       cz = z;
@@ -694,39 +695,46 @@ export class World {
       targetZ = z + fz * 15 * Math.cos(lookPitch);
     } else if (scenic) {
       const gap = 31;
-      cx = x - fx * gap;
-      cz = z - fz * gap;
-      cy = lift + 19 + clamp(pitchOffset * 12, -5, 10);
+      const zoom = view.zoom || 1;
+      cx = x - fx * gap * zoom;
+      cz = z - fz * gap * zoom;
+      cy = lift + 19 * zoom + clamp(pitchOffset * 12, -5, 10);
       targetX = x + fx * 10;
       targetY = lift + 2.1;
       targetZ = z + fz * 10;
     } else {
       const baseGap = mode === 'car' ? 6.6 : mode === 'walk' ? 4.2 : mode === 'scooter' ? 5.1 : 4.9;
       const pull = mode === 'walk' ? (Math.abs(speed) > 4.2 ? .55 : 0) : Math.min(2.2, chaseSpeed * .085);
-      const gap = baseGap + pull;
+      const gap = (baseGap + pull) * (view.zoom || 1);
       const focusY = lift + (mode === 'car' ? 1.62 : mode === 'walk' ? 1.52 : 1.48);
       const baseElevation = mode === 'walk' ? .18 : .17;
-      const elevation = clamp(baseElevation + pitchOffset, -.08, .64);
-      const horiz = gap * Math.cos(elevation);
-      let scale = 1;
-      cx = x - fx * horiz;
-      cz = z - fz * horiz;
-      if (this.campus.blocked(cx, cz, .28, lift)) {
+      const elevation = clamp(baseElevation + pitchOffset, -.14, 1.22);
+      const cosE = Math.cos(elevation), sinE = Math.sin(elevation);
+      // Pull the camera in when a wall is behind the player, then ease back out once clear.
+      let reach = 1;
+      if (this.campus.blocked(x - fx * gap * cosE, z - fz * gap * cosE, .28, lift)) {
         for (const candidate of [.78, .58, .42, .28]) {
-          const tx = x - fx * horiz * candidate, tz = z - fz * horiz * candidate;
-          cx = tx;
-          cz = tz;
-          scale = candidate;
-          if (!this.campus.blocked(tx, tz, .28, lift)) break;
+          reach = candidate;
+          if (!this.campus.blocked(x - fx * gap * cosE * candidate, z - fz * gap * cosE * candidate, .28, lift)) break;
         }
       }
-      cy = Math.max(lift + .55, focusY + gap * scale * Math.sin(elevation));
+      const wanted = gap * reach;
+      if (now || this.chaseDistance == null) this.chaseDistance = wanted;
+      else this.chaseDistance += (wanted - this.chaseDistance) * (1 - Math.exp(-dt * (wanted < this.chaseDistance ? 22 : 5)));
+      const distance = this.chaseDistance;
+      cx = x - fx * distance * cosE;
+      cz = z - fz * distance * cosE;
+      cy = Math.max(lift + .45, focusY + distance * sinE);
       const ahead = mode === 'car' ? 2.6 + Math.min(2.0, chaseSpeed * .08) : mode === 'walk' ? 1.2 : 1.8 + Math.min(1.4, chaseSpeed * .06);
-      targetX = x + fx * ahead;
+      // Look ahead less when looking down from above so the player stays framed.
+      const lead = ahead * clamp(1 - (elevation - .2) * .9, .25, 1);
+      targetX = x + fx * lead;
       targetY = focusY;
-      targetZ = z + fz * ahead;
+      targetZ = z + fz * lead;
     }
-    const blend = now ? 1 : 1 - Math.exp(-dt * (scenic ? 7.5 : 14));
+    // Chase and first-person are rigidly attached (their angles are already smoothed), so fast
+    // 360° spins orbit cleanly instead of cutting across the circle. Scenic keeps its soft drift.
+    const blend = now || !scenic ? 1 : 1 - Math.exp(-dt * 7.5);
     this.temp.set(cx, cy, cz);
     this.camera.position.lerp(this.temp, blend);
     this.temp.set(targetX, targetY, targetZ);

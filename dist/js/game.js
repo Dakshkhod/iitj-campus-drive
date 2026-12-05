@@ -174,7 +174,21 @@ async function start() {
   const panel = $('panel');
   const held = new Set();
   const touches = new Map();
-  const view = { type: 'chase', orbit: 0, pitch: 0, targetOrbit: 0, targetPitch: 0, walkYaw: player.yaw, lastLook: -Infinity };
+  const view = {
+    type: 'chase', orbit: 0, pitch: 0, targetOrbit: 0, targetPitch: 0, walkYaw: player.yaw, lastLook: -Infinity,
+    zoom: 1, targetZoom: 1
+  };
+  const lookKey = 'iitj-campus-look';
+  const look = (() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem(lookKey) || '{}');
+      return {
+        sensitivity: clamp(Number(stored.sensitivity) || 1, .25, 3),
+        invertY: !!stored.invertY
+      };
+    } catch { return { sensitivity: 1, invertY: false }; }
+  })();
+  const saveLook = () => { try { localStorage.setItem(lookKey, JSON.stringify(look)); } catch {} };
   const UI = {
     speed: $('speed'), speedBar: $('speed-meter'), surface: $('surface'), distanceDriven: $('distance-driven'),
     kicker: $('objective-kicker'), title: $('objective-title'), detail: $('objective-body'),
@@ -183,7 +197,8 @@ async function start() {
     marker: $('world-label')
   };
   let waypoint = null, selected = null, target = null, route = [], trial = null, lightIndex = 0;
-  let activePanel = '', toastTimer = 0, hover = null, drag = null, forceCamera = true, contextLost = false;
+  let activePanel = '', toastTimer = 0, drag = null, forceCamera = true, contextLost = false;
+  let lookHintShown = false, lookReleasedAt = -Infinity;
   let passportGuidance = false;
   let rideTarget = null;
   let lastRideLabel = '';
@@ -577,6 +592,7 @@ async function start() {
 
   function openPanel(kind) {
     if (panel.open && kind === activePanel) { panel.close(); return; }
+    releaseLook();
     resetInput();
     const names = { map: 'Campus map', passport: 'Campus passport', circuit: 'Time trials', online: 'Multiplayer rooms', store: 'Shamiyana Institute Café', help: 'Game controls' };
     for (const id of Object.keys(names)) $(id + '-panel').hidden = id !== kind;
@@ -985,7 +1001,7 @@ async function start() {
   function resetInput() {
     held.clear();
     touches.clear();
-    hover = drag = null;
+    drag = null;
   }
 
   const compassPoints = new Map([[0, 'N'], [45, 'NE'], [90, 'E'], [135, 'SE'], [180, 'S'], [225, 'SW'], [270, 'W'], [315, 'NW']]);
@@ -1110,15 +1126,18 @@ async function start() {
           if (!drag && lookIdle > 450 && steerInput !== 0 && motionInput >= 0) {
             view.walkYaw += steerInput * (motionInput > 0 ? .95 : .48) * dt;
           }
-        } else if ((riding || Math.abs(player.speed) > 1.2) && !drag && lookIdle > 1050) {
+        } else if ((riding || Math.abs(player.speed) > 1.2) && !drag && lookIdle > 1400) {
           const ease = Math.exp(-dt * (player.speed >= 0 ? 2.15 : .95));
           view.targetOrbit = turnTo(0, view.targetOrbit) * ease;
           view.targetPitch *= ease;
         }
       }
-      const lookBlend = forceCamera ? 1 : 1 - Math.exp(-dt * 11);
+      if (document.pointerLockElement === canvas && (panel.open || creatorOpen)) releaseLook();
+      // Light smoothing only: removes per-event jitter without making the camera feel laggy.
+      const lookBlend = forceCamera ? 1 : 1 - Math.exp(-dt * 30);
       view.orbit = turnTo(0, view.orbit + turnTo(view.orbit, view.targetOrbit) * lookBlend);
       view.pitch += (view.targetPitch - view.pitch) * lookBlend;
+      view.zoom += (view.targetZoom - view.zoom) * (forceCamera ? 1 : 1 - Math.exp(-dt * 12));
       input.walkHeading = view.walkYaw + view.orbit;
       if (!riding) {
         const steps = Math.max(1, Math.ceil(dt / .023));
@@ -1344,6 +1363,7 @@ async function start() {
       fleet.exit(player);
       afterVehicleChange();
     }
+    releaseLook();
     resetInput();
     firstStart = initial;
     creatorOpen = true;
@@ -1428,19 +1448,67 @@ async function start() {
     return { id: event.pointerId, x: event.clientX, y: event.clientY };
   }
 
-  canvas.onpointerenter = event => {
-    if (event.pointerType === 'mouse') hover = pointerPosition(event);
-  };
-  canvas.onpointerleave = event => {
-    if (event.pointerType === 'mouse') hover = null;
-  };
+  const pitchRange = () => view.type === 'first' ? [-1.4, 1.4] : [-.32, 1.05];
+  const lookLocked = () => document.pointerLockElement === canvas;
+
+  // Turn the camera by an angle delta (radians). Yaw is unbounded, so the view wraps a full 360°.
+  function applyLook(yawDelta, pitchDelta) {
+    const [minPitch, maxPitch] = pitchRange();
+    view.targetOrbit = turnTo(0, view.targetOrbit + yawDelta);
+    view.targetPitch = clamp(view.targetPitch + pitchDelta, minPitch, maxPitch);
+    view.lastLook = performance.now();
+  }
+
+  function requestLook() {
+    if (lookLocked() || !canvas.requestPointerLock) return;
+    try {
+      // Raw (unaccelerated) mouse deltas where supported; fall back to the plain request.
+      const request = canvas.requestPointerLock({ unadjustedMovement: true });
+      if (request?.catch) request.catch(() => { try { canvas.requestPointerLock()?.catch?.(() => {}); } catch {} });
+    } catch {
+      try { canvas.requestPointerLock(); } catch {}
+    }
+  }
+
+  function releaseLook() {
+    if (lookLocked()) document.exitPointerLock();
+  }
+
+  document.addEventListener('pointerlockchange', () => {
+    const locked = lookLocked();
+    document.body.classList.toggle('look-locked', locked);
+    if (!locked) lookReleasedAt = performance.now();
+    if (locked) {
+      drag = null;
+      if (!lookHintShown) { lookHintShown = true; say('Mouse look on · Esc frees the cursor'); }
+    }
+  });
+  document.addEventListener('pointerlockerror', () => {
+    if (!lookHintShown) { lookHintShown = true; say('Hold the mouse button and drag to look around'); }
+  });
+  document.addEventListener('focusin', event => {
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement ||
+      event.target instanceof HTMLSelectElement) releaseLook();
+  });
+
+  canvas.addEventListener('contextmenu', event => event.preventDefault());
   canvas.onpointerdown = event => {
     if (creatorOpen && event.button === 0) {
       canvas.setPointerCapture(event.pointerId);
       creatorDrag = pointerPosition(event);
       return;
     }
-    if (event.pointerType === 'mouse' || event.button !== 0 || drag) return;
+    if (panel.open || drag) return;
+    if (event.pointerType === 'mouse') {
+      if (lookLocked()) return;
+      if (event.button !== 0 && event.button !== 2) return;
+      // Click captures the mouse for free 360° look; dragging works too if the browser refuses the lock.
+      requestLook();
+      canvas.setPointerCapture(event.pointerId);
+      drag = { ...pointerPosition(event), mouse: true };
+      return;
+    }
+    if (event.button !== 0) return;
     canvas.setPointerCapture(event.pointerId);
     drag = pointerPosition(event);
   };
@@ -1452,28 +1520,28 @@ async function start() {
       creatorDrag = next;
       return;
     }
+    if (panel.open) return;
     const mouse = event.pointerType === 'mouse';
-    const from = mouse ? hover : drag;
-    if (!mouse && (!from || from.id !== event.pointerId)) return;
-    const next = pointerPosition(event);
-    if (mouse) hover = next;
-    else drag = next;
-    if (!from || panel.open) return;
-    const rawDx = next.x - from.x, rawDy = next.y - from.y;
-    if (!rawDx && !rawDy) return;
-    const dx = clamp(rawDx, -90, 90), dy = clamp(rawDy, -90, 90);
-    const dist = Math.hypot(dx, dy);
-    const minPitch = view.type === 'first' ? -.60 : -.27;
-    const maxPitch = view.type === 'first' ? .60 : .45;
+    const invert = look.invertY ? -1 : 1;
     if (mouse) {
-      const pace = 1 + Math.min(.75, Math.max(0, dist - 7) * .025);
-      view.targetOrbit = turnTo(0, view.targetOrbit + dx * .0016 * pace);
-      view.targetPitch = clamp(view.targetPitch + dy * .0012 * pace, minPitch, maxPitch);
-    } else {
-      view.targetOrbit = turnTo(0, view.targetOrbit - dx * .0038);
-      view.targetPitch = clamp(view.targetPitch - dy * .0028, minPitch, maxPitch);
+      if (!lookLocked() && !(drag && drag.id === event.pointerId)) return;
+      let mx = event.movementX || 0, my = event.movementY || 0;
+      if (!mx && !my) return;
+      // Guard against occasional bogus spikes some browsers emit right after locking.
+      mx = clamp(mx, -260, 260);
+      my = clamp(my, -260, 260);
+      const rate = .0024 * look.sensitivity;
+      applyLook(mx * rate, my * rate * invert);
+      if (drag) drag = { ...drag, x: event.clientX, y: event.clientY };
+      return;
     }
-    if (dist >= 2.2 || !mouse) view.lastLook = performance.now();
+    if (!drag || drag.id !== event.pointerId) return;
+    const next = pointerPosition(event);
+    const dx = clamp(next.x - drag.x, -120, 120), dy = clamp(next.y - drag.y, -120, 120);
+    drag = next;
+    if (!dx && !dy) return;
+    const rate = .0058 * look.sensitivity;
+    applyLook(-dx * rate, -dy * rate * .8 * invert);
   };
   function endDrag(event) {
     if (creatorDrag?.id === event.pointerId) creatorDrag = null;
@@ -1482,6 +1550,25 @@ async function start() {
   canvas.onpointerup = endDrag;
   canvas.onpointercancel = endDrag;
   canvas.onlostpointercapture = endDrag;
+  canvas.addEventListener('wheel', event => {
+    if (creatorOpen || panel.open) return;
+    event.preventDefault();
+    if (view.type === 'first') return;
+    const step = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 400 : event.deltaY;
+    view.targetZoom = clamp(view.targetZoom * Math.exp(clamp(step, -240, 240) * .0012), .55, 2.4);
+  }, { passive: false });
+
+  const sensitivityInput = $('look-sensitivity'), invertInput = $('look-invert');
+  const showSensitivity = () => { $('look-sensitivity-value').textContent = look.sensitivity.toFixed(2) + '×'; };
+  sensitivityInput.value = String(look.sensitivity);
+  invertInput.checked = look.invertY;
+  showSensitivity();
+  sensitivityInput.oninput = () => {
+    look.sensitivity = clamp(Number(sensitivityInput.value) || 1, .25, 3);
+    showSensitivity();
+    saveLook();
+  };
+  invertInput.onchange = () => { look.invertY = invertInput.checked; saveLook(); };
   $('world').addEventListener('webglcontextlost', event => {
     event.preventDefault();
     contextLost = true;
@@ -1526,7 +1613,8 @@ async function start() {
       Slash: () => { if (network.session) { toggleChat(true); $('chat-input').focus(); } },
       KeyF: () => { if (!triggerPrimaryPeerAction()) say('Walk closer to another player to interact.'); },
       KeyC: camera, KeyT: changeLight, KeyR: recover,
-      Escape: () => resetLook(false)
+      Escape: () => { if (performance.now() - lookReleasedAt > 250) resetLook(false); },
+      KeyV: () => resetLook(false)
     };
     if (actions[code]) { actions[code](); event.preventDefault(); }
   });
