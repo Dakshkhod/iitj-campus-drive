@@ -111,6 +111,7 @@ export const STORE_CATALOG = [
     subtitle: 'Brand of Food Lovers · Maggi & Burgers',
     hours: '9:00 AM – 11:00 PM',
     openToward: [-44, -456],
+    frontTrim: .85,
     theme: {
       wall: 0x7d2123, trim: 0xff8a45, accent: 0xffd056, awning: 0x5c1517, counter: 0xcfd6dc,
       signBg: '#1c2026', signFg: '#ff8a45', apron: 0x262b33
@@ -130,6 +131,7 @@ export const STORE_CATALOG = [
     subtitle: 'North Indian Grill, Biryani & Chai',
     hours: '9:00 AM – 11:00 PM',
     openToward: [-45, -450],
+    frontTrim: .85,
     theme: {
       wall: 0x8c2222, trim: 0xf4c430, accent: 0xffffff, awning: 0x6b1818, counter: 0xd7c09a,
       signBg: '#f4c430', signFg: '#2a120c', apron: 0x992020, verticalTowerSign: true
@@ -177,7 +179,7 @@ const POD_COLORS = [
   { name: 'Teal Berm Pod', paint: 0x289ea8 }
 ];
 
-function orientedFrame(pts, openToward) {
+function orientedFrame(pts, openToward, frontTrim = 0) {
   const unique = pts.slice(0, -1);
   const cx = unique.reduce((s, p) => s + p[0], 0) / unique.length;
   const cz = unique.reduce((s, p) => s + p[1], 0) / unique.length;
@@ -212,6 +214,7 @@ function orientedFrame(pts, openToward) {
     minV = Math.min(minV, v);
     maxV = Math.max(maxV, v);
   }
+  maxV -= frontTrim;
   const uMid = (minU + maxU) / 2, vMid = (minV + maxV) / 2;
   const center = [cx + t[0] * uMid + n[0] * vMid, cz + t[1] * uMid + n[1] * vMid];
   return { center, t, n, halfW: (maxU - minU) / 2, halfD: (maxV - minV) / 2 };
@@ -219,11 +222,11 @@ function orientedFrame(pts, openToward) {
 
 function buildPodLayout() {
   // Extending SSW along the west grass berm directly adjacent to Domino's SW short end -> polygon 1412504068.
-  const start = [-69.2, -455.2], end = [-64.8, -466.0];
+  const start = [-69.6, -454.8], end = [-64.4, -466.8];
   const dx = end[0] - start[0], dz = end[1] - start[1];
   const span = Math.hypot(dx, dz) || 1;
   const tx = dx / span, tz = dz / span;
-  const nx = tz, nz = -tx; // Points ESE directly onto the brick walkway & open lawn toward Amritsari Kulcha
+  const nx = -tz, nz = tx; // Points ESE directly onto the brick walkway & open lawn toward Domino's & Kulcha
   const frontAngle = Math.atan2(nx, -nz);
   return POD_COLORS.map((meta, i) => {
     const along = i / (POD_COLORS.length - 1);
@@ -232,8 +235,8 @@ function buildPodLayout() {
     return {
       ...meta,
       cx, cz, tx, tz, nx, nz, frontAngle,
-      radius: 0.78, length: 2.15,
-      entry: [cx + nx * 1.18, cz + nz * 1.18]
+      radius: 1.04, length: 2.35,
+      entry: [cx + nx * 1.45, cz + nz * 1.45]
     };
   });
 }
@@ -248,7 +251,7 @@ export function createShamiyanaLayout(buildings) {
   for (const building of buildings) {
     const spec = byId.get(String(building.props?.osm_id));
     if (!spec) continue;
-    const frame = orientedFrame(building.rings[0], spec.openToward);
+    const frame = orientedFrame(building.rings[0], spec.openToward, spec.frontTrim || 0);
     const height = spec.id === '1412504065' ? 2.86 : spec.id === '1412504067' ? 2.95 : 2.68;
     const bayDepth = Math.min(1.65, Math.max(1.22, frame.halfD * 0.72));
     const wallT = 0.24;
@@ -257,8 +260,8 @@ export function createShamiyanaLayout(buildings) {
     // Amritsari Kulcha's external steel staircase runs along the EAST short end (+halfW),
     // climbing southward from the NE ground pad down to the SE rooftop landing.
     const stair = spec.hasRooftop ? {
-      sideU: frame.halfW + 0.48,
-      halfWidth: 0.48,
+      sideU: frame.halfW + 0.38,
+      halfWidth: 0.36,
       startV: frame.halfD + 0.35,
       endV: -frame.halfD + 0.85,
       landingEndV: -frame.halfD,
@@ -350,9 +353,9 @@ export function createShamiyanaLayout(buildings) {
       const v = dx * pod.nx + dz * pod.nz;
       if (Math.abs(u) > pod.radius + radius + 0.3 || Math.abs(v) > pod.length / 2 + radius + 0.3) continue;
       const backClosed = v < -pod.length / 2 + 0.22 + radius;
-      const insideLength = v >= -pod.length / 2 && v <= pod.length / 2 + 0.1;
+      const insideLength = v >= -pod.length / 2 - 0.55 && v <= pod.length / 2 + 0.1;
       if (insideLength && backClosed && Math.abs(u) < pod.radius + radius) return true;
-      if (insideLength && Math.abs(u) >= pod.radius - radius && Math.abs(u) <= pod.radius + 0.25 + radius) return true;
+      if (v >= -pod.length / 2 && v <= pod.length / 2 + 0.1 && Math.abs(u) >= pod.radius - radius && Math.abs(u) <= pod.radius + 0.25 + radius) return true;
     }
 
     // Isthara directory pylon near parking entrance (-31.3, -469.5)

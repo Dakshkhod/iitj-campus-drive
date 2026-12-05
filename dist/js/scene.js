@@ -1,8 +1,14 @@
 import { clamp, closestOnSegment, extent, pointInPolygon, project, turnTo } from './geo.js';
+import { OPEN_VENUE_IDS } from './interiors-data.js';
+import { buildOpenVenues, buildPortalMarkers, BuildingInteriorManager } from './interiors-3d.js';
 import { SHAMIYANA_STORE_IDS } from './shamiyana-data.js';
 import { buildShamiyana } from './shamiyana-3d.js';
 import { buildRoadside } from './roadside.js';
 import { makeTextures } from './textures.js';
+import { buildVegetation } from './vegetation.js';
+import { flattenByMaterial } from './merge.js';
+import { detailFacades, facadeMaterials, isBuildingModel } from './facades.js';
+import { buildBoundary } from './boundary.js';
 
 const T = globalThis.THREE;
 const paint = (color, options = {}) => new T.MeshStandardMaterial({ color, roughness: .94, ...options });
@@ -437,18 +443,23 @@ function plainBuildings(campus, batches, replaced, texture) {
   }
 }
 
-function addModels(scene, data, binary) {
+function addModels(scene, data, binary, facades) {
   const materials = new Map();
+  const byBuilding = new Map();
+  // Pure black parts of building models are door and entrance openings; render them as dark glazing.
+  const entranceGlass = paint(0x26343e, { roughness: .22, metalness: .35 });
   for (const model of data) {
     if (model.id === 'shamiyana-3d') continue;
     const group = new T.Group();
     const [x, z] = project([model.lng, model.lat]);
     group.position.set(x, .012, z);
     group.name = model.name || model.id;
+    const building = isBuildingModel(model.id);
     for (const mesh of model.meshes) {
       const { style, count, wide, length } = mesh;
       const key = style.join(':');
       let material = materials.get(key);
+      if (building && !style[4] && new T.Color(style[0]).getHSL({}, T.SRGBColorSpace).l < .15) material = entranceGlass;
       if (!material) {
         const [color, roughness, metalness, side, emissive, emissiveIntensity] = style;
         const finish = new T.Color(color);
@@ -470,73 +481,11 @@ function addModels(scene, data, binary) {
       object.receiveShadow = true;
       group.add(object);
     }
+    if (building) detailFacades(group, model.id, facades);
     scene.add(group);
+    for (const rid of model.replaces || []) byBuilding.set(String(rid), group);
   }
-}
-
-function vegetation(scene, campus) {
-  const rng = random(442);
-  const full = [], shrubs = [];
-  for (const [name, result] of [['full', full], ['bush', shrubs]]) {
-    const coords = campus.trees[name];
-    for (let i = 0; i < coords.length; i += 2) {
-      const [x, z] = project([coords[i], coords[i + 1]]);
-      if (campus.surface(x, z).name === 'DESERT' && !campus.blocked(x, z, .8)) result.push([x, z, rng()]);
-    }
-  }
-  const leaves = paint(0xffffff, { flatShading: true });
-  const litter = paint(0xffffff, { flatShading: true });
-  const bark = paint(0x875033);
-  const crownGeo = new T.IcosahedronGeometry(1, 1);
-  const twigGeo = new T.CylinderGeometry(.10, .17, 1, 6);
-  const shrubGeo = new T.IcosahedronGeometry(1, 0);
-  const bins = new Map();
-  const put = (points, name) => {
-    for (const point of points) {
-      const [x, z] = point;
-      const key = Math.floor(x / 170) + ',' + Math.floor(z / 170);
-      if (!bins.has(key)) bins.set(key, { full: [], shrubs: [] });
-      bins.get(key)[name].push(point);
-    }
-  };
-  put(full, 'full');
-  put(shrubs, 'shrubs');
-  const dummy = new T.Object3D();
-  const greens = [0x6f994a, 0x41764a, 0x92aa4e, 0x408450, 0x779140].map(c => new T.Color(c));
-  const set = (mesh, i, x, y, z, yaw, sx, sy, sz, color) => {
-    dummy.position.set(x, y, z);
-    dummy.rotation.y = yaw;
-    dummy.scale.set(sx, sy, sz);
-    dummy.updateMatrix();
-    mesh.setMatrixAt(i, dummy.matrix);
-    if (color) mesh.setColorAt(i, color);
-  };
-  for (const bin of bins.values()) {
-    if (bin.full.length) {
-      const trunks = new T.InstancedMesh(twigGeo, bark, bin.full.length);
-      const crowns = new T.InstancedMesh(crownGeo, leaves, bin.full.length * 2);
-      bin.full.forEach(([x, z, seed], i) => {
-        const height = 2.8 + seed * 3;
-        const yaw = seed * 6.28;
-        const color = greens[Math.floor(seed * greens.length)];
-        set(trunks, i, x, height * .33, z, yaw, 1 + seed, height * .66, 1 + seed);
-        set(crowns, i * 2, x, height * .74, z, yaw, height * .44, height * .33, height * .39, color);
-        set(crowns, i * 2 + 1, x + Math.sin(yaw) * height * .25, height * .62, z + Math.cos(yaw) * height * .24,
-          yaw, height * .33, height * .28, height * .33, greens[(i + 2) % greens.length]);
-      });
-      trunks.frustumCulled = crowns.frustumCulled = false;
-      crowns.castShadow = true;
-      scene.add(trunks, crowns);
-    }
-    if (bin.shrubs.length) {
-      const brush = new T.InstancedMesh(shrubGeo, litter, bin.shrubs.length);
-      bin.shrubs.forEach(([x, z, seed], i) => {
-        set(brush, i, x, .32 + seed * .29, z, seed * 7, .48 + seed, .42 + seed * .46, .59 + seed, greens[i % greens.length]);
-      });
-      brush.frustumCulled = false;
-      scene.add(brush);
-    }
-  }
+  return byBuilding;
 }
 
 function checkpoint() {
@@ -594,18 +543,27 @@ export class World {
     roadEdges(campus, batches);
     sportsSurfaceDetails(campus, batches);
     crossingSurfaces(campus, batches);
-    const replaced = new Set([...models.flatMap(model => model.replaces), ...SHAMIYANA_STORE_IDS]);
+    const replaced = new Set([...models.flatMap(model => model.replaces), ...SHAMIYANA_STORE_IDS, ...OPEN_VENUE_IDS]);
     plainBuildings(campus, batches, replaced, texture);
+    this.boundary = buildBoundary(this.scene, campus, batches, texture);
     batches.flush();
-    addModels(this.scene, models, binary);
+    this.facades = facadeMaterials();
+    this.modelByBuilding = addModels(this.scene, models, binary, this.facades);
     this.shamiyana = buildShamiyana(this.scene, campus, texture);
-    vegetation(this.scene, campus);
+    // The diner is built from ~1,100 small static parts; bake them into one mesh per material.
+    flattenByMaterial(this.shamiyana.root);
+    this.openVenues = buildOpenVenues(this.scene, campus, texture);
+    if (this.openVenues?.root) flattenByMaterial(this.openVenues.root);
+    this.portals = buildPortalMarkers(this.scene, campus);
+    this.interiors = new BuildingInteriorManager(this.scene, texture);
+    this.vegetation = buildVegetation(this.scene, campus, this.roadside.spots);
     this.marker = checkpoint();
     this.headlight = new T.SpotLight(0xffe4bd, 0, 65, .46, .54, 1.08);
     this.pool = new T.PointLight(0xffc28a, 0, 34, 1.24);
-    this.litPlaces = campus.places.filter(place => /tapri|shamiyana|neem cafe|mess|fountain|skatepark/i.test(place.name))
+    this.indoorLight = new T.PointLight(0xfff1d6, 0, 56, 1.0);
+    this.litPlaces = campus.places.filter(place => /tapri|shamiyana|neem cafe|fresh and green|satvik|mess|fountain|skatepark/i.test(place.name))
       .map(place => project([place.lng, place.lat]));
-    this.scene.add(this.marker.node, this.headlight, this.headlight.target, this.pool);
+    this.scene.add(this.marker.node, this.headlight, this.headlight.target, this.pool, this.indoorLight);
     this.shadowAt = new T.Vector3(Infinity, 0, Infinity);
     this.cameraTarget = new T.Vector3();
     this.look = new T.Vector3();
@@ -638,6 +596,8 @@ export class World {
     this.night = !!light.night;
     this.shamiyana?.setNight(this.night);
     this.roadside?.setNight(this.night);
+    this.facades?.setNight(this.night);
+    this.openVenues?.setNight(this.night);
     this.sky.material.uniforms.glow.value = light.night ? .13 : index === 2 ? .35 : 1;
     this.sky.material.uniforms.stars.value = light.night ? .70 : 0;
     this.sunDirection = direction;
@@ -710,12 +670,20 @@ export class World {
       targetY = lift + 2.1;
       targetZ = z + fz * 10;
     } else {
-      const baseGap = mode === 'car' ? 6.6 : mode === 'walk' ? 4.2 : mode === 'scooter' ? 5.1 : 4.9;
+    if (this.campus.activeInterior) {
+      const portal = this.campus.activeInterior;
+      this.indoorLight.position.set(portal.center[0], portal.height - 1.1, portal.center[1]);
+      this.indoorLight.intensity = 2.6;
+    } else {
+      this.indoorLight.intensity = 0;
+    }
+    const inside = !!this.campus.activeInterior;
+    const baseGap = mode === 'car' ? 6.6 : mode === 'walk' ? (inside ? 3.1 : 4.2) : mode === 'scooter' ? 5.1 : 4.9;
       const pull = mode === 'walk' ? (Math.abs(speed) > 4.2 ? .55 : 0) : Math.min(2.2, chaseSpeed * .085);
       const gap = (baseGap + pull) * (view.zoom || 1);
       const focusY = lift + (mode === 'car' ? 1.62 : mode === 'walk' ? 1.52 : 1.48);
-      const baseElevation = mode === 'walk' ? .18 : .17;
-      const elevation = clamp(baseElevation + pitchOffset, -.14, 1.22);
+      const baseElevation = mode === 'walk' ? (inside ? .14 : .18) : .17;
+      const elevation = clamp(baseElevation + pitchOffset, -.14, inside ? .34 : 1.22);
       const cosE = Math.cos(elevation), sinE = Math.sin(elevation);
       // Pull the camera in when a wall is behind the player, then ease back out once clear.
       let reach = 1;
@@ -731,7 +699,8 @@ export class World {
       const distance = this.chaseDistance;
       cx = x - fx * distance * cosE;
       cz = z - fz * distance * cosE;
-      cy = Math.max(lift + .45, focusY + distance * sinE);
+      const ceilingCap = inside ? (this.campus.activeInterior.height - .65) : 99;
+      cy = Math.min(ceilingCap, Math.max(lift + .45, focusY + distance * sinE));
       const ahead = mode === 'car' ? 2.6 + Math.min(2.0, chaseSpeed * .08) : mode === 'walk' ? 1.2 : 1.8 + Math.min(1.4, chaseSpeed * .06);
       // Look ahead less when looking down from above so the player stays framed.
       const lead = ahead * clamp(1 - (elevation - .2) * .9, .25, 1);
@@ -761,6 +730,8 @@ export class World {
       this.marker.ring.scale.setScalar(1 + breath * .25);
       this.marker.aura.material.opacity = .13 + breath * .25;
     }
+    this.camera.updateMatrixWorld();
+    this.vegetation.update(this.camera);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -787,7 +758,29 @@ export class World {
       this.marker.diamond.position.y = 3.6 + breath * 2;
       this.marker.diamond.rotation.y = time * 1.7;
     }
+    this.camera.updateMatrixWorld();
+    this.vegetation.update(this.camera);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  enterBuilding(portal) {
+    if (!portal) return;
+    const ext = this.modelByBuilding?.get(String(portal.id));
+    if (ext) ext.visible = false;
+    this.campus.enterInterior(portal);
+    this.interiors?.enter(portal);
+    this.chaseDistance = null;
+  }
+
+  exitBuilding() {
+    const prev = this.interiors?.exit() || this.campus.activeInterior;
+    if (prev) {
+      const ext = this.modelByBuilding?.get(String(prev.id));
+      if (ext) ext.visible = true;
+    }
+    this.campus.exitInterior();
+    this.chaseDistance = null;
+    return prev;
   }
 
   setMarker(point) {

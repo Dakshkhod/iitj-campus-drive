@@ -1,3 +1,4 @@
+import { Wildlife } from './animals.js';
 import { Campus } from './campus.js';
 import { clamp, heading, project, turnTo, unproject } from './geo.js';
 import { CampusMap } from './minimap.js';
@@ -161,8 +162,11 @@ async function start() {
   const fleet = new StreetFleet(world.scene, campus, home);
   const player = new Player(world.scene, fleet.startOnFoot(home), identity.profile);
   const students = new Students(world.scene, campus, home);
-  player.obstacleAt = (x, z, radius) => fleet.collides(x, z, radius) || students.collides(x, z, radius) ||
-    world.roadside.collides(x, z, radius);
+  const wildlife = new Wildlife(world.scene, campus);
+  // Local development only: a handle for inspecting the running game from the console.
+  if (['127.0.0.1', 'localhost'].includes(location.hostname)) globalThis.__campusDebug = { player, wildlife, world, campus };
+  player.obstacleAt = (x, z, radius) => !campus.activeInterior &&
+    (fleet.collides(x, z, radius) || students.collides(x, z, radius) || world.roadside.collides(x, z, radius) || world.boundary.collides(x, z, radius));
   const map = new CampusMap(campus, $('mini'), $('full-map'));
   const audio = new DriveAudio();
   const network = new Multiplayer(world.scene, Player, updateRoom, {
@@ -179,6 +183,7 @@ async function start() {
     type: 'chase', orbit: 0, pitch: 0, targetOrbit: 0, targetPitch: 0, walkYaw: player.yaw, lastLook: -Infinity,
     zoom: 1, targetZoom: 1
   };
+  if (globalThis.__campusDebug) globalThis.__campusDebug.view = view;
   const lookKey = 'iitj-campus-look';
   const look = (() => {
     try {
@@ -310,16 +315,56 @@ async function start() {
     }
     const available = fleet.nearby(player, preferredMode);
     if (!available) {
-      const storeHit = campus.shamiyana?.nearestStore(player.x, player.z, 3.9, player.elevation);
-      if (storeHit && player.mode === 'walk') { openStorePanel(storeHit.store); return; }
+      if (player.mode === 'walk') {
+        if (campus.activeInterior) {
+          if (campus.interiors.nearExitDoor(campus.activeInterior, player.x, player.z) || !campus.activeInterior.items) {
+            exitBuildingPortal();
+            return;
+          }
+          openStorePanel(campus.activeInterior);
+          return;
+        }
+        const openHit = campus.interiors?.nearbyOpenVenue(player.x, player.z);
+        if (openHit) { openStorePanel(openHit.venue); return; }
+        const storeHit = campus.shamiyana?.nearestStore(player.x, player.z, 4.2, player.elevation);
+        if (storeHit) { openStorePanel(storeHit.store); return; }
+        const portalHit = campus.interiors?.nearbyPortal(player.x, player.z);
+        if (portalHit) { enterBuildingPortal(portalHit.portal); return; }
+      }
       say('Walk closer to a parked vehicle.');
       return;
     }
     if (fleet.board(available, player)) afterVehicleChange();
   }
 
+  function enterBuildingPortal(portal) {
+    if (!portal) return;
+    if (player.mode !== 'walk') {
+      say('Step out on foot before entering ' + portal.name + '.');
+      return;
+    }
+    resetInput();
+    world.enterBuilding(portal);
+    player.moveTo({ x: portal.doorIn[0], z: portal.doorIn[1], yaw: portal.inYaw });
+    view.walkYaw = player.yaw;
+    forceCamera = true;
+    audio.chime();
+    say('Entered ' + portal.name + ' · Walk around or press E at door to exit');
+  }
+
+  function exitBuildingPortal() {
+    const prev = world.exitBuilding();
+    if (!prev) return;
+    resetInput();
+    player.moveTo({ x: prev.doorOut[0], z: prev.doorOut[1], yaw: prev.frontYaw });
+    view.walkYaw = player.yaw;
+    forceCamera = true;
+    say('Exited ' + prev.name);
+  }
+
   function chooseTransport(mode) {
     if (trial) { say('End the time trial to switch vehicles.'); return; }
+    if (campus.activeInterior && mode !== 'walk') { say('Step outside before using a vehicle.'); return; }
     if (riding) {
       if (mode === 'walk') stopRiding();
       else say('Hop off before picking another vehicle.');
@@ -358,32 +403,71 @@ async function start() {
 
   function updateStorePrompt() {
     const button = $('store-action');
-    if (!campus.shamiyana || trial || riding || player.mode !== 'walk') {
+    if (trial || riding || player.mode !== 'walk') {
       button.hidden = true;
       lastStoreLabel = '';
       return;
     }
-    const nearStore = campus.shamiyana.nearestStore(player.x, player.z, 3.9, player.elevation);
-    const inPlaza = campus.shamiyana.insidePlaza(player.x, player.z);
-    if (!nearStore && !inPlaza) {
+    if (campus.activeInterior) {
+      const portal = campus.activeInterior;
+      const atDoor = campus.interiors.nearExitDoor(portal, player.x, player.z);
+      const canOrder = !!portal.items && !atDoor;
+      const keyHint = 'E';
+      const text = canOrder ? 'Order · ' + portal.name : 'Exit ' + portal.name;
+      const label = text + ':' + keyHint;
+      button.hidden = false;
+      button.onclick = () => canOrder ? openStorePanel(portal) : exitBuildingPortal();
+      if (label === lastStoreLabel) return;
+      lastStoreLabel = label;
+      button.setAttribute('aria-label', text);
+      button.innerHTML = vectorIcon(canOrder ? 'cup' : 'pin') + '<span></span><kbd>E</kbd>';
+      button.querySelector('span').textContent = text;
+      return;
+    }
+    const nearOpen = campus.interiors?.nearbyOpenVenue(player.x, player.z);
+    const nearStore = campus.shamiyana?.nearestStore(player.x, player.z, 4.2, player.elevation);
+    const nearPortal = !nearOpen && !nearStore ? campus.interiors?.nearbyPortal(player.x, player.z) : null;
+    const inPlaza = campus.shamiyana?.insidePlaza(player.x, player.z);
+    if (!nearOpen && !nearStore && !nearPortal && !inPlaza) {
       button.hidden = true;
       lastStoreLabel = '';
       return;
     }
-    const keyHint = nearStore ? 'E' : 'B';
-    const text = nearStore ? 'Order · ' + nearStore.store.name : 'Shamiyana menus';
+    const keyHint = (nearOpen || nearStore || nearPortal) ? 'E' : 'B';
+    const text = nearOpen ? 'Order · ' + nearOpen.venue.name
+      : nearStore ? 'Order · ' + nearStore.store.name
+      : nearPortal ? 'Enter · ' + nearPortal.portal.name
+      : 'Shamiyana menus';
     const label = text + ':' + keyHint;
     button.hidden = false;
-    button.onclick = () => openStorePanel(nearStore?.store || null);
+    button.onclick = () => {
+      if (nearOpen) openStorePanel(nearOpen.venue);
+      else if (nearStore) openStorePanel(nearStore.store);
+      else if (nearPortal) enterBuildingPortal(nearPortal.portal);
+      else openStorePanel(null);
+    };
     if (label === lastStoreLabel) return;
     lastStoreLabel = label;
     button.setAttribute('aria-label', text);
-    button.innerHTML = vectorIcon('cup') + '<span></span><kbd>' + keyHint + '</kbd>';
+    button.innerHTML = vectorIcon(nearPortal ? 'pin' : 'cup') + '<span></span><kbd>' + keyHint + '</kbd>';
     button.querySelector('span').textContent = text;
   }
 
+  function orderableStores() {
+    const shamiyanaStores = campus.shamiyana?.stores || [];
+    const openStores = (campus.interiors?.openVenues || []).filter(v => v.items);
+    const extraStores = [
+      ...(campus.interiors?.bermKiosks || []).filter(k => k.items),
+      ...(campus.interiors?.portals || []).filter(p => p.items && p.id === campus.activeInterior?.id)
+    ];
+    if (campus.shamiyana?.insidePlaza(player.x, player.z) && !extraStores.some(s => s.id === activeStoreId)) {
+      return shamiyanaStores;
+    }
+    return [...shamiyanaStores, ...openStores, ...extraStores];
+  }
+
   function renderStorePanel() {
-    const stores = campus.shamiyana?.stores || [];
+    const stores = orderableStores();
     if (!stores.length) return;
     const current = stores.find(s => s.id === activeStoreId) || stores[0];
     activeStoreId = current.id;
@@ -400,14 +484,19 @@ async function start() {
       tabsHost.append(tab);
     }
     $('store-name').textContent = current.name;
-    const insideStore = campus.shamiyana.insidePlaza(player.x, player.z);
-    $('store-meta').textContent = current.subtitle + ' · Open ' + current.hours + (current.hasRooftop ? ' · Rooftop stairs open' : '');
+    const inShamiyana = campus.shamiyana?.insidePlaza(player.x, player.z);
+    const isShamiyanaStore = (campus.shamiyana?.stores || []).some(s => s.id === current.id);
+    const canServeHere = isShamiyanaStore ? inShamiyana : (campus.activeInterior?.id === current.id ||
+      !!campus.interiors?.nearbyOpenVenue(player.x, player.z, 18)?.venue ||
+      !!campus.interiors?.isInsideOpenVenue(player.x, player.z));
+    $('store-meta').textContent = (current.subtitle || '') + (current.hours ? ' · Open ' + current.hours : '') +
+      (current.hasRooftop ? ' · East rooftop stairs open' : '');
     for (const pill of document.querySelectorAll('#store-filters [data-cat]')) {
       pill.setAttribute('aria-pressed', String(pill.dataset.cat === activeStoreCategory));
     }
     const itemsHost = $('store-items');
     itemsHost.replaceChildren();
-    const visibleItems = current.items.filter(item => activeStoreCategory === 'all' || item.category === activeStoreCategory);
+    const visibleItems = (current.items || []).filter(item => activeStoreCategory === 'all' || item.category === activeStoreCategory);
     for (const item of visibleItems) {
       const card = document.createElement('article');
       card.className = 'store-item';
@@ -429,30 +518,31 @@ async function start() {
       const orderBtn = document.createElement('button');
       orderBtn.type = 'button';
       orderBtn.className = 'action store-order-btn';
-      orderBtn.textContent = insideStore ? 'Order' : 'Go & Order';
-      orderBtn.onclick = () => placeRefreshmentOrder(current, item);
+      orderBtn.textContent = canServeHere ? 'Order' : 'Go & Order';
+      orderBtn.onclick = () => placeRefreshmentOrder(current, item, canServeHere);
       foot.append(price, orderBtn);
       card.append(top, note, foot);
       itemsHost.append(card);
     }
     $('store-order-status').textContent = recentOrder
       ? 'Last order: ' + recentOrder.item + ' from ' + recentOrder.store + ' (₹' + recentOrder.price + ')'
-      : insideStore ? 'Walk inside any counter bay or pipe pod, order a drink or snack, and explore Shamiyana!'
-        : 'Head inside Shamiyana Café to order fresh from any counter.';
+      : canServeHere ? 'Order tea, coffee, or snacks and stroll around while holding it!'
+        : 'Walk up to this store counter to order fresh.';
   }
 
-  function placeRefreshmentOrder(store, item) {
-    if (!campus.shamiyana.insidePlaza(player.x, player.z)) {
-      const storePlace = byId.get(store.id) || { id: store.id, name: store.name, x: store.frontApronPoint[0], z: store.frontApronPoint[1], marker: { x: store.frontApronPoint[0], z: store.frontApronPoint[1] } };
+  function placeRefreshmentOrder(store, item, canServeHere = true) {
+    if (!canServeHere) {
+      const pt = store.frontApronPoint || store.counterPoint || store.doorOut || [store.center?.[0] || store.x, store.center?.[1] || store.z];
+      const storePlace = byId.get(store.id) || { id: store.id, name: store.name, x: pt[0], z: pt[1], marker: { x: pt[0], z: pt[1] } };
       rideTarget = null;
       waypoint = storePlace;
       panel.close();
       selectTarget();
-      say('Waypoint set to ' + store.name + ' inside Shamiyana');
+      say('Waypoint set to ' + store.name);
       return;
     }
     if (player.mode !== 'walk') {
-      say('Park and step off your ride to order inside Shamiyana.');
+      say('Park and step off your ride to order.');
       return;
     }
     recentOrder = { store: store.name, item: item.name, price: item.price };
@@ -468,11 +558,12 @@ async function start() {
   }
 
   function openStorePanel(preferredStore = null) {
-    if (!campus.shamiyana) return;
-    if (preferredStore) activeStoreId = preferredStore.id;
+    if (preferredStore?.items) activeStoreId = preferredStore.id;
     else {
-      const near = campus.shamiyana.nearestStore(player.x, player.z, 3.9, player.elevation);
-      if (near) activeStoreId = near.store.id;
+      const nearOpen = campus.interiors?.nearbyOpenVenue(player.x, player.z);
+      const nearShamiyana = campus.shamiyana?.nearestStore(player.x, player.z, 4.2, player.elevation);
+      if (nearOpen) activeStoreId = nearOpen.venue.id;
+      else if (nearShamiyana) activeStoreId = nearShamiyana.store.id;
     }
     if (panel.open && activePanel === 'store' && !preferredStore) { panel.close(); return; }
     openPanel('store');
@@ -532,6 +623,7 @@ async function start() {
   }
 
   function jumpTo(place, announce = true) {
+    if (campus.activeInterior) exitBuildingPortal();
     const marker = place.marker || campus.placeDestination(place, player.mode).marker;
     const direction = heading(place.x - marker.x, place.z - marker.z);
     player.moveTo(fleet.spawnClear(marker, player.mode, direction));
@@ -565,6 +657,7 @@ async function start() {
   }
 
   function recover() {
+    if (campus.activeInterior) { exitBuildingPortal(); return; }
     if (trial) {
       beginCourse(trial.course);
       say('Time trial restarted');
@@ -1038,12 +1131,18 @@ async function start() {
       const distance = Math.hypot(item.x - player.x, item.z - player.z);
       return distance < best.distance ? { item, distance } : best;
     }, { distance: Infinity });
-    if (campus.shamiyana?.insidePlaza(player.x, player.z)) {
-      const hitStore = campus.shamiyana.nearestStore(player.x, player.z, 3.9, player.elevation);
+    if (campus.activeInterior) {
+      UI.location.textContent = 'Inside · ' + campus.activeInterior.name;
+    } else if (campus.shamiyana?.insidePlaza(player.x, player.z)) {
+      const hitStore = campus.shamiyana.nearestStore(player.x, player.z, 4.2, player.elevation);
       UI.location.textContent = player.elevation >= 2.0 ? 'Shamiyana · Rooftop Deck'
         : hitStore ? 'Shamiyana · ' + hitStore.store.name : 'Shamiyana Institute Café';
     } else {
-      UI.location.textContent = closest.distance < 120 ? closest.item.name + ' area' : 'IIT Jodhpur campus';
+      const openV = campus.interiors?.isInsideOpenVenue(player.x, player.z);
+      const nearP = !openV ? campus.interiors?.nearbyPortal(player.x, player.z, 7.5) : null;
+      UI.location.textContent = openV ? openV.name
+        : nearP ? 'Entrance · ' + nearP.portal.name
+        : closest.distance < 120 ? closest.item.name + ' area' : 'IIT Jodhpur campus';
     }
     const [lng, lat] = unproject(player.x, player.z);
     UI.coords.textContent = lat.toFixed(4) + '° N · ' + lng.toFixed(4) + '° E';
@@ -1153,6 +1252,7 @@ async function start() {
       network.tick(time, dt, player, riding ? { hostId: riding.hostId, seat: riding.seat } : null);
       fleet.update(player);
       students.update(dt, player, world.night);
+      wildlife.update(dt, player, time / 1000);
       world.draw(player, view, time / 1000, dt, forceCamera);
       forceCamera = false;
       updateMarker();

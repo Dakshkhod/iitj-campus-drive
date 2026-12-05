@@ -27,12 +27,56 @@ const shirt = material(0x4ed2b0);
 const pants = material(0x2e3b46);
 const skin = material(0xb98061);
 const box = new T.BoxGeometry(1, 1, 1);
-const ball = new T.SphereGeometry(1, 12, 10);
-const rod = new T.CylinderGeometry(1, 1, 1, 10);
-const taper = new T.CylinderGeometry(1, .80, 1, 12);
-const flare = new T.CylinderGeometry(.82, 1, 1, 12);
-const ring = new T.TorusGeometry(1, .28, 8, 16);
-const sharedGeos = [box, ball, rod, taper, flare, ring];
+const ball = new T.SphereGeometry(1, 22, 16);
+const rod = new T.CylinderGeometry(1, 1, 1, 16);
+const taper = new T.CylinderGeometry(1, .80, 1, 18);
+const flare = new T.CylinderGeometry(.82, 1, 1, 18);
+const ring = new T.TorusGeometry(1, .28, 10, 22);
+const lathe = (points, depth = 1, segments = 26) => {
+  const geometry = new T.LatheGeometry(points.map(([r, y]) => new T.Vector2(r, y)), segments);
+  geometry.scale(1, 1, depth);
+  geometry.computeVertexNormals();
+  return geometry;
+};
+// Limb with a muscle belly: full near the top, easing to a slimmer joint. Spans y -.5..+.5, radius ~1.
+const muscle = lathe([[.001, -.5], [.74, -.5], [.80, -.38], [.90, -.15], [.99, .12], [1, .3], [.93, .46], [.6, .5], [.001, .5]]);
+// Torso shells (spine space, metres). Boy: athletic V-taper. Girl: softer hourglass.
+const TORSO = {
+  boy: { depth: .58, points: [[.001, .055], [.128, .06], [.131, .12], [.135, .2], [.151, .28], [.170, .34], [.184, .38],
+    [.186, .408], [.170, .432], [.120, .452], [.062, .464], [.001, .467]] },
+  girl: { depth: .63, points: [[.001, .055], [.132, .06], [.121, .12], [.111, .18], [.117, .24], [.128, .29], [.131, .325],
+    [.130, .355], [.142, .385], [.143, .41], [.120, .435], [.080, .452], [.042, .459], [.001, .462]] }
+};
+const torsoBoy = lathe(TORSO.boy.points, TORSO.boy.depth);
+const torsoGirl = lathe(TORSO.girl.points, TORSO.girl.depth);
+// A panel that follows the torso's surface: openings, pockets, ribbing, prints and patches.
+// phi = PI is the front of the body; the patch spans [phi0, phi1] around and [y0, y1] up the torso.
+const patches = new Map();
+function torsoPatch(girl, y0, y1, phi0, phi1, grow = 1.012) {
+  const key = [girl, y0, y1, phi0, phi1, grow].join(':');
+  if (patches.has(key)) return patches.get(key);
+  const { points, depth } = TORSO[girl ? 'girl' : 'boy'];
+  const radius = y => {
+    for (let i = 1; i < points.length; i++) {
+      const [r0, a] = points[i - 1], [r1, b] = points[i];
+      if (y <= b) return r0 + (r1 - r0) * (y - a) / (b - a || 1);
+    }
+    return points.at(-1)[0];
+  };
+  const steps = Math.max(2, Math.ceil((y1 - y0) / .02));
+  const profile = [];
+  for (let i = 0; i <= steps; i++) {
+    const y = y0 + (y1 - y0) * i / steps;
+    profile.push(new T.Vector2(Math.max(.002, radius(y) * grow), y));
+  }
+  const geometry = new T.LatheGeometry(profile, Math.max(3, Math.ceil((phi1 - phi0) * 10)), phi0, phi1 - phi0);
+  geometry.scale(1, 1, depth);
+  geometry.computeVertexNormals();
+  sharedGeos.push(geometry);
+  patches.set(key, geometry);
+  return geometry;
+}
+const sharedGeos = [box, ball, rod, taper, flare, ring, muscle, torsoBoy, torsoGirl];
 const axle = new T.Vector3(0, 1, 0);
 
 export const characterOptions = {
@@ -222,7 +266,32 @@ function clothing(color, fallback, roughness = .78, metalness = .04) {
   return studentMaterials.get(key);
 }
 
-function limbSegment(parent, mat, x, y, z, length, radius, geo = taper) {
+function cachedMaterial(key, make) {
+  if (!studentMaterials.has(key)) studentMaterials.set(key, make());
+  return studentMaterials.get(key);
+}
+
+// Skin: a touch of warm emissive stands in for light scattering under the skin.
+const skinMaterial = color => cachedMaterial('skin:' + color, () => {
+  const tone = new T.Color(color);
+  return new T.MeshStandardMaterial({
+    color: tone, roughness: .52, metalness: 0, emissive: tone.clone().lerp(new T.Color(0xff6040), .35), emissiveIntensity: .07
+  });
+});
+// Fabric: soft sheen at grazing angles so clothes read as cloth rather than plastic.
+const fabric = (color, roughness = .86) => cachedMaterial('cloth:' + color + ':' + roughness, () => new T.MeshPhysicalMaterial({
+  color, roughness, metalness: 0, sheen: .6, sheenRoughness: .7, sheenColor: new T.Color(color).lerp(new T.Color(0xffffff), .45)
+}));
+// Hair: near-black is lifted a little so its shape still reads, with a soft sheen along the strands.
+const hairMaterial = color => cachedMaterial('hair:' + color, () => {
+  const tone = new T.Color(color);
+  if (tone.getHSL({}).l < .05) tone.lerp(new T.Color(0x3a2c24), .35);
+  return new T.MeshPhysicalMaterial({
+    color: tone, roughness: .42, metalness: .02, sheen: .8, sheenRoughness: .35, sheenColor: tone.clone().lerp(new T.Color(0xd8c4b0), .45)
+  });
+});
+
+function limbSegment(parent, mat, x, y, z, length, radius, geo = muscle) {
   const joint = new T.Group();
   joint.position.set(x, y, z);
   block(joint, mat, 0, 0, 0, radius, radius * .92, radius, ball);
@@ -231,102 +300,340 @@ function limbSegment(parent, mat, x, y, z, length, radius, geo = taper) {
   return joint;
 }
 
-function addFaceAndHair(spine, face, hair, profile, cycling, seated) {
-  const headY = .638;
-  const headZ = -.012;
-  const girl = profile.gender === 'girl';
-  const head = block(spine, face, 0, headY, headZ, girl ? .088 : .096, girl ? .106 : .112, girl ? .094 : .100, ball);
-  head.name = 'head';
-  // Sculpted chin/jaw: sleeker heart-shape on girl, stronger square jaw on boy.
-  block(spine, face, 0, headY - .062, headZ - .014, girl ? .054 : .074, .048, girl ? .060 : .074, girl ? taper : rod);
-  const blushColor = new T.Color(face.color.getHex()).lerp(new T.Color(0xd96868), girl ? .26 : .08).getHex();
-  const lipColor = new T.Color(face.color.getHex()).lerp(new T.Color(girl ? 0xb54454 : 0x8d5244), .48).getHex();
-  for (const sign of [-1, 1]) {
-    block(spine, face, sign * (girl ? .089 : .097), headY - .005, headZ + .008, .016, .032, .022, ball);
-    block(spine, eyeWhite, sign * (girl ? .033 : .036), headY + .012, headZ - (girl ? .084 : .091), girl ? .020 : .018, girl ? .013 : .010, .012, ball);
-    block(spine, irisMat, sign * (girl ? .033 : .036), headY + .012, headZ - (girl ? .091 : .098), .010, .010, .009, ball);
-    if (girl) {
-      block(spine, black, sign * .033, headY + .021, headZ - .089, .022, .004, .008);
-      block(spine, clothing(blushColor, skin, .72), sign * .052, headY - .014, headZ - .074, .020, .011, .012, ball);
+// Sculpted head shape: one smooth surface with a rounded cranium, soft cheekbones, a jaw that tapers to a
+// defined chin and a slightly flatter face. Unit-sphere vertices are reshaped, then scaled to metres.
+const headShapes = new Map();
+function headShape(girl, inflate = 0, line = null) {
+  const key = girl + ':' + inflate + ':' + (line ? line.join('|') : '');
+  if (headShapes.has(key)) return headShapes.get(key);
+  const rx = girl ? .086 : .091, ry = girl ? .113 : .119, rz = girl ? .099 : .104;
+  const geometry = new T.SphereGeometry(1, 44, 34);
+  const p = geometry.attributes.position;
+  const unit = [];
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    unit.push([x, y, z]);
+    const down = Math.max(0, -y);
+    // Jaw narrows toward the chin (more for the girl); the back of the skull tucks into the nape.
+    let sx = 1 - (girl ? .34 : .27) * down * down;
+    sx *= 1 + .045 * Math.exp(-(((y + .12) / .26) ** 2)) * Math.max(0, -z);
+    const sz = z > 0 ? 1 + .06 * Math.max(0, y) - .22 * down : .93;
+    let dz = 0;
+    // Chin and jawline come slightly forward; the brow sits a touch proud of the eyes.
+    if (z < 0 && y < -.55) dz -= (-.55 - y) * (girl ? .10 : .14) * -z;
+    if (z < -.5 && y > .05 && y < .32) dz -= .025 * (1 - Math.abs(y - .18) / .14) * Math.max(0, 1 - Math.abs(x) * 1.2);
+    let grow = 1 + inflate;
+    if (line) {
+      // Below the hairline the shell sinks just under the skin, so the edge follows a smooth curve.
+      const t = Math.min(1, Math.max(0, (hairline(line)([x, y, z]) + .03) / .09));
+      grow = 1 - .035 + (inflate + .035) * t * t * (3 - 2 * t);
     }
-    const brow = block(spine, hair, sign * (girl ? .033 : .036), headY + .034, headZ - (girl ? .086 : .093), .030, .006, .010);
-    brow.rotation.z = sign * (girl ? -.13 : -.03);
+    p.setXYZ(i, x * sx * rx * grow, y * ry * grow, (z * sz + dz) * rz * grow);
   }
-  block(spine, face, 0, headY - .006, headZ - (girl ? .096 : .104), girl ? .012 : .015, .025, .018, ball);
-  block(spine, clothing(lipColor, skin, .62), 0, headY - .042, headZ - (girl ? .085 : .092), girl ? .030 : .036, girl ? .011 : .008, .010, ball);
+  if (line) {
+    // Drop triangles that are wholly under the skin.
+    const index = geometry.index.array, kept = [], under = unit.map(v => hairline(line)(v) < -.06);
+    for (let i = 0; i < index.length; i += 3) {
+      if (!(under[index[i]] && under[index[i + 1]] && under[index[i + 2]])) kept.push(index[i], index[i + 1], index[i + 2]);
+    }
+    geometry.setIndex(kept);
+  }
+  geometry.computeVertexNormals();
+  // The sphere duplicates vertices along its seam; average their normals so the surface stays smooth.
+  const n = geometry.attributes.normal, shared = new Map();
+  for (let i = 0; i < p.count; i++) {
+    const id = [p.getX(i), p.getY(i), p.getZ(i)].map(v => Math.round(v * 1e5)).join(',');
+    if (!shared.has(id)) shared.set(id, []);
+    shared.get(id).push(i);
+  }
+  const sum = new T.Vector3();
+  for (const list of shared.values()) {
+    if (list.length < 2) continue;
+    sum.set(0, 0, 0);
+    for (const i of list) sum.x += n.getX(i), sum.y += n.getY(i), sum.z += n.getZ(i);
+    sum.normalize();
+    for (const i of list) n.setXYZ(i, sum.x, sum.y, sum.z);
+  }
+  sharedGeos.push(geometry);
+  headShapes.set(key, geometry);
+  return geometry;
+}
+
+// Where the face surface sits (z) at a given point, found once per head shape by casting a ray at it.
+const depthCache = new Map();
+const browArc = thick => {
+  const geometry = new T.TorusGeometry(.031, thick, 6, 14, 1.0);
+  geometry.scale(1, 1, .5);
+  sharedGeos.push(geometry);
+  return geometry;
+};
+const browArcBoy = browArc(.0029), browArcGirl = browArc(.0018);
+function faceDepth(girl, x, y) {
+  const key = girl + ':' + x.toFixed(4) + ':' + y.toFixed(4);
+  if (depthCache.has(key)) return depthCache.get(key);
+  const mesh = new T.Mesh(headShape(girl));
+  const hit = new T.Raycaster(new T.Vector3(x, y, -1), new T.Vector3(0, 0, 1)).intersectObject(mesh)[0];
+  const z = hit ? hit.point.z : -.09;
+  depthCache.set(key, z);
+  return z;
+}
+
+// Hairline masks on the unit sphere: azimuth 0 faces forward, pi is the back of the head.
+// Returns how far above the hairline a point is (negative below it).
+function hairline(points) {
+  return ([x, y, z]) => {
+    const a = Math.abs(Math.atan2(x, -z));
+    for (let i = 1; i < points.length; i++) {
+      const [a0, y0] = points[i - 1], [a1, y1] = points[i];
+      if (a <= a1) return y - (y0 + (y1 - y0) * (a - a0) / (a1 - a0));
+    }
+    return y - points.at(-1)[1];
+  };
+}
+const SHORT_LINE = [[0, .50], [.45, .44], [.85, .36], [1.25, .30], [1.6, .10], [2.2, -.40], [Math.PI, -.58]];
+const CROWN_LINE = [[0, .66], [.6, .62], [1.2, .52], [2.0, .30], [Math.PI, .16]];
+const FRONT_LINE = [[0, .52], [.5, .56], [.9, .70], [1.2, 1.2], [Math.PI, 1.2]];
+const LONG_LINE = [[0, .50], [.45, .42], [.9, .24], [1.3, -.25], [2.0, -.62], [Math.PI, -.70]];
+
+const hairShell = (girl, inflate, points) => headShape(girl, inflate, points);
+
+function addFaceAndHair(spine, face, hair, profile, cycling, seated) {
+  const headY = .632, headZ = -.010;
+  const girl = profile.gender === 'girl';
+  const head = new T.Group();
+  head.position.set(0, headY, headZ);
+  spine.add(head);
+  const skull = block(head, face, 0, 0, 0, 1, 1, 1, headShape(girl));
+  skull.name = 'head';
+  skull.castShadow = true;
+  const part = (mat, x, y, z, sx, sy, sz, geo = ball) => block(head, mat, x, y, z, sx, sy, sz, geo);
+  const at = (x, y, out = 0) => faceDepth(girl, Math.abs(x), y) - out;
+
+  const tone = new T.Color(face.color.getHex());
+  const shade = skinMaterial(tone.clone().multiplyScalar(.86).getHex());
+  const lip = skinMaterial(tone.clone().lerp(new T.Color(girl ? 0xb04a5a : 0x9a5a4c), girl ? .5 : .32).getHex());
+  const iris = cachedMaterial('iris2', () => material(0x3d2617, .28, .05));
+  const pupil = cachedMaterial('pupil', () => material(0x0b0908, .2, .1));
+  const lash = cachedMaterial('lash', () => material(0x16110f, .6));
+  const sparkle = cachedMaterial('sparkle', () => new T.MeshBasicMaterial({ color: 0xffffff }));
+  const mouth = cachedMaterial('mouth2', () => material(0x5a2a26, .6));
+  const lids = [];
+
+  const eyeX = girl ? .033 : .035, eyeY = .006;
+  for (const sign of [-1, 1]) {
+    const x = sign * eyeX, z = at(x, eyeY);
+    // Almond eye set into the face: sclera, a large iris, pupil and a catch-light.
+    const white = part(eyeWhite, x, eyeY, z + .0042, girl ? .0182 : .0172, girl ? .0122 : .0112, .0062);
+    white.rotation.set(0, -sign * .38, sign * -.06);
+    part(iris, x, eyeY - .0005, z - .0035, .0088, .0088, .0035);
+    part(pupil, x, eyeY - .0005, z - .0062, .0044, .0044, .002);
+    part(sparkle, x + sign * -.0028, eyeY + .003, z - .0074, .0018, .0018, .001);
+    // Upper lash line frames the eye; the girl's flicks out at the corner.
+    const upper = part(lash, x, eyeY + .0102, z - .0002, girl ? .0185 : .0172, girl ? .0030 : .0022, .0052);
+    upper.rotation.z = sign * -.06;
+    if (girl) {
+      const flick = part(lash, x + sign * .017, eyeY + .0118, z + .002, .0065, .0020, .004);
+      flick.rotation.z = sign * .45;
+    }
+    part(shade, x, eyeY - .0118, z + .0028, .013, .0014, .004);
+    // Blink lid (hidden until it blinks).
+    const closed = part(face, x, eyeY, z + .0005, .0185, .0118, .0102);
+    closed.visible = false;
+    closed.userData.keep = true;
+    lids.push(closed);
+    // Brow: one soft arc, thicker for the boy, following the curve of the brow ridge.
+    const browY = eyeY + (girl ? .024 : .022);
+    const brow = part(hair, x + sign * .002, browY - .030, at(x, browY, .0015), 1, 1, 1, girl ? browArcGirl : browArcBoy);
+    brow.rotation.set(0, -sign * .32, Math.PI / 2 - .5 + sign * -.08);
+    // Ears, level between brow and nose, with an inner bowl.
+    const earX = sign * (girl ? .084 : .089);
+    const ear = part(face, earX, -.010, .006, .010, girl ? .025 : .028, .018);
+    ear.rotation.y = sign * .35;
+    part(shade, earX + sign * .002, -.010, .002, .006, .016, .010);
+  }
+  // Nose: slim bridge, rounded tip and soft nostril wings.
+  const noseZ = at(0, -.022);
+  const bridge = part(face, 0, -.010, at(0, -.010, .0035), .0058, .025, .0085);
+  bridge.rotation.x = -.34;
+  part(face, 0, -.0255, noseZ - .0025, girl ? .0068 : .0078, girl ? .0068 : .0076, .0072);
+  for (const sign of [-1, 1]) part(face, sign * (girl ? .0070 : .0080), -.0295, noseZ + .0022, .0042, .0038, .0055);
+  part(shade, 0, -.0335, noseZ - .0015, .0065, .0018, .005);
+  // Lips with a faint smile.
+  const mouthY = girl ? -.054 : -.057, mz = at(0, mouthY);
+  part(lip, 0, mouthY + .0042, mz + .0012, girl ? .0145 : .0150, girl ? .0036 : .0028, .0045);
+  part(lip, 0, mouthY - .0034, mz + .0010, girl ? .0128 : .0128, girl ? .0048 : .0038, .0052);
+  for (const sign of [-1, 1]) {
+    const corner = part(mouth, sign * .0126, mouthY + .0015, mz + .0016, .0040, .0010, .0035);
+    corner.rotation.z = sign * .35;
+  }
+  part(mouth, 0, mouthY + .0008, mz + .0004, girl ? .0125 : .0130, .0010, .004);
 
   if (profile.eyewear === 'shades' || profile.eyewear === 'glasses') {
-    const frameMat = black;
-    const lensMat = profile.eyewear === 'shades' ? shadeLens : glass;
-    const fz = headZ - (girl ? .093 : .101);
+    const shadesOn = profile.eyewear === 'shades';
+    const lensMat = shadesOn ? shadeLens : glass;
     for (const sign of [-1, 1]) {
-      block(spine, frameMat, sign * .036, headY + .013, fz, .036, .023, .008);
-      block(spine, lensMat, sign * .036, headY + .013, fz - .003, .030, .017, .006);
-      bar(spine, frameMat, [sign * .066, headY + .014, fz + .005], [sign * .090, headY + .014, headZ - .002], .004);
+      const x = sign * eyeX, z = at(x, eyeY) - .012;
+      part(black, x, eyeY + .001, z, .0235, shadesOn ? .0175 : .0165, .0035, rod).rotation.x = Math.PI / 2;
+      part(lensMat, x, eyeY + .001, z - .0015, .0205, shadesOn ? .0150 : .0140, .0025, rod).rotation.x = Math.PI / 2;
+      bar(head, black, [sign * (eyeX + .022), eyeY + .004, z + .003], [sign * (girl ? .084 : .089), eyeY + .006, .004], .0032);
     }
-    block(spine, frameMat, 0, headY + .016, fz - .001, .022, .005, .006);
+    part(black, 0, eyeY + .006, at(0, eyeY + .006) - .012, .013, .0028, .0035, box);
   }
 
-  // Hair stays visible beneath helmets when cycling or scootering.
-  const hw = girl ? .098 : .104;
-  block(spine, hair, 0, headY + .055, headZ + .010, hw, .062, .106, ball);
-  block(spine, hair, 0, headY + .004, headZ + .052, hw * .92, .086, .064, ball);
+  // Hair: a shell over the skull with a real hairline, plus volume for each style.
   const style = profile.hairStyle;
+  const long = girl && (style === 'waves' || style === 'braids');
+  const shell = part(hair, 0, 0, 0, 1, 1, 1, hairShell(girl, style === 'fade' ? .03 : .045, long ? LONG_LINE : SHORT_LINE));
+  shell.castShadow = true;
+  const top = (x, y, z, sx, sy, sz, rx = 0, rz = 0) => {
+    const mesh = part(hair, x, y, z, sx, sy, sz);
+    mesh.rotation.set(rx, 0, rz);
+    return mesh;
+  };
+  // Volume on top: a second layer over the crown, following the shape of the skull.
+  if (style !== 'fade') part(hair, 0, 0, 0, 1, 1, 1, hairShell(girl, style === 'curly' ? .1 : .085, CROWN_LINE));
   if (style === 'fade') {
-    block(spine, hair, 0, headY + .078, headZ - .015, .082, .036, .082, ball);
+    part(hair, 0, 0, 0, 1, 1, 1, hairShell(girl, .06, CROWN_LINE));
   } else if (style === 'quiff') {
-    const crest = block(spine, hair, 0, headY + .094, headZ - .038, .072, .046, .076, ball);
-    crest.rotation.x = .30;
+    // Front swept up and back.
+    part(hair, 0, .006, -.004, 1, 1, 1, hairShell(girl, .15, FRONT_LINE));
   } else if (style === 'parted') {
-    for (const sign of [-1, 1]) {
-      const bang = block(spine, hair, sign * .044, headY + .062, headZ - .062, .052, .034, .052, ball);
-      bang.rotation.z = -sign * .35;
-    }
+    // Side part with the fringe swept across.
+    part(hair, 0, 0, 0, 1, 1, 1, hairShell(girl, .11, FRONT_LINE));
+    const fringe = top(-.022, .072, -.084, .052, .016, .022, .25, .38);
+    fringe.scale.z = .016;
   } else if (style === 'curly') {
-    for (const [cx, cy, cz, r] of [[0, .09, -.03, .046], [-.055, .07, -.02, .038], [.055, .07, -.02, .038],
-      [-.07, .03, .03, .034], [.07, .03, .03, .034], [0, .09, .04, .048]]) {
-      block(spine, hair, cx, headY + cy, headZ + cz, r, r, r, ball);
+    for (let i = 0; i < 26; i++) {
+      const a = i * 2.399, r = Math.sqrt(i / 26);
+      const x = Math.cos(a) * r * .080, z = Math.sin(a) * r * .088 - .006;
+      const y = .112 - r * r * .060;
+      top(x, y, z, .026, .024, .026);
     }
-  } else if (style === 'ponytail') {
-    for (const sign of [-1, 1]) {
-      const wisp = block(spine, hair, sign * .076, headY + .005, headZ - .044, .016, .076, .022, ball);
-      wisp.rotation.z = sign * .14;
-    }
-    block(spine, clothing(profile.top, shirt), 0, headY + .046, headZ + .108, .030, .024, .024, ball);
-    const tail = block(spine, hair, 0, headY - .065, headZ + .132, .054, .215, .050, flare);
-    tail.rotation.x = .26;
-  } else if (style === 'bun') {
-    block(spine, hair, 0, headY + .108, headZ + .078, .056, .050, .054, ball);
-    block(spine, clothing(profile.top, shirt), 0, headY + .082, headZ + .072, .058, .016, .058, rod);
-    for (const sign of [-1, 1]) block(spine, hair, sign * .074, headY - .010, headZ - .044, .016, .084, .022, ball);
+    for (const sign of [-1, 1]) top(sign * .060, .060, -.060, .024, .024, .024);
   } else if (style === 'waves') {
     for (const sign of [-1, 1]) {
-      const bang = block(spine, hair, sign * .058, headY + .022, headZ - .056, .030, .084, .032, ball);
-      bang.rotation.z = -sign * .18;
-      const lock = block(spine, hair, sign * .082, headY - .072, headZ + .020, .034, .22, .050, flare);
-      lock.rotation.z = sign * .11;
+      // Face-framing side sweeps and long locks over the shoulders.
+      top(sign * .054, .070, -.070, .046, .034, .036, .2, sign * .5);
+      top(sign * .084, -.070, -.010, .026, .120, .040, 0, sign * .08);
+      top(sign * .078, -.190, .004, .030, .060, .044, 0, sign * .15);
     }
-    block(spine, hair, 0, headY - .075, headZ + .082, .100, .24, .048, flare);
-    block(spine, hair, 0, headY - .175, headZ + .095, .086, .12, .042, taper);
+    top(0, -.090, .074, .094, .170, .046, -.08);
+    top(0, -.230, .086, .082, .060, .040, -.15);
+  } else if (style === 'ponytail') {
+    top(0, .044, .108, .026, .022, .022);
+    const tail = top(0, -.040, .136, .042, .130, .040, .32);
+    top(0, -.160, .168, .030, .050, .030, .2);
+    tail.userData.tail = true;
+    part(fabric(profile.top), 0, .046, .101, .020, .020, .012);
+    for (const sign of [-1, 1]) top(sign * .060, .060, -.072, .036, .030, .030, .2, sign * .5);
+  } else if (style === 'bun') {
+    top(0, .116, .066, .050, .046, .048);
+    part(fabric(profile.top), 0, .094, .060, .050, .012, .050, rod);
+    for (const sign of [-1, 1]) top(sign * .058, .062, -.070, .034, .030, .030, .2, sign * .5);
   } else if (style === 'braids') {
     for (const sign of [-1, 1]) {
-      for (let b = 0; b < 3; b++) {
-        block(spine, hair, sign * (.076 + b * .006), headY - (.035 + b * .062), headZ - .015 - b * .014, .025, .040, .025, ball);
+      top(sign * .054, .070, -.070, .044, .032, .034, .2, sign * .5);
+      for (let b = 0; b < 6; b++) {
+        top(sign * (.082 + b * .003), -.030 - b * .042, -.008 - b * .010, .022, .030, .022, 0, sign * .1);
       }
-      block(spine, clothing(profile.top, shirt), sign * .090, headY - .190, headZ - .046, .020, .016, .020, ball);
+      part(fabric(profile.top), sign * .100, -.290, -.068, .016, .012, .016);
     }
   }
 
   if (cycling || seated) {
-    const shell = clothing(seated ? 0x263039 : 0xe9eef2, black, .28, .22);
+    const shellMat = clothing(seated ? 0x263039 : 0xe9eef2, black, .28, .22);
     const accent = clothing(profile.top, gold, .35, .18);
-    block(spine, shell, 0, headY + .064, headZ + .004, .118, .072, .124, ball);
-    block(spine, accent, 0, headY + .092, headZ + .002, .038, .048, .122, ball);
+    part(shellMat, 0, .050, .010, .118, .086, .126);
+    part(accent, 0, .086, .008, .036, .056, .124);
     if (seated) {
-      const visor = block(spine, shadeLens, 0, headY + .022, headZ - .092, .104, .040, .054, rod);
+      const visor = part(shadeLens, 0, .010, -.098, .102, .036, .050, rod);
       visor.rotation.x = Math.PI / 2;
     }
   }
+  return lids;
+}
+
+// Characters are built from many small parts. Merging each joint's parts by material family into
+// vertex-coloured meshes keeps a crowd of students to a few hundred draw calls.
+const classMaterials = new Map();
+function classMaterial(source) {
+  if (!source.isMeshStandardMaterial || source.transparent || source.map) return null;
+  const physical = !!source.isMeshPhysicalMaterial;
+  const rough = Math.round(source.roughness / .15) * .15, metal = Math.round(source.metalness / .2) * .2;
+  const glow = source.emissiveIntensity > .03 && source.emissive.getHex() !== 0;
+  const key = [physical, rough.toFixed(2), metal.toFixed(1), physical && source.sheen > 0, glow].join(':');
+  if (!classMaterials.has(key)) {
+    const options = { color: 0xffffff, vertexColors: true, roughness: rough, metalness: metal };
+    if (glow) Object.assign(options, { emissive: 0xc8664a, emissiveIntensity: .06 });
+    classMaterials.set(key, physical
+      ? new T.MeshPhysicalMaterial({ ...options, sheen: source.sheen, sheenRoughness: .6, sheenColor: new T.Color(0x9a9a9a) })
+      : new T.MeshStandardMaterial(options));
+  }
+  return classMaterials.get(key);
+}
+
+function compact(root) {
+  const holders = [];
+  root.traverse(node => { if (!node.isMesh) holders.push(node); });
+  for (const holder of holders) {
+    const buckets = new Map();
+    for (const child of [...holder.children]) {
+      if (!child.isMesh || child.userData.keep) continue;
+      const shared = classMaterial(child.material);
+      const target = shared || child.material;
+      if (!buckets.has(target)) buckets.set(target, []);
+      buckets.get(target).push(child);
+    }
+    for (const [target, meshes] of buckets) {
+      if (meshes.length < 2 && !target.vertexColors) continue;
+      const position = [], normal = [], color = [];
+      let shadow = false;
+      for (const mesh of meshes) {
+        mesh.updateMatrix();
+        const geometry = (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()).applyMatrix4(mesh.matrix);
+        position.push(...geometry.attributes.position.array);
+        normal.push(...geometry.attributes.normal.array);
+        const tint = mesh.material.color;
+        for (let i = 0; i < geometry.attributes.position.count; i++) color.push(tint.r, tint.g, tint.b);
+        geometry.dispose();
+        shadow ||= mesh.castShadow;
+        holder.remove(mesh);
+      }
+      const geometry = new T.BufferGeometry();
+      geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3));
+      geometry.setAttribute('normal', new T.Float32BufferAttribute(normal, 3));
+      if (target.vertexColors) geometry.setAttribute('color', new T.Float32BufferAttribute(color, 3));
+      geometry.computeBoundingSphere();
+      const merged = new T.Mesh(geometry, target);
+      merged.castShadow = shadow;
+      merged.receiveShadow = true;
+      holder.add(merged);
+    }
+  }
+  return root;
+}
+
+// A hand hanging from the wrist: palm, curled fingers and a thumb on the forward side.
+function addHand(forearm, mat, girl, sign) {
+  const hand = new T.Group();
+  hand.position.set(0, -.232, 0);
+  block(hand, mat, 0, -.034, 0, girl ? .017 : .020, girl ? .036 : .041, girl ? .030 : .035, ball);
+  const fingers = block(hand, mat, 0, -.068, .002, girl ? .015 : .018, girl ? .026 : .030, girl ? .028 : .032, ball);
+  fingers.rotation.x = .18;
+  const thumb = block(hand, mat, sign * -.004, -.040, -.030, .010, .026, .011, ball);
+  thumb.rotation.x = -.45;
+  forearm.add(hand);
+  return hand;
+}
+
+// Trainers: rounded upper, toe cap, contrasting midsole and outsole, and a lace panel.
+function addShoe(knee, mat, girl) {
+  const z = -.034, y = -.428, scale = girl ? .88 : 1;
+  block(knee, mat, 0, y + .006, z + .022, .056 * scale, .046, .090 * scale, ball);
+  block(knee, mat, 0, y - .004, z - .060 * scale, .052 * scale, .036, .060 * scale, ball);
+  block(knee, soleMat, 0, y - .032, z - .012, .060 * scale, .020, .134 * scale, ball);
+  block(knee, cachedMaterial('outsole', () => material(0x3a3633, .9)), 0, y - .043, z - .012, .058 * scale, .010, .130 * scale, ball);
+  block(knee, cachedMaterial('laces', () => material(0xf4f1ea, .7)), 0, y + .030, z - .028, .022 * scale, .010, .050 * scale, ball);
 }
 
 function person(pose = 'walk', rawProfile = {}) {
@@ -336,123 +643,121 @@ function person(pose = 'walk', rawProfile = {}) {
   const cycling = pose === 'cycle';
   const seated = pose === 'scooter' || pose === 'car';
   const base = cycling ? 1.10 : pose === 'scooter' ? .91 : pose === 'car' ? .58 : .90;
-  const top = clothing(profile.top, shirt, .72);
-  const bottom = clothing(profile.bottom, pants, .82);
-  const shoeMat = clothing(profile.shoes, soleMat, .62);
-  const face = clothing(profile.skin, skin, .68);
-  const hair = clothing(profile.hairColor, black, .78);
-  const innerTee = clothing(0xf4f0e8, soleMat, .78);
+  const top = fabric(profile.top, .84);
+  const bottom = fabric(profile.bottom, .9);
+  const shoeMat = clothing(profile.shoes, soleMat, .55);
+  const face = skinMaterial(profile.skin);
+  const hair = hairMaterial(profile.hairColor);
+  const innerTee = fabric(0xf4f0e8, .88);
+  const trim = fabric(new T.Color(profile.top).multiplyScalar(.62).getHex(), .9);
   const spine = new T.Group();
   spine.position.y = base;
   if (cycling) spine.rotation.x = -.31;
   model.add(spine);
 
-  const shoulderW = girl ? .146 : .200;
-  const hipW = girl ? .142 : .134;
+  const shoulderW = girl ? .150 : .192;
+  const hipW = girl ? .146 : .134;
   const outfit = profile.outfit;
   const bottomStyle = profile.bottomStyle;
   const skirt = girl && bottomStyle === 'skirt' && !cycling;
   const shorts = bottomStyle === 'shorts' && !cycling;
+  const torso = girl ? torsoGirl : torsoBoy;
+  const chestFront = girl ? -.086 : -.094;
 
-  // Pelvis / hips + belt / skirt.
-  block(spine, bottom, 0, .022, .008, hipW, .128, girl ? .106 : .096, flare);
+  // Pelvis, belt and skirt.
+  block(spine, bottom, 0, .022, .008, hipW, .128, girl ? .104 : .094, flare);
   if (skirt) {
-    block(spine, bottom, 0, -.055, .008, .170, .24, .138, flare);
-    block(spine, bottom, 0, .072, .008, .140, .026, .102, rod);
+    block(spine, bottom, 0, -.06, .008, .172, .25, .136, flare);
+    block(spine, bottom, 0, .068, .008, .136, .024, .100, rod);
   } else {
-    block(spine, black, 0, .074, .008, hipW * .94, .026, .095, rod);
-    block(spine, chrome, 0, .074, -.084, .034, .022, .012);
+    block(spine, black, 0, .074, .008, hipW * .96, .026, girl ? .102 : .094, rod);
+    block(spine, chrome, 0, .074, girl ? -.094 : -.088, .030, .020, .010);
   }
 
-  // Distinct Girl hourglass silhouette vs Boy athletic V-taper.
-  if (girl) {
-    const chestH = outfit === 'jacket' ? .26 : .31;
-    const chestY = outfit === 'jacket' ? .28 : .255;
-    block(spine, innerTee, 0, .205, 0, .106, .27, .080, rod);
-    if (outfit === 'jacket') {
-      for (const sign of [-1, 1]) {
-        block(spine, top, sign * .054, chestY, .006, .062, chestH, .092, taper);
-      }
-      block(spine, top, 0, chestY, .032, .124, chestH, .062, taper);
-      block(spine, top, 0, .33, -.032, .130, .090, .088, ball);
-    } else if (outfit === 'hoodie') {
-      block(spine, top, 0, .265, .002, .126, .32, .092, flare);
-      block(spine, top, 0, .33, -.026, .132, .095, .092, ball);
-      block(spine, top, 0, .435, .065, .098, .048, .060, ball);
-      for (const sign of [-1, 1]) block(spine, innerTee, sign * .028, .31, -.092, .009, .12, .009);
-    } else if (outfit === 'kurti') {
-      block(spine, top, 0, .255, .002, .120, .33, .090, taper);
-      block(spine, top, 0, .33, -.024, .128, .088, .088, ball);
-      if (!skirt) block(spine, top, 0, -.045, .008, .162, .24, .124, flare);
-      // Stylish contrasting dupatta drape across left shoulder.
-      const scarf = clothing(profile.shoes === 0xf2efe8 ? 0xf3d48c : profile.shoes, gold, .75);
-      const drape = block(spine, scarf, -.075, .24, -.018, .048, .36, .105, box);
-      drape.rotation.z = -.24;
-    } else {
-      block(spine, top, 0, .252, .002, .114, .32, .086, taper);
-      block(spine, top, 0, .33, -.025, .128, .088, .088, ball);
+  // One smooth torso shell carries every outfit; details are layered on its surface.
+  const shell = block(spine, top, 0, 0, 0, 1, 1, 1, torso);
+  shell.castShadow = true;
+  const collar = new T.Mesh(ring, outfit === 'tee' ? trim : top);
+  collar.scale.set(girl ? .050 : .062, girl ? .045 : .055, .03);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, .452, -.006);
+  spine.add(collar);
+  if (outfit === 'jacket') {
+    // Jacket worn open over a white top: front panel, turned-back lapels, piped edges and a ribbed hem.
+    const depth = girl ? .63 : .58;
+    const panelW = girl ? .072 : .082;
+    for (const [y, r] of [[.13, girl ? .121 : .131], [.22, girl ? .114 : .137], [.31, girl ? .131 : .160], [.39, girl ? .142 : .185]]) {
+      block(spine, innerTee, 0, y, -r * depth - .002, panelW, .092, .010);
     }
-    block(spine, top, 0, .400, .002, .138, .058, .078, ball);
+    for (const sign of [-1, 1]) {
+      const lapel = block(spine, top, sign * (panelW / 2 + .010), .36, chestFront - .006, .024, .11, .012);
+      lapel.rotation.z = sign * .32;
+      block(spine, trim, sign * (panelW / 2 + .002), .25, chestFront + .002, .006, .32, .008);
+    }
+    block(spine, innerTee, 0, .066, .006, (girl ? .134 : .130), .020, girl ? .086 : .078, rod);
+  } else if (outfit === 'hoodie') {
+    block(spine, top, 0, .43, .074, girl ? .098 : .114, .060, .062, ball);
+    block(spine, trim, 0, .150, chestFront + .016, girl ? .086 : .104, .066, .018, ball);
+    for (const sign of [-1, 1]) block(spine, innerTee, sign * .026, .36, chestFront - .002, .0045, .085, .0045);
+  } else if (outfit === 'kurti') {
+    if (!skirt) block(spine, top, 0, -.07, .008, girl ? .160 : .156, .27, girl ? .120 : .110, flare);
+    block(spine, trim, 0, .350, chestFront + .004, .012, .12, .010);
+    if (girl) {
+      // Contrasting dupatta draped over the left shoulder.
+      const scarf = fabric(profile.shoes === 0xf2efe8 ? 0xf3d48c : profile.shoes, .9);
+      const drape = block(spine, scarf, -.072, .25, -.012, .050, .36, .110, ball);
+      drape.rotation.z = -.22;
+    }
   } else {
-    if (outfit === 'jacket') {
-      block(spine, innerTee, 0, .252, -.004, .148, .34, .094, taper);
-      for (const sign of [-1, 1]) {
-        block(spine, top, sign * .076, .256, .006, .088, .345, .104, taper);
-      }
-      block(spine, top, 0, .256, .034, .172, .345, .070, taper);
-      block(spine, top, 0, .422, -.004, .118, .042, .094, rod);
-      block(spine, innerTee, 0, .088, .004, .148, .022, .098, rod);
-    } else if (outfit === 'hoodie') {
-      block(spine, top, 0, .256, .002, .176, .355, .108, taper);
-      block(spine, top, 0, .155, -.086, .160, .108, .036, ball);
-      block(spine, top, 0, .448, .070, .112, .054, .066, ball);
-      for (const sign of [-1, 1]) block(spine, innerTee, sign * .034, .31, -.102, .010, .14, .010);
-    } else if (outfit === 'kurti') {
-      block(spine, top, 0, .252, .002, .168, .35, .102, taper);
-      block(spine, top, 0, -.015, .008, .162, .17, .110, flare);
-      block(spine, top, 0, .432, -.004, .078, .036, .082, rod);
-      block(spine, innerTee, 0, .33, -.098, .022, .18, .010);
-    } else {
-      block(spine, top, 0, .256, 0, .170, .345, .100, taper);
-      block(spine, top, 0, .428, -.005, .080, .030, .084, rod);
-    }
-    block(spine, top, 0, .402, .002, .190, .074, .094, ball);
+    block(spine, trim, 0, .075, .004, girl ? .124 : .132, .016, girl ? .092 : .080, rod);
   }
 
-  block(spine, face, 0, .482, -.010, girl ? .040 : .052, .135, girl ? .042 : .052, rod);
-  addFaceAndHair(spine, face, hair, profile, cycling, seated);
+  block(spine, face, 0, .484, -.010, girl ? .036 : .046, .120, girl ? .040 : .048, taper);
+  const lids = addFaceAndHair(spine, face, hair, profile, cycling, seated);
 
   if (profile.backpack !== false && pose !== 'car') {
-    const bag = clothing(profile.backpack, black, .75);
-    block(spine, bag, 0, .252, .118, girl ? .175 : .205, .23, .068);
-    block(spine, bag, 0, .362, .118, .088, .030, .032, ball);
-    block(spine, grey, 0, .295, .154, .125, .015, .010);
-    for (const x of [-.078, .078]) block(spine, bag, x, .28, -.012, .020, .25, .17);
+    const bag = fabric(profile.backpack, .8);
+    block(spine, bag, 0, .262, .118, girl ? .150 : .176, .220, .072, ball);
+    block(spine, bag, 0, .200, .168, girl ? .100 : .118, .090, .034, ball);
+    block(spine, grey, 0, .320, .150, .110, .012, .010);
+    for (const x of [-.074, .074]) {
+      const strap = block(spine, bag, x, .300, -.004, .018, .170, .180, ball);
+      strap.scale.z = .19;
+    }
   }
 
   const longSleeve = outfit === 'jacket' || outfit === 'hoodie' || outfit === 'kurti';
-  const varsitySleeve = !girl && outfit === 'jacket' ? innerTee : top;
+  const sleeve = !girl && outfit === 'jacket' ? innerTee : top;
   const legs = [], arms = [];
   for (const sign of [-1, 1]) {
-    const legX = sign * (girl ? .076 : .094);
+    const legX = sign * (girl ? .074 : .090);
     const thighMat = skirt ? face : bottom;
     const calfMat = skirt || shorts ? face : bottom;
-    const thighR = girl ? .063 : bottomStyle === 'cargos' ? .082 : .076;
-    const calfR = girl ? .045 : bottomStyle === 'cargos' ? .066 : .058;
+    const thighR = girl ? .072 : bottomStyle === 'cargos' ? .088 : .082;
+    const calfR = girl ? .052 : bottomStyle === 'cargos' ? .068 : .062;
     const leg = limbSegment(model, thighMat, legX, base + .02, .01, .44, thighR);
     if (skirt) block(leg, bottom, 0, -.07, 0, thighR * 1.08, .14, thighR * 1.08, taper);
+    if (shorts) block(leg, bottom, 0, -.13, 0, thighR * 1.1, .26, thighR * 1.1, taper);
+    if (bottomStyle === 'cargos' && !cycling) block(leg, bottom, sign * thighR * .9, -.24, 0, .022, .085, .055, ball);
     const knee = limbSegment(leg, calfMat, 0, -.42, 0, .42, calfR);
-    block(knee, shoeMat, 0, -.425, -.036, girl ? .054 : .064, .042, girl ? .112 : .126, ball);
-    block(knee, soleMat, 0, -.454, -.036, girl ? .058 : .068, .018, girl ? .118 : .132);
+    if (!skirt && !shorts && bottomStyle !== 'palazzo') block(knee, bottom, 0, -.38, 0, calfR * 1.02, .05, calfR * 1.02, rod);
+    if (bottomStyle === 'palazzo' && !cycling) block(knee, bottom, 0, -.22, 0, calfR * 1.7, .42, calfR * 1.7, flare);
+    addShoe(knee, shoeMat, girl);
     legs.push({ leg, knee });
 
     const armX = sign * shoulderW;
-    const armR = girl ? .037 : .055;
-    const foreR = girl ? .030 : .043;
-    const arm = limbSegment(spine, varsitySleeve, armX, .402, 0, .25, armR);
-    const forearm = limbSegment(arm, longSleeve ? varsitySleeve : face, 0, -.24, 0, .22, foreR);
-    block(forearm, face, 0, -.235, 0, girl ? .032 : .039, .042, girl ? .030 : .037, ball);
-    if (sign < 0) block(forearm, chrome, 0, -.195, 0, foreR * 1.15, .015, foreR * 1.15, rod);
+    const armR = girl ? .040 : .052;
+    const foreR = girl ? .032 : .041;
+    const arm = limbSegment(spine, longSleeve ? sleeve : face, armX, .392, 0, .25, armR);
+    const forearm = limbSegment(arm, longSleeve ? sleeve : face, 0, -.24, 0, .22, foreR);
+    if (longSleeve) block(forearm, !girl && outfit === 'jacket' ? top : trim, 0, -.205, 0, foreR * 1.05, .028, foreR * 1.05, rod);
+    else {
+      // Short sleeve over the shoulder and upper half of the arm.
+      block(arm, sleeve, 0, .004, 0, armR * 1.18, armR * 1.1, armR * 1.18, ball);
+      block(arm, sleeve, 0, -.065, 0, armR * 1.22, .13, armR * 1.22, flare);
+    }
+    addHand(forearm, face, girl, sign);
+    if (sign < 0) block(forearm, chrome, 0, -.188, 0, foreR * 1.12, .013, foreR * 1.12, rod);
     forearm.rotation.x = cycling || seated ? .28 : .16;
     arm.userData.forearm = forearm;
     arms.push(arm);
@@ -491,14 +796,24 @@ function person(pose = 'walk', rawProfile = {}) {
     forearm.add(snackPlate);
     props.snack = snackPlate;
   }
-  return { node: model, spine, legs, arms, base, props };
+  compact(model);
+  return { node: model, spine, legs, arms, base, props, lids, blinkSeed: Math.random() * 9 };
 }
 
 export function makeStudent(profile) {
   return person('walk', profile);
 }
 
+// Natural blinking: a quick close every few seconds, offset per character.
+export function blink(actor) {
+  if (!actor?.lids) return;
+  const t = performance.now() / 1000 + (actor.blinkSeed || 0);
+  const closed = t % 3.9 < .12 || (t % 11.3 > 2 && t % 11.3 < 2.1);
+  for (const lid of actor.lids) lid.visible = closed;
+}
+
 export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0, side = 1) {
+  blink(actor);
   const moving = motion > .06;
   const sway = Math.sin(beat * 1.7 + phase) * .026;
   actor.spine.rotation.set(0, sway * .65, moving ? Math.cos(phase) * .036 : sway);
@@ -510,7 +825,7 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     // Negative X rotation bends a downward shin backward at the knee.
     knee.rotation.set(moving ? -Math.max(.04, -swing * .65) : -.035, 0, 0);
     const arm = actor.arms[i];
-    arm.rotation.set(-swing * .62, 0, (i ? 1 : -1) * .09);
+    arm.rotation.set(-swing * .62, 0, (i ? 1 : -1) * (moving ? .12 : .10));
     // Positive X rotation bends a downward forearm forward at the elbow.
     arm.userData.forearm.rotation.x = moving ? .24 : .14;
   }
@@ -944,6 +1259,7 @@ export class Player {
         knee.rotation.x = -1.10;
       });
     }
+    blink(asset.rider || asset.driver);
     if (this.mode === 'walk') {
       const pose = this.gesture || (this.emote !== 'none' ? this.emote : 'idle');
       animateStudent(asset, this.stride, moved ? Math.abs(this.speed) : 0, pose, this.emoteBeat);

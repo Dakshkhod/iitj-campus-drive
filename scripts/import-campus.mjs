@@ -44,6 +44,13 @@ for (const name of ['inter-latin.woff2', 'jetbrains-mono-latin.woff2']) {
   copyFileSync(join(web, 'fonts', name), join(base, 'dist', 'fonts', name));
 }
 
+// Footprint-driven builders (quarters, courtyard halls) read the map data through this global;
+// without it they quietly return empty groups.
+context.IITJData = {
+  isReady: () => true,
+  getBuildings: () => ({ type: 'FeatureCollection', features: buildings }),
+  getRoads: () => ({ type: 'FeatureCollection', features: roads })
+};
 vm.runInContext(readFileSync(join(web, 'vendor', 'three', 'OBJLoader.js'), 'utf8'), context);
 const script = readFileSync(join(web, 'js', 'landmarks-3d.js'), 'utf8');
 const exportPosition = script.search(/  return \{\r?\n    init, load, show, hide/);

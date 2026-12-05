@@ -127,45 +127,56 @@ function addPagodaTent(parent, polesMat, fabricMat, cx, cz, size = 2.65, yaw = -
 function buildPipePod(parent, pod, concreteMat, turfMat, woodMat, darkSteel, glowList) {
   const grp = new T.Group();
   const R = pod.radius;
-  const wallT = .16;
+  const wallT = .15;
   const L = pod.length;
   const innerMat = std(pod.paint, .54, .08);
+  const centerY = R * .92;
 
-  // Sloped green artificial-turf earth berm hugging behind & around each culvert pipe (no flat roof above pods)
-  addPart(grp, turfMat, 0, .44, .18, R * 2.50, .88, L * .96);
-  addPart(grp, concreteMat, 0, .05, .04, R * 1.98, .10, L * 1.06);
+  // Neat rear earth/grass berm strictly BEHIND the pipe culvert (+Z WNW side) so the ESE archway opens cleanly to the lawn
+  addPart(grp, turfMat, 0, .46, L * .5 + .30, R * 2.35, .92, .56);
+  addPart(grp, turfMat, 0, .24, L * .5 + .62, R * 2.45, .48, .38);
+  for (const sx of [-1, 1]) addPart(grp, turfMat, sx * (R + .18), .22, L * .22, .34, .44, L * .55);
+  // Crisp flat paved floor deck inside the hollow pipe down to y = 0.05m
+  addPart(grp, concreteMat, 0, .05, 0, R * 1.92, .08, L);
 
-  // Hollow segmented culvert pipe arch so the inside is open & walkable from the ESE front
-  const segments = 14;
-  const startAngle = -Math.PI * .16;
-  const endAngle = Math.PI * 1.16;
-  const outerR = R + wallT;
+  // Hollow segmented culvert pipe arch open wide toward ESE (-Z)
+  const segments = 20;
+  const startAngle = -Math.PI * .24;
+  const endAngle = Math.PI * 1.24;
   const midR = R + wallT * .5;
   for (let i = 0; i < segments; i++) {
     const a = startAngle + ((i + .5) / segments) * (endAngle - startAngle);
     const segArc = ((endAngle - startAngle) / segments) * midR * 1.12;
     const x = Math.cos(a) * midR;
-    const y = R * .95 + Math.sin(a) * midR;
+    const y = centerY + Math.sin(a) * midR;
     if (y < .08) continue;
     addPart(grp, concreteMat, x, y, 0, wallT, segArc, L).rotation.z = a;
-    addPart(grp, innerMat, Math.cos(a) * (R - .015), R * .95 + Math.sin(a) * (R - .015), 0, .04, segArc * .96, L * .95).rotation.z = a;
+    addPart(grp, innerMat, Math.cos(a) * (R - .015), centerY + Math.sin(a) * (R - .015), 0, .04, segArc * .96, L * .96).rotation.z = a;
   }
-  // White bevel ring collar on the open ESE entrance of each concrete culvert pipe
-  addPart(grp, concreteMat, 0, R * .95, L / 2 - .07, outerR * 1.95, outerR * 1.90, .14, cylinder).rotation.x = Math.PI / 2;
-  addPart(grp, innerMat, 0, R * .95, L / 2 - .14, R * 1.88, R * 1.84, .06, cylinder).rotation.x = Math.PI / 2;
-  addPart(grp, darkSteel, 0, .08, 0, R * 1.65, .08, L * .95);
+  // Vertical rear wall cap strictly at +L/2 (WNW street side)
+  const capGeo = new T.CircleGeometry(R + wallT * .6, 18);
+  const innerCap = new T.Mesh(capGeo, innerMat);
+  innerCap.position.set(0, centerY, L / 2 - .08);
+  innerCap.rotation.y = Math.PI;
+  grp.add(innerCap);
+  const outerCap = new T.Mesh(capGeo, concreteMat);
+  outerCap.position.set(0, centerY, L / 2 - .03);
+  grp.add(outerCap);
 
-  // Curved interior seating benches + center cafe table + night cove strip light
+  // Curved interior seating benches along left & right walls + center round cafe table (completely visible!)
   for (const sx of [-1, 1]) {
-    addPart(grp, woodMat, sx * (R - .25), .42, .05, .36, .07, L * .78);
-    addPart(grp, darkSteel, sx * (R - .25), .24, .05, .28, .32, L * .70);
+    addPart(grp, woodMat, sx * (R - .30), .44, .06, .34, .07, L * .74);
+    for (const lz of [-.52, .52]) addPart(grp, darkSteel, sx * (R - .30), .24, lz + .06, .24, .38, .08);
   }
-  addPart(grp, woodMat, 0, .54, .18, .44, .05, .52);
-  addPart(grp, darkSteel, 0, .30, .18, .08, .46, .08, cylinder);
+  const tableTop = new T.Mesh(cylinder, woodMat);
+  tableTop.scale.set(.27, .05, .27);
+  tableTop.position.set(0, .72, .05);
+  grp.add(tableTop);
+  addPart(grp, darkSteel, 0, .37, .05, .07, .68, .07, cylinder);
 
   const glowMat = new T.MeshStandardMaterial({ color: 0xfff5db, emissive: 0xffd782, emissiveIntensity: .38, roughness: .3 });
   glowList.push(glowMat);
-  addPart(grp, glowMat, 0, R * 1.72, .05, .42, .05, L * .75);
+  addPart(grp, glowMat, 0, centerY + R - .10, .04, .44, .05, L * .74);
 
   grp.position.set(pod.cx, .02, pod.cz);
   grp.rotation.y = -pod.frontAngle;

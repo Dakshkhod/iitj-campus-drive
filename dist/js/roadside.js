@@ -60,7 +60,10 @@ export function buildRoadside(scene, campus, batches, textures) {
     return !campus.blocked(x, z, .35) && !inSports(x, z);
   }
 
-  const lamps = [];
+  // Lamps and avenue trees keep off every mapped way, footpaths included.
+  const onWay = (x, z, radius) => [...campus.roadGrid.at(x, z)]
+    .some(({ a, b, road }) => closestOnSegment(x, z, a, b).d < road.width / 2 + radius);
+  const lamps = [], spots = [];
   for (const road of campus.roads) {
     if (!wantsFootpath(road)) continue;
     const half = road.width / 2;
@@ -96,6 +99,12 @@ export function buildRoadside(scene, campus, batches, textures) {
           const u0 = (travelled + t0) / 2, u1 = (travelled + t1) / 2;
           kerbQuad([at(t0, half, KERB_Y), at(t1, half, KERB_Y), at(t0, half + KERB, KERB_Y), at(t1, half + KERB, KERB_Y)], [0, 1, 0], u0, u1);
           kerbQuad([at(t0, half, ROAD_Y), at(t1, half, ROAD_Y), at(t0, half, KERB_Y), at(t1, half, KERB_Y)], [-nx, 0, -nz], u0, u1);
+          // Avenue trees every third piece, set back behind the footpath edge.
+          for (let step = start; step <= end; step++) {
+            if ((step + (side > 0 ? 0 : 1)) % 3) continue;
+            const [x, , z] = at((step + .5) / steps * length, half + KERB + FOOTPATH + 1.6, 0);
+            if (!onWay(x, z, 1.2)) spots.push({ x, z });
+          }
           start = end;
         }
         if (side !== 1) continue;
@@ -103,8 +112,9 @@ export function buildRoadside(scene, campus, batches, textures) {
         while (nextLamp <= travelled + length) {
           const t = nextLamp - travelled;
           const step = Math.min(steps - 1, Math.floor(t / length * steps));
-          if (ok[step]) {
-            const [x, , z] = at(t, half + KERB + FOOTPATH - .35, 0);
+          const [x, , z] = at(t, half + KERB + FOOTPATH - .35, 0);
+          if (ok[step] && ![...campus.roadGrid.at(x, z)].some(other => other.road !== road &&
+            closestOnSegment(x, z, other.a, other.b).d < other.road.width / 2 + .5)) {
             lamps.push({ x, z, yaw: Math.atan2(-nx, -nz), reach: Math.min(3.2, half * .55 + KERB + FOOTPATH - .35) });
           }
           nextLamp += LAMP_GAP;
@@ -121,7 +131,9 @@ export function buildRoadside(scene, campus, batches, textures) {
   const kerbs = new T.Mesh(kerbGeometry, kerbPaint);
   kerbs.receiveShadow = true;
   scene.add(kerbs);
-  return streetLamps(scene, lamps);
+  const result = streetLamps(scene, lamps);
+  result.spots = spots;
+  return result;
 }
 
 function stripeTexture() {

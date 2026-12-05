@@ -1,4 +1,5 @@
-import { closestOnSegment, extent, Grid, heading, pointInPolygon, project } from './geo.js';
+import { clamp, closestOnSegment, extent, Grid, heading, pointInPolygon, project } from './geo.js';
+import { createCampusInteriors, OPEN_VENUE_IDS } from './interiors-data.js';
 import { createShamiyanaLayout, SHAMIYANA_STORE_IDS } from './shamiyana-data.js';
 
 const roadPaths = feature => feature.geometry.type === 'LineString' ? [feature.geometry.coordinates]
@@ -7,6 +8,10 @@ const polygons = feature => feature.geometry.type === 'Polygon' ? [feature.geome
   : feature.geometry.type === 'MultiPolygon' ? feature.geometry.coordinates : [];
 const denied = value => ['no', 'private'].includes(value);
 const pathTypes = ['footway', 'path', 'pedestrian', 'cycleway', 'steps', 'corridor', 'bridleway'];
+// Mapped links that pass through the campus wall where there is no gate. Service road 767907669 runs from
+// the sports fields out to the highway beside the Balaji Shiv temple; the wall is closed there, so the
+// road stops at its junction with the perimeter road instead of reaching the highway.
+const WALLED_OFF = new Set(['767907669']);
 // Carriageway widths in metres. Campus roads run a little wider than bare OSM defaults so two vehicles pass comfortably.
 const ROAD_WIDTH = {
   trunk: 14, trunk_link: 8, primary: 12, secondary: 11, tertiary: 10, residential: 9, unclassified: 8.5,
@@ -60,7 +65,9 @@ export class Campus {
     const roads = map.roads.concat((supplement.roads || []).filter(feature => !knownRoads.has(String(feature.properties.osm_id))));
     this.addRoads(roads);
     this.shamiyana = createShamiyanaLayout(this.buildings);
+    this.activeInterior = null;
     this.addObstacles();
+    this.interiors = createCampusInteriors(this);
     this.destinations = this.createDestinations();
   }
 
@@ -80,11 +87,13 @@ export class Campus {
       const foot = props.walk_access !== 'no' && !denied(props.foot) && (!denied(props.access) || props.foot === 'yes');
       const cycle = type !== 'steps' && !denied(props.bicycle) && !denied(props.access) &&
         (!/^(trunk|motorway)/.test(type) || props.bicycle === 'yes') && (foot || drive || !!props.bicycle);
-      for (const coordinates of roadPaths(feature)) {
+      for (let coordinates of roadPaths(feature)) {
+        if (WALLED_OFF.has(String(props.osm_id))) coordinates = coordinates.slice(0, -1);
         if (coordinates.length < 2) continue;
         const first = coordinates[0], last = coordinates.at(-1);
         const closed = first[0] === last[0] && first[1] === last[1];
-        const road = { points: coordinates.map(project), props, type, path, drive, foot, cycle, width: widthFor(props), closed };
+        const points = coordinates.map(project);
+        const road = { points, props, type, path, drive, foot, cycle, width: this.fitWidth(points, widthFor(props), props, drive), closed };
         this.roads.push(road);
         for (let i = 1; i < road.points.length; i++) {
           const a = road.points[i - 1], b = road.points[i];
@@ -105,9 +114,35 @@ export class Campus {
     }
   }
 
+  // The widened carriageways must not run into buildings. Where a road squeezes past a footprint it is
+  // narrowed (to ~80% at most, about the plain OSM default). Stubs that end at an entrance are ignored.
+  fitWidth(points, width, props, drive) {
+    if (!drive || Number.parseFloat(props.width) > 0) return width;
+    if (!this.footprints) {
+      this.footprints = this.buildings.map(({ rings }) => ({ ring: rings[0], rings, box: extent(rings[0]) }));
+    }
+    let gap = Infinity;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const steps = Math.max(1, Math.ceil(length / 1.5));
+      for (let step = 0; step <= steps; step++) {
+        const x = a[0] + (b[0] - a[0]) * step / steps, z = a[1] + (b[1] - a[1]) * step / steps;
+        for (const { ring, rings, box } of this.footprints) {
+          if (x < box[0] - width || x > box[2] + width || z < box[1] - width || z > box[3] + width) continue;
+          if (pointInPolygon(x, z, rings)) continue;
+          let d = Infinity;
+          for (let k = 1; k < ring.length; k++) d = Math.min(d, closestOnSegment(x, z, ring[k - 1], ring[k]).d);
+          if (d > 1.5) gap = Math.min(gap, d);
+        }
+      }
+    }
+    return clamp(2 * (gap - .6), Math.max(4.2, width * .8), width);
+  }
+
   addObstacles() {
     for (const item of [...this.buildings, ...this.berms]) {
-      if (SHAMIYANA_STORE_IDS.has(String(item.props.osm_id))) continue;
+      const id = String(item.props.osm_id);
+      if (SHAMIYANA_STORE_IDS.has(id) || OPEN_VENUE_IDS.has(id)) continue;
       const [left, top, right, bottom] = extent(item.rings[0]);
       this.obstacles.add([left - 4, top - 4, right + 4, bottom + 4], item);
     }
@@ -115,14 +150,26 @@ export class Campus {
     this.roundabout = { x: tree[0], z: tree[1], radius: 31.5 };
   }
 
+  enterInterior(portal) {
+    this.activeInterior = portal || null;
+  }
+
+  exitInterior() {
+    this.activeInterior = null;
+  }
+
   elevation(x, z, currentY = 0) {
+    if (this.activeInterior) return 0;
     return this.shamiyana ? this.shamiyana.elevation(x, z, currentY) : 0;
   }
 
   blocked(x, z, radius = .28, elevation = 0) {
+    if (this.activeInterior) return this.activeInterior.insideZoneBlocked(x, z, radius);
     const dx = x - this.roundabout.x, dz = z - this.roundabout.z;
     if (Math.hypot(dx, dz) < this.roundabout.radius + radius) return true;
     if (this.shamiyana?.blocked(x, z, radius, elevation)) return true;
+    if (this.interiors?.isInsideOpenVenue(x, z)) return this.interiors.openVenueBlocked(x, z, radius);
+    if (this.interiors?.openVenueBlocked(x, z, radius)) return true;
     for (const { rings, props } of this.obstacles.at(x, z)) {
       // The mapped ribbons include their gate aprons. Let players pass on a
       // mapped road where it crosses an earthwork.

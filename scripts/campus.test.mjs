@@ -50,6 +50,7 @@ const { Player, modes, defaultProfile, characterOptions } = await import('../dis
 const { World } = await import('../dist/js/scene.js');
 const { StreetFleet } = await import('../dist/js/street.js');
 const { Students } = await import('../dist/js/students.js');
+const { Wildlife } = await import('../dist/js/animals.js');
 
 const find = id => campus.destinations.find(place => place.id === id);
 const home = campus.spawn({ x: -39, z: 449 }, 'car', 0);
@@ -261,6 +262,21 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
   world.drawPreview(player, .3, 1);
   assert.ok(characterOptions.boyHair.includes('quiff') && characterOptions.girlHair.includes('waves'));
   assert.ok(world.scene.getObjectByName('Shamiyana Diner'));
+
+  // Entering a building portal swaps its opaque exterior model out and mounts the furnished interior across archetypes
+  for (const idCheck of ['773563507', '603120869', '773587402', '603118184', '1266941054', '765972769', '773690911', '1266941055']) {
+    const portal = campus.interiors.portals.find(p => p.id === idCheck);
+    assert.ok(portal, 'missing portal ' + idCheck);
+    campus.enterInterior(portal);
+    world.enterBuilding(portal);
+    assert.ok(world.interiors.activeGroup, portal.name + ' interior mounted');
+    const ext = world.modelByBuilding.get(String(portal.id));
+    if (ext) assert.equal(ext.visible, false, portal.name + ' exterior hidden while inside');
+    campus.exitInterior();
+    world.exitBuilding();
+    assert.equal(world.interiors.activeGroup, null, portal.name + ' interior unmounted on exit');
+    if (ext) assert.equal(ext.visible, true, portal.name + ' exterior restored on exit');
+  }
 });
 
 test('makes all 8 Shamiyana stores, pipe pods, and East-stair rooftop accessible with curated menus', () => {
@@ -280,8 +296,23 @@ test('makes all 8 Shamiyana stores, pipe pods, and East-stair rooftop accessible
   }
   assert.equal(layout.pods.length, 5);
   for (const pod of layout.pods) {
-    assert.equal(campus.blocked(pod.cx, pod.cz, .28, 0), false, pod.name + ' interior should be walkable');
+    assert.ok(pod.nx > 0.5, pod.name + ' opening must face ESE into Shamiyana courtyard');
+    assert.equal(campus.blocked(pod.cx, pod.cz, .28, 0), false, pod.name + ' interior center should be walkable');
+    assert.equal(campus.blocked(pod.cx - pod.nx * 1.25, pod.cz - pod.nz * 1.25, .28, 0), true, pod.name + ' closed rear berm should block');
+    assert.equal(campus.blocked(pod.entry[0], pod.entry[1], .28, 0), false, pod.name + ' entry should be walkable');
   }
+
+  // East Shamiyana alley between Amritsari Kulcha East stairs and Zorko / Patiyala Chicken must stay wide open (>= 2.0m)
+  const kulchaEastGapWalk = [];
+  for (let z = -454.5; z <= -449.5; z += 0.5) {
+    let openX = null;
+    for (let x = -46.5; x <= -40.5; x += 0.25) {
+      if (!campus.blocked(x, z, .32, 0)) { openX = x; break; }
+    }
+    kulchaEastGapWalk.push({ z, openX });
+    assert.notEqual(openX, null, 'East alley blocked at z=' + z);
+  }
+  assert.ok(kulchaEastGapWalk.length >= 10);
 
   // Test Amritsari Kulcha East-end exterior staircase climbing (NE -> South -> SE landing -> Rooftop)
   const kulcha = layout.stores.find(s => s.hasRooftop);
@@ -308,4 +339,75 @@ test('makes all 8 Shamiyana stores, pipe pods, and East-stair rooftop accessible
     assert.equal(drinker.emote, kind);
     assert.equal(drinker.assets.walk.props[kind].visible, true);
   }
+});
+test('populates and moves campus wildlife without entering buildings', () => {
+  const scene = new THREE.Scene();
+  const wildlife = new Wildlife(scene, campus, 9);
+  const kinds = {};
+  for (const animal of wildlife.animals) kinds[animal.kind] = (kinds[animal.kind] || 0) + 1;
+  for (const kind of ['deer', 'hare', 'cat', 'peafowl']) assert.ok(kinds[kind] > 3, kind + ' count ' + kinds[kind]);
+  // March a walking player through a herd: nearby animals must bolt, and nobody may end up inside an obstacle.
+  const deer = wildlife.animals.find(animal => animal.kind === 'deer');
+  const player = { x: deer.x + 4, z: deer.z, mode: 'walk' };
+  for (let frame = 0; frame < 600; frame++) wildlife.update(1 / 30, player, frame / 30);
+  assert.ok(Math.hypot(deer.x - player.x, deer.z - player.z) > 10);
+  for (const animal of wildlife.animals) {
+    assert.ok(Number.isFinite(animal.x) && Number.isFinite(animal.z));
+    assert.ok(!campus.blocked(animal.x, animal.z, 0), animal.kind + ' inside an obstacle');
+  }
+});
+
+test('exposes open walk-in venues, Berm kiosks, and 45 accessible building portals across campus', () => {
+  const { openVenues, portals, bermKiosks, nearbyOpenVenue, nearbyPortal, nearExitDoor } = campus.interiors;
+  assert.equal(openVenues.length, 8);
+  assert.equal(bermKiosks.length, 7);
+  assert.equal(portals.length, 45);
+  for (const venue of openVenues) {
+    assert.equal(campus.blocked(venue.counterPoint[0], venue.counterPoint[1], .28, 0), false, venue.name + ' counter blocked');
+    const hit = nearbyOpenVenue(venue.counterPoint[0], venue.counterPoint[1], 4.6);
+    assert.equal(hit?.venue.id, venue.id, venue.name + ' nearbyOpenVenue match');
+  }
+  for (const kiosk of bermKiosks) {
+    assert.equal(campus.blocked(kiosk.counterPoint[0], kiosk.counterPoint[1], .28, 0), false, kiosk.name + ' blocked');
+  }
+  for (const portal of portals) {
+    assert.equal(campus.blocked(portal.doorOut[0], portal.doorOut[1], .28, 0), false, portal.name + ' doorOut blocked');
+    assert.ok(nearbyPortal(portal.doorOut[0], portal.doorOut[1], 4.8)?.portal.id === portal.id, portal.name + ' nearbyPortal match');
+    campus.enterInterior(portal);
+    assert.equal(campus.activeInterior, portal);
+    assert.equal(campus.blocked(portal.doorIn[0], portal.doorIn[1], .28, 0), false, portal.name + ' doorIn blocked');
+    assert.equal(campus.blocked(portal.center[0], portal.center[1], .28, 0), false, portal.name + ' center blocked');
+    assert.equal(nearExitDoor(portal, portal.doorIn[0], portal.doorIn[1], 3.8), true, portal.name + ' nearExitDoor check');
+    campus.exitInterior();
+    assert.equal(campus.activeInterior, null);
+  }
+});
+
+test('gives blank landmark walls windows and closes the campus wall beside the temple road', () => {
+  // Every footprint a model replaces is drawn by that model.
+  for (const model of models) if (model.replaces.length) assert.ok(model.meshes.length, model.id + ' is empty');
+  const world = new World({ clientWidth: 1280, clientHeight: 720 }, null, campus, models, binary);
+  for (const name of ['Library', 'Computer Centre', 'Dept. Maths']) {
+    const model = world.scene.getObjectByName(name);
+    const glazing = model.children.filter(child => child.material === world.facades.glass || child.material === world.facades.lit);
+    assert.ok(glazing.reduce((total, mesh) => total + mesh.geometry.attributes.position.count, 0) > 300, name + ' has windows');
+  }
+  // Hostels already model their own windows and are left as they are.
+  assert.ok(!world.scene.getObjectByName('Hostel B1').children.some(child => child.material === world.facades.detail));
+
+  const nearestWall = (lng, lat) => {
+    const [x, z] = project([lng, lat]);
+    return Math.min(...world.boundary.pieces.map(({ a, b }) => {
+      const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)));
+      return Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z);
+    }));
+  };
+  assert.ok(world.boundary.pieces.length > 1000);
+  assert.ok(nearestWall(73.12425, 26.47981) < 3, 'wall closed where the temple-side service road met the highway');
+  assert.ok(nearestWall(73.11552, 26.46648) > 4, 'main gate stays open');
+  const [x, z] = project([73.12425, 26.47981]);
+  assert.ok([[0, 0], [1.5, 0], [0, 1.5], [-1.5, 0], [0, -1.5]].some(([dx, dz]) => world.boundary.collides(x + dx, z + dz, .4)));
+  const service = campus.roads.find(road => String(road.props.osm_id) === '767907669');
+  const [, lat] = unproject(...service.points.at(-1));
+  assert.ok(lat < 26.4799, 'service road stops at the perimeter road');
 });
