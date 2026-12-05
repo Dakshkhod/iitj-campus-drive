@@ -653,6 +653,7 @@ export class World {
 
   draw(player, view, time, dt, now = false) {
     const { x, z, yaw, speed } = player;
+    if (this.camera.view?.enabled) this.camera.clearViewOffset();
     const mode = view.ridingMode || player.mode;
     const first = view.type === 'first';
     const scenic = view.type === 'scenic';
@@ -776,13 +777,19 @@ export class World {
     this.renderer.render(this.scene, this.camera);
   }
 
-  drawPreview(player, orbit, time) {
+  // focusX, when given, is where the character should sit across the screen (-1 left … 1 right), so it
+  // can be centred in the space the setup card leaves free. The camera's view window slides instead of
+  // the camera itself, which keeps the framing identical at every card width and screen shape.
+  drawPreview(player, orbit, time, focusX = null) {
     const { x, z, yaw } = player;
     const angle = yaw + orbit;
     const fx = Math.sin(angle), fz = -Math.cos(angle);
     const rx = Math.cos(angle), rz = Math.sin(angle);
     const wide = this.camera.aspect > 1.15;
-    const sideShift = wide ? -.55 : 0;
+    const sideShift = focusX == null && wide ? -.55 : 0;
+    const width = this.renderer.domElement.width, height = this.renderer.domElement.height;
+    if (focusX != null && width && height) this.camera.setViewOffset(width, height, -focusX * width / 2, 0, width, height);
+    else if (this.camera.view?.enabled) this.camera.clearViewOffset();
     const verticalShift = wide ? 1.06 : .82;
     this.camera.position.set(x + fx * 2.55 + rx * sideShift, 1.48, z + fz * 2.55 + rz * sideShift);
     this.cameraTarget.set(x + rx * sideShift, verticalShift, z + rz * sideShift);

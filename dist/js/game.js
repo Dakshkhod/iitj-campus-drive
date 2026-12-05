@@ -1793,7 +1793,12 @@ async function start() {
       player.emoteBeat += dt;
       player.sync(0, 0, false);
       students.update(dt, player, world.night);
-      world.drawPreview(player, previewOrbit, time / 1000);
+      // The close-up camera can sit inside a vehicle parked beside the character (always so at the spawn
+      // on wide, short screens like a phone held sideways); hide those. fleet.update() shows them again.
+      for (const ride of fleet.vehicles) {
+        if (ride.mesh && ride !== fleet.current) ride.mesh.visible = Math.hypot(ride.x - player.x, ride.z - player.z) > 5;
+      }
+      world.drawPreview(player, previewOrbit, time / 1000, previewFocus());
       return;
     }
     const paused = panel.open || document.hidden;
@@ -2140,6 +2145,15 @@ async function start() {
     applyDraft();
     // On a phone, focusing the name would throw the keyboard over the character preview.
     if (!isTouch()) setTimeout(() => $('creator-name').focus(), 40);
+  }
+
+  // Centre the preview character in the open space beside the setup card; a card along the bottom
+  // (phones held upright) leaves it centred as usual.
+  function previewFocus() {
+    const card = $('creator-form').getBoundingClientRect();
+    const width = canvas.clientWidth || innerWidth;
+    if (!card.width || card.right > width * .8) return null;
+    return (card.right + width) / width - 1;
   }
 
   function closeCreator() {
