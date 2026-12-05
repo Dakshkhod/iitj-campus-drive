@@ -1,6 +1,8 @@
 import { clamp, closestOnSegment, extent, pointInPolygon, project, turnTo } from './geo.js';
 import { SHAMIYANA_STORE_IDS } from './shamiyana-data.js';
 import { buildShamiyana } from './shamiyana-3d.js';
+import { buildRoadside } from './roadside.js';
+import { makeTextures } from './textures.js';
 
 const T = globalThis.THREE;
 const paint = (color, options = {}) => new T.MeshStandardMaterial({ color, roughness: .94, ...options });
@@ -186,21 +188,21 @@ function strip(points, width, y, closed = false) {
   return geometry;
 }
 
-function pavement(campus, batches, texture) {
+function pavement(campus, batches, textures) {
   // Bias the shallow surface layers apart in the depth buffer at chase-camera angles.
-  const pavementMaterial = (color, depth) => paint(color, {
-    map: texture, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -depth, polygonOffsetUnits: -depth
+  const pavementMaterial = (color, depth, map, roughness = .94) => paint(color, {
+    map, roughness, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -depth, polygonOffsetUnits: -depth
   });
-  const asphalt = pavementMaterial(0x34444d, 4);
-  const paving = pavementMaterial(0xba805d, 4);
-  const track = pavementMaterial(0xb67e48, 4);
-  const verge = pavementMaterial(0xc59b73, 2);
-  const marking = pavementMaterial(0xffdf92, 6);
+  const asphalt = pavementMaterial(0x5d6164, 4, textures.asphalt, .88);
+  const paving = pavementMaterial(0xcf9a76, 4, textures.pavers);
+  const track = pavementMaterial(0xc08a58, 4, textures.sand);
+  const verge = pavementMaterial(0xb89470, 2, textures.sand);
+  const marking = pavementMaterial(0xf2efe4, 6, null, .7);
   for (const road of campus.roads) {
     const { points, width, closed, path, type } = road;
     const [x0, z0] = points[Math.floor(points.length / 2)];
     const roadY = path ? .061 : .076;
-    batches.add(strip(points, width + (path ? .19 : .70), roadY - .012, closed), verge, x0, z0);
+    batches.add(strip(points, width + (path ? .4 : .9), roadY - .012, closed), verge, x0, z0);
     batches.add(strip(points, width, roadY, closed), path ? paving : type === 'track' ? track : asphalt, x0, z0);
     // Main paved roads only. The dashed line makes the wider roads legible at ground level.
     if (path || width < 6.5 || type === 'track' || closed) continue;
@@ -211,9 +213,9 @@ function pavement(campus, batches, texture) {
       while (next + 2 < travelled + length) {
         const start = Math.max(0, (next - travelled) / length), end = (next + 2 - travelled) / length;
         const x = a[0] + dx * start, z = a[1] + dz * start;
-        const shape = strip([[x, z], [a[0] + dx * end, a[1] + dz * end]], .11, .092);
+        const shape = strip([[x, z], [a[0] + dx * end, a[1] + dz * end]], .14, .092);
         if (shape) batches.add(shape, marking, x, z);
-        next += 9;
+        next += 7;
       }
       travelled += length;
     }
@@ -221,7 +223,7 @@ function pavement(campus, batches, texture) {
 }
 
 function roadEdges(campus, batches) {
-  const paintedEdge = paint(0xf5d7a6, {
+  const paintedEdge = paint(0xf3efe2, {
     side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6
   });
   const curb = paint(0xddad7b, {
@@ -233,7 +235,7 @@ function roadEdges(campus, batches) {
     const xForward = (b[0] - a[0]) / length, zForward = (b[1] - a[1]) / length;
     const steps = Math.ceil(length / 5.5);
     for (const side of [-1, 1]) {
-      const edge = road.width / 2 - .17;
+      const edge = road.width / 2 - .42;
       const start = [a[0] - zForward * side * edge, a[1] + xForward * side * edge];
       for (let step = 0; step < steps; step++) {
         const startT = step / steps * length, endT = (step + 1) / steps * length;
@@ -244,13 +246,14 @@ function roadEdges(campus, batches) {
         const x = (points[0][0] + points[1][0]) / 2, z = (points[0][1] + points[1][1]) / 2;
         if (campus.roadGrid.at(x, z).some(other => other.road !== road && other.road.drive &&
           closestOnSegment(x, z, other.a, other.b).d < other.road.width / 2 + .24)) continue;
-        batches.add(strip(points, road.width >= 6.2 ? .12 : .20, .091), road.width >= 6.2 ? paintedEdge : curb, x, z);
+        batches.add(strip(points, road.width >= 6.2 ? .13 : .16, .091), road.width >= 6.2 ? paintedEdge : curb, x, z);
       }
     }
   }
 }
 
-function terrain(scene, campus, batches, texture) {
+function terrain(scene, campus, batches, textures) {
+  const { sand: texture, grass, asphalt } = textures;
   const ground = paint(0xc5a480, { map: texture });
   const plane = new T.PlaneGeometry(8400, 8400);
   plane.rotateX(-Math.PI / 2);
@@ -260,12 +263,12 @@ function terrain(scene, campus, batches, texture) {
   sand.receiveShadow = true;
   scene.add(sand);
   const campusGround = paint(0xd1a16b, { map: texture });
-  const lawn = paint(0x5d904c, { map: texture });
-  const pitch = paint(0x438357, { map: texture });
-  const park = paint(0x75964e, { map: texture });
-  const scrub = paint(0xa08c50, { map: texture });
-  const forest = paint(0x52784b, { map: texture });
-  const lot = paint(0x515e63, { map: texture });
+  const lawn = paint(0x5f8f45, { map: grass });
+  const pitch = paint(0x4a8a4a, { map: grass });
+  const park = paint(0x6f9147, { map: grass });
+  const scrub = paint(0xa59157, { map: texture });
+  const forest = paint(0x4f7444, { map: grass });
+  const lot = paint(0x5a6064, { map: asphalt });
   const tennis = paint(0x387aba, { map: texture });
   const basket = paint(0xbe624a, { map: texture });
   const volley = paint(0x2c8990, { map: texture });
@@ -573,7 +576,8 @@ export class World {
     this.sky = buildSky(this.scene);
     this.sun = new T.DirectionalLight(0xffffff, 1.5);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    this.sun.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
     const camera = this.sun.shadow.camera;
     Object.assign(camera, { left: -54, right: 54, top: 54, bottom: -54, near: 10, far: 240 });
     camera.updateProjectionMatrix();
@@ -582,9 +586,11 @@ export class World {
     this.hemi = new T.HemisphereLight(0xf1f5ff, 0x9d7c56, 1.1);
     this.scene.add(this.sun, this.sun.target, this.hemi);
     const texture = groundTexture();
+    const textures = makeTextures(Math.min(8, this.renderer.capabilities?.getMaxAnisotropy?.() || 4));
     const batches = new Batches(this.scene);
-    this.ground = terrain(this.scene, campus, batches, texture);
-    pavement(campus, batches, texture);
+    this.ground = terrain(this.scene, campus, batches, textures);
+    pavement(campus, batches, textures);
+    this.roadside = buildRoadside(this.scene, campus, batches, textures);
     roadEdges(campus, batches);
     sportsSurfaceDetails(campus, batches);
     crossingSurfaces(campus, batches);
@@ -631,6 +637,7 @@ export class World {
     this.sky.material.uniforms.direction.value.copy(direction);
     this.night = !!light.night;
     this.shamiyana?.setNight(this.night);
+    this.roadside?.setNight(this.night);
     this.sky.material.uniforms.glow.value = light.night ? .13 : index === 2 ? .35 : 1;
     this.sky.material.uniforms.stars.value = light.night ? .70 : 0;
     this.sunDirection = direction;

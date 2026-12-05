@@ -40,7 +40,9 @@ globalThis.document = {
   createElement: () => ({
     getContext: () => ({
       createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-      putImageData() {}, fillRect() {}, createRadialGradient: () => ({ addColorStop() {} })
+      getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData() {}, fillRect() {}, createRadialGradient: () => ({ addColorStop() {} }),
+      beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}
     })
   })
 };

@@ -161,7 +161,8 @@ async function start() {
   const fleet = new StreetFleet(world.scene, campus, home);
   const player = new Player(world.scene, fleet.startOnFoot(home), identity.profile);
   const students = new Students(world.scene, campus, home);
-  player.obstacleAt = (x, z, radius) => fleet.collides(x, z, radius) || students.collides(x, z, radius);
+  player.obstacleAt = (x, z, radius) => fleet.collides(x, z, radius) || students.collides(x, z, radius) ||
+    world.roadside.collides(x, z, radius);
   const map = new CampusMap(campus, $('mini'), $('full-map'));
   const audio = new DriveAudio();
   const network = new Multiplayer(world.scene, Player, updateRoom, {
@@ -1470,6 +1471,10 @@ async function start() {
     }
   }
 
+  function capturePointer(id) {
+    try { canvas.setPointerCapture(id); } catch {}
+  }
+
   function releaseLook() {
     if (lookLocked()) document.exitPointerLock();
   }
@@ -1494,8 +1499,8 @@ async function start() {
   canvas.addEventListener('contextmenu', event => event.preventDefault());
   canvas.onpointerdown = event => {
     if (creatorOpen && event.button === 0) {
-      canvas.setPointerCapture(event.pointerId);
       creatorDrag = pointerPosition(event);
+      capturePointer(event.pointerId);
       return;
     }
     if (panel.open || drag) return;
@@ -1503,14 +1508,15 @@ async function start() {
       if (lookLocked()) return;
       if (event.button !== 0 && event.button !== 2) return;
       // Click captures the mouse for free 360° look; dragging works too if the browser refuses the lock.
-      requestLook();
-      canvas.setPointerCapture(event.pointerId);
+      // Start the drag and capture first: capture throws once a lock request is pending.
       drag = { ...pointerPosition(event), mouse: true };
+      capturePointer(event.pointerId);
+      requestLook();
       return;
     }
     if (event.button !== 0) return;
-    canvas.setPointerCapture(event.pointerId);
     drag = pointerPosition(event);
+    capturePointer(event.pointerId);
   };
   canvas.onpointermove = event => {
     if (creatorOpen) {
@@ -1525,7 +1531,11 @@ async function start() {
     const invert = look.invertY ? -1 : 1;
     if (mouse) {
       if (!lookLocked() && !(drag && drag.id === event.pointerId)) return;
-      let mx = event.movementX || 0, my = event.movementY || 0;
+      if (!lookLocked() && !(event.buttons & 3)) { drag = null; return; }
+      // Locked: raw movement deltas. Dragging unlocked: cursor position deltas, which every browser reports reliably.
+      const locked = lookLocked();
+      let mx = locked ? event.movementX || 0 : event.clientX - drag.x;
+      let my = locked ? event.movementY || 0 : event.clientY - drag.y;
       if (!mx && !my) return;
       // Guard against occasional bogus spikes some browsers emit right after locking.
       mx = clamp(mx, -260, 260);
@@ -1549,7 +1559,8 @@ async function start() {
   }
   canvas.onpointerup = endDrag;
   canvas.onpointercancel = endDrag;
-  canvas.onlostpointercapture = endDrag;
+  // A pointer-lock request can drop capture mid-click; mouse drags end on button release instead.
+  canvas.onlostpointercapture = event => { if (event.pointerType !== 'mouse') endDrag(event); };
   canvas.addEventListener('wheel', event => {
     if (creatorOpen || panel.open) return;
     event.preventDefault();

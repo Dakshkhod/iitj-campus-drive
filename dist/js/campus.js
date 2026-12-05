@@ -7,17 +7,18 @@ const polygons = feature => feature.geometry.type === 'Polygon' ? [feature.geome
   : feature.geometry.type === 'MultiPolygon' ? feature.geometry.coordinates : [];
 const denied = value => ['no', 'private'].includes(value);
 const pathTypes = ['footway', 'path', 'pedestrian', 'cycleway', 'steps', 'corridor', 'bridleway'];
+// Carriageway widths in metres. Campus roads run a little wider than bare OSM defaults so two vehicles pass comfortably.
 const ROAD_WIDTH = {
-  trunk: 13, primary: 10, secondary: 9, tertiary: 8, residential: 7.5, unclassified: 7,
-  living_street: 6, service: 5.3, cycleway: 3.2, footway: 2.2, pedestrian: 4, path: 1.8, track: 4, steps: 2
+  trunk: 14, trunk_link: 8, primary: 12, secondary: 11, tertiary: 10, residential: 9, unclassified: 8.5,
+  living_street: 7, service: 6.4, cycleway: 3.4, footway: 2.6, pedestrian: 4.6, path: 2.2, track: 4.8, steps: 2.4
 };
 
 function widthFor(props) {
   const explicit = Number.parseFloat(props.width);
   if (explicit > 0) return Math.min(24, explicit);
   const lanes = Number.parseInt(props.lanes, 10);
-  if (!pathTypes.includes(props.highway_type) && lanes > 0) return Math.min(22, lanes * 3.1 + 0.6);
-  if (props.service === 'parking_aisle') return 4.6;
+  if (!pathTypes.includes(props.highway_type) && lanes > 0) return Math.min(22, Math.max(ROAD_WIDTH[props.highway_type] || 0, lanes * 3.5 + 1));
+  if (props.service === 'parking_aisle') return 5.4;
   return ROAD_WIDTH[props.highway_type] || 5;
 }
 

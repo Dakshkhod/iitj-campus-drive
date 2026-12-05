@@ -829,8 +829,8 @@ export class Player {
     const surface = campus.surface(this.x, this.z).name;
     const size = Math.abs(this.speed);
     const hard = this.mode === 'car' || this.mode === 'scooter';
-    const offroad = surface === 'DESERT' ? hard ? .52 : .74 : surface === 'TRACK' ? .78 : 1;
-    const traction = onFoot ? 1 : surface === 'PATH' && hard ? .40 : offroad;
+    // Sand, grass and dirt tracks no longer cap speed; only motor vehicles on narrow footpaths are held back.
+    const traction = onFoot ? 1 : surface === 'PATH' && hard ? .40 : 1;
     const max = (input.boost ? config.boost : config.speed) * traction;
     const directionChange = !onFoot && intent * this.speed < -.34;
     const target = input.brake || directionChange ? 0 : intent > 0 ? max : intent < 0 ? -config.reverse : 0;
@@ -844,7 +844,7 @@ export class Player {
       this.yaw += turnTo(this.yaw, this.walkDirection) * (1 - Math.exp(-dt * 13));
     } else {
       this.steer += (steer - this.steer) * (1 - Math.exp(-dt * (this.mode === 'car' ? 8.2 : 11)));
-      const grip = config.grip * (surface === 'DESERT' ? .72 : 1);
+      const grip = config.grip * (surface === 'DESERT' ? .86 : 1);
       const speedSteerDrop = this.mode === 'car' ? .014 : .017;
       const angle = this.steer * config.steering / (1 + size * size * speedSteerDrop);
       const rotation = clamp(this.speed / config.base * Math.tan(angle), -1.72, 1.72);
