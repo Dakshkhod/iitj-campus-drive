@@ -45,6 +45,7 @@
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
     <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol>
     <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="m16 3 5 5-5 5M4 20l17-12M16 21l5-5-5-5M4 4l5 5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></symbol>
     <symbol id="i-cup" viewBox="0 0 24 24"><path d="M5 9h11v6a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5V9Zm11 1h2a2 2 0 0 1 0 4h-2M8 4v2m4-2v2"/></symbol>
   </svg>
   <main id="game">
@@ -62,18 +63,23 @@
       </div>
       <nav class="toolbar" aria-label="Game tools">
         <button id="open-map" class="tool map-tool" aria-label="Open campus map" title="Campus map (M)"><svg><use href="#i-map"/></svg><span>Map</span><kbd>M</kbd></button>
-        <button id="camera" class="tool" aria-label="Change camera" title="Change camera (C)"><svg><use href="#i-camera"/></svg></button>
-        <button id="light" class="tool" aria-label="Change time of day" title="Change time of day (T)"><svg><use href="#i-sun"/></svg></button>
-        <button id="sound" class="tool sound-tool" aria-label="Enable game audio" aria-pressed="false" title="Toggle audio"><svg><use href="#i-mute"/></svg></button>
         <button id="toggle-emote" class="tool" aria-label="Emotes" title="Emotes (Q)"><svg><use href="#i-smile"/></svg></button>
         <button id="toggle-chat" class="tool" aria-label="Room chat" title="Room chat (Y)" hidden><svg><use href="#i-chat"/></svg></button>
-        <button id="customize" class="tool" aria-label="Customize character" title="Customize character (P)"><svg><use href="#i-user"/></svg></button>
         <button id="online" class="tool online-tool" aria-label="Multiplayer rooms" title="Multiplayer rooms (G)"><svg><use href="#i-people"/></svg><span id="online-count" hidden></span></button>
-        <button id="help" class="tool" aria-label="Show game controls" title="Controls (H)"><svg><use href="#i-help"/></svg></button>
+        <div class="more-wrap">
+          <button id="more" class="tool" aria-label="More options" aria-haspopup="true" aria-expanded="false" title="More"><svg><use href="#i-more"/></svg></button>
+          <div id="more-menu" class="more-menu glass" role="menu" hidden>
+            <button id="camera" role="menuitem" aria-label="Change camera"><svg><use href="#i-camera"/></svg><span>Camera</span><kbd>C</kbd></button>
+            <button id="light" role="menuitem" aria-label="Change time of day"><svg><use href="#i-sun"/></svg><span>Time of day</span><kbd>T</kbd></button>
+            <button id="sound" role="menuitem" aria-label="Enable game audio" aria-pressed="false"><svg><use href="#i-mute"/></svg><span>Sound</span></button>
+            <button id="customize" role="menuitem" aria-label="Customize character"><svg><use href="#i-user"/></svg><span>Character</span><kbd>P</kbd></button>
+            <button id="help" role="menuitem" aria-label="Show game controls"><svg><use href="#i-help"/></svg><span>Controls</span><kbd>H</kbd></button>
+          </div>
+        </div>
       </nav>
     </header>
 
-    <section class="mission glass" aria-label="Current objective">
+    <section id="mission" class="mission glass" aria-label="Current objective">
       <div class="mission-top">
         <span class="mission-icon"><svg><use href="#i-pin"/></svg></span>
         <div><div id="objective-kicker" class="eyebrow">OPEN WORLD</div><h2 id="objective-title">Free roam</h2></div>
@@ -111,7 +117,20 @@
       <button type="button" data-emote="sit">Sit</button>
       <button type="button" data-emote="tea">Chai</button>
       <button type="button" data-emote="coffee">Coffee</button>
+      <button type="button" data-emote="namaste">Namaste</button>
+      <button type="button" data-emote="clap">Clap</button>
+      <button type="button" data-emote="laugh">Laugh</button>
+      <button type="button" data-emote="selfie">Selfie</button>
     </div>
+    <figure id="photo-card" class="photo-card glass" hidden>
+      <img id="photo-img" alt="Selfie taken on campus">
+      <figcaption>
+        <span>Campus selfie</span>
+        <a id="photo-save" class="action" download="iitj-campus-selfie.jpg" href="#">Save photo</a>
+        <button type="button" id="photo-close" class="tool" aria-label="Dismiss photo"><svg><use href="#i-close"/></svg></button>
+      </figcaption>
+    </figure>
+    <div id="flash" class="flash" aria-hidden="true"></div>
 
     <div class="touch-controls" aria-label="Touch driving controls">
       <div><button data-hold="left" aria-label="Steer left"><svg><use href="#i-left"/></svg></button><button data-hold="right" aria-label="Steer right"><svg><use href="#i-right"/></svg></button></div>
@@ -150,7 +169,7 @@
       <div class="minimap-area">
         <button id="mini-open" class="minimap glass" aria-label="Expand campus map">
           <canvas id="mini" width="440" height="224" aria-hidden="true"></canvas>
-          <span class="mini-north">N</span><span class="mini-tag"><svg><use href="#i-map"/></svg> Campus map</span>
+          <span class="mini-tag"><svg><use href="#i-map"/></svg> Campus map</span>
         </button>
         <div id="coordinates" class="coordinates">26.469° N · 73.114° E</div>
       </div>
@@ -158,11 +177,37 @@
 
     <dialog id="panel" class="panel" aria-labelledby="panel-title">
       <header class="panel-head"><div><p id="panel-eyebrow" class="eyebrow">IIT JODHPUR</p><h2 id="panel-title">Campus map</h2></div><button id="close-panel" class="tool" aria-label="Close panel"><svg><use href="#i-close"/></svg></button></header>
-      <section id="map-panel" class="panel-body" hidden>
-        <div id="map-wrap"><canvas id="full-map" width="1000" height="630" aria-label="Campus overview"></canvas><span class="map-north">N</span></div>
-        <div class="ride-legend" aria-label="Parked vehicle symbols"><span>Cycles</span><span>Scooters</span><span>Cars</span></div>
-        <div class="map-options"><label class="select-wrap"><span>Destination</span><select id="destination"></select></label>
-          <button id="waypoint" class="action">Set waypoint</button><button id="fast-travel" class="secondary">Fast travel</button><button id="clear-waypoint" class="secondary" hidden>Clear waypoint</button></div>
+      <section id="map-panel" class="panel-body map-body" hidden>
+        <div id="map-wrap">
+          <canvas id="full-map" width="1000" height="630" aria-label="Interactive campus map. Drag to pan, scroll to zoom, click to select a place."></canvas>
+          <span class="map-north">N</span>
+          <div class="map-zoom" role="group" aria-label="Map view">
+            <button type="button" id="map-zoom-in" title="Zoom in (+ or E)" aria-label="Zoom in">+</button>
+            <button type="button" id="map-zoom-out" title="Zoom out (− or Q)" aria-label="Zoom out">−</button>
+            <button type="button" id="map-center" title="Centre on me (C)" aria-label="Centre on my position"><svg><use href="#i-navigate"/></svg></button>
+            <button type="button" id="map-fit" title="Whole campus (F)" aria-label="Show the whole campus"><svg><use href="#i-map"/></svg></button>
+          </div>
+          <div id="map-tip" class="map-tip" hidden></div>
+          <aside id="map-players" class="map-players glass" aria-label="Players in this room" hidden>
+            <p class="eyebrow">IN THIS ROOM</p>
+            <ul id="map-player-list"></ul>
+          </aside>
+          <aside id="map-card" class="map-card glass" aria-live="polite">
+            <p id="map-card-kind" class="eyebrow">CAMPUS MAP</p>
+            <h3 id="map-card-title">Select a destination</h3>
+            <p id="map-card-meta"></p>
+            <div class="map-card-actions">
+              <button id="waypoint" class="action" hidden>Set waypoint</button>
+              <button id="fast-travel" class="secondary" hidden>Fast travel</button>
+              <button id="map-ping" class="secondary" hidden>Ping room</button>
+              <button id="clear-waypoint" class="secondary" hidden>Clear waypoint</button>
+            </div>
+          </aside>
+        </div>
+        <div class="map-foot">
+          <label class="select-wrap"><span>Find a place</span><select id="destination"><option value="">Choose a destination…</option></select></label>
+          <div class="ride-legend" aria-label="Map symbols"><span class="lg-you">You</span><span class="lg-peer">Players</span><span class="lg-pin">Waypoint</span><span class="lg-ping">Pings</span><span>Cycles</span><span>Scooters</span><span>Cars</span></div>
+        </div>
       </section>
       <section id="passport-panel" class="panel-body" hidden><p>Visit each landmark to earn its stamp. Select a location to set a waypoint.</p><div id="stamp-grid" class="stamp-grid"></div><button id="guide-passport" class="secondary">Guide me to the next stamp</button></section>
       <section id="circuit-panel" class="panel-body" hidden><p>Drive through every checkpoint in order to set a personal best. You can retry any course.</p><div id="course-list" class="course-list"></div><button id="stop-circuit" class="secondary" hidden>End current trial</button></section>
@@ -205,7 +250,7 @@
         <p id="store-order-status" class="store-order-status" role="status"></p>
       </section>
       <section id="help-panel" class="panel-body" hidden>
-        <dl class="controls-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Tighter turn in the car</dt><dd>Hold <kbd>Space</kbd> while steering</dd></div><div><dt>Look around (360°)</dt><dd>Click the scene, then move the mouse · drag on touch</dd></div><div><dt>Zoom / recentre camera / free cursor</dt><dd>Mouse wheel / <kbd>V</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Get in or out near a vehicle</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Order refreshments at Shamiyana</dt><dd><kbd>E</kbd> at counter or <kbd>B</kbd> in plaza</dd></div><div><dt>Emotes / Talk in room</dt><dd><kbd>Q</kbd> / <kbd>Y</kbd></dd></div><div><dt>Interact with nearby player</dt><dd><kbd>F</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer / style</dt><dd><kbd>M</kbd> / <kbd>G</kbd> / <kbd>P</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
+        <dl class="controls-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Tighter turn in the car</dt><dd>Hold <kbd>Space</kbd> while steering</dd></div><div><dt>Look around (360°)</dt><dd>Click the scene, then move the mouse · drag on touch</dd></div><div><dt>Zoom / recentre camera / free cursor</dt><dd>Mouse wheel / <kbd>V</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Get in or out near a vehicle</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Order refreshments at Shamiyana</dt><dd><kbd>E</kbd> at counter or <kbd>B</kbd> in plaza</dd></div><div><dt>Emotes / Talk in room</dt><dd><kbd>Q</kbd> / <kbd>Y</kbd></dd></div><div><dt>Interact with nearby player (greet, selfie, chai, race, tag, ride)</dt><dd><kbd>F</kbd></dd></div><div><dt>Map: pan / zoom / select / waypoint / ping</dt><dd>Drag or <kbd>WASD</kbd> / scroll or <kbd>+</kbd><kbd>−</kbd> / click / double-click or <kbd>Enter</kbd> / right-click or <kbd>P</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer / style</dt><dd><kbd>M</kbd> / <kbd>G</kbd> / <kbd>P</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
         <div class="look-settings">
           <label class="look-range"><span>Look sensitivity <output id="look-sensitivity-value">1.00×</output></span><input id="look-sensitivity" type="range" min="0.25" max="3" step="0.05" value="1"></label>
           <label class="look-range"><span>Steering sensitivity <output id="steer-sensitivity-value">1.00×</output></span><input id="steer-sensitivity" type="range" min="0.5" max="1.6" step="0.05" value="1"></label>

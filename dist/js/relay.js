@@ -93,15 +93,16 @@ export function parsePublishBody(flags, body) {
   };
 }
 
-function connectSingle(url, topic, clientId, handlers, timeoutMs = 4500) {
+function connectSingle(url, topic, clientId, handlers, timeoutMs = 4500, Socket = globalThis.WebSocket) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let rx = new Uint8Array(0);
     let pingTimer = 0;
-    const ws = new WebSocket(url, 'mqtt');
+    const ws = new Socket(url, 'mqtt');
     ws.binaryType = 'arraybuffer';
     const fail = reason => {
       if (pingTimer) clearInterval(pingTimer);
+      pingTimer = 0;
       if (!settled) {
         settled = true;
         try { ws.close(); } catch {}
@@ -114,7 +115,7 @@ function connectSingle(url, topic, clientId, handlers, timeoutMs = 4500) {
     ws.onopen = () => ws.send(encodeConnect(clientId));
     ws.onerror = () => {
       clearTimeout(timer);
-      fail('Relay connection failed.');
+      if (!settled) fail('Relay connection failed.');
     };
     ws.onclose = () => {
       clearTimeout(timer);
@@ -134,11 +135,15 @@ function connectSingle(url, topic, clientId, handlers, timeoutMs = 4500) {
           }, 15_000);
           resolve({
             url,
-            send(message) {
-              if (ws.readyState === 1) ws.send(encodePublish(topic, JSON.stringify(message)));
+            get open() { return ws.readyState === 1; },
+            // Bytes waiting in the socket; a congested link skips pose frames rather than queueing stale ones.
+            get backlog() { return ws.bufferedAmount || 0; },
+            send(text) {
+              if (ws.readyState === 1) ws.send(encodePublish(topic, text));
             },
             close() {
               clearInterval(pingTimer);
+              handlers.onClose = null;
               try {
                 if (ws.readyState === 1) ws.send(new Uint8Array([0xe0, 0x00]));
                 ws.close();
@@ -147,23 +152,106 @@ function connectSingle(url, topic, clientId, handlers, timeoutMs = 4500) {
           });
         } else if (type === 0x30) {
           const parsed = parsePublishBody(flags, body);
-          if (!parsed) return;
-          try { handlers.onMessage?.(JSON.parse(parsed.text)); } catch {}
+          if (parsed) handlers.onText?.(parsed.text);
         }
       });
     };
   });
 }
 
-export async function connectRoomRelay(roomCode, clientId, handlers, brokers = cloudBrokers) {
-  const topic = 'iitj-campus-drive/v1/rooms/' + roomCode;
-  let lastError = null;
-  for (const url of brokers) {
-    try {
-      return await connectSingle(url, topic, clientId, handlers);
-    } catch (error) {
-      lastError = error;
-    }
+// Remembers recent message ids so a message delivered by several relays is handled once.
+export class RecentIds {
+  constructor(limit = 768) {
+    this.limit = limit;
+    this.set = new Set();
+    this.queue = [];
   }
-  throw lastError || new Error('Unable to reach an online room relay.');
+
+  seen(id) {
+    if (this.set.has(id)) return true;
+    this.set.add(id);
+    this.queue.push(id);
+    if (this.queue.length > this.limit) this.set.delete(this.queue.shift());
+    return false;
+  }
+}
+
+/*
+ * Joins a room on every public relay at once. Players on different networks reach the same room even
+ * when one relay is blocked or slow for them. Each message goes out on every link and the first copy
+ * to arrive wins, so latency follows the fastest relay both players share. Dropped links reconnect on
+ * their own with backoff. `onLinks(count)` reports how many relays are connected.
+ */
+export async function connectRoomRelay(roomCode, clientId, handlers, brokers = cloudBrokers, options = {}) {
+  const topic = 'iitj-campus-drive/v1/rooms/' + roomCode;
+  const Socket = options.WebSocket || globalThis.WebSocket;
+  const timeoutMs = options.timeoutMs || 4500;
+  const recent = new RecentIds();
+  const links = new Map();
+  const retry = new Map();
+  let closed = false;
+  let counter = 0;
+  const report = () => handlers.onLinks?.([...links.values()].filter(link => link.open).length);
+  const receive = text => {
+    if (closed) return;
+    let message;
+    try { message = JSON.parse(text); } catch { return; }
+    if (message && typeof message.mid === 'string' && recent.seen(message.mid)) return;
+    handlers.onMessage?.(message);
+  };
+  const open = (url, attempt = 0) => {
+    const linkId = clientId + '-' + Math.random().toString(36).slice(2, 6);
+    const linkHandlers = { onText: receive, onClose: null };
+    return connectSingle(url, topic, linkId, linkHandlers, timeoutMs, Socket).then(link => {
+      if (closed) { link.close(); return link; }
+      links.set(url, link);
+      linkHandlers.onClose = () => {
+        if (links.get(url) === link) links.delete(url);
+        report();
+        schedule(url, 0);
+      };
+      report();
+      handlers.onLinkUp?.(url);
+      return link;
+    }, error => {
+      if (!closed) schedule(url, attempt + 1);
+      throw error;
+    });
+  };
+  const schedule = (url, attempt) => {
+    if (closed || retry.has(url)) return;
+    const delay = Math.min(15_000, 1200 * 2 ** Math.min(attempt, 4)) + Math.random() * 400;
+    retry.set(url, setTimeout(() => {
+      retry.delete(url);
+      if (!closed && !links.has(url)) open(url, attempt).catch(() => {});
+    }, delay));
+  };
+  const attempts = brokers.map(url => open(url));
+  try {
+    await Promise.any(attempts);
+  } catch {
+    closed = true;
+    for (const timer of retry.values()) clearTimeout(timer);
+    throw new Error('Unable to reach an online room relay.');
+  }
+  return {
+    get links() { return [...links.values()].filter(link => link.open).length; },
+    get urls() { return [...links.keys()]; },
+    send(message, { droppable = false } = {}) {
+      if (closed) return;
+      if (!message.mid) message.mid = clientId + '.' + (++counter).toString(36);
+      const text = JSON.stringify(message);
+      for (const link of links.values()) {
+        if (droppable && link.backlog > 24_000) continue;
+        link.send(text);
+      }
+    },
+    close() {
+      closed = true;
+      for (const timer of retry.values()) clearTimeout(timer);
+      retry.clear();
+      for (const link of links.values()) link.close();
+      links.clear();
+    }
+  };
 }

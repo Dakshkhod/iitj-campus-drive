@@ -237,11 +237,13 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
   assert.equal(player.profile.gender, 'girl');
   assert.equal(player.profile.hairStyle, 'braids');
   assert.equal(player.profile.bottomStyle, 'skirt');
+  // Poses cross-fade over about a fifth of a second, so let each one settle before checking it.
+  const settle = () => { for (let i = 0; i < 24; i++) player.update(.016, {}, campus); };
   player.setEmote('hug');
-  player.update(.016, {}, campus);
+  settle();
   assert.ok(player.assets.walk.arms[0].rotation.x > .8 && player.assets.walk.arms[0].userData.forearm.rotation.x > .5);
   player.setEmote('highfive');
-  player.update(.016, {}, campus);
+  settle();
   assert.ok(player.assets.walk.arms[1].rotation.x > 1.0 && player.assets.walk.arms[1].userData.forearm.rotation.x > .5);
   player.setMode('scooter');
   player.update(.016, { forward: true, right: true }, campus);
@@ -254,7 +256,7 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
   player.setMode('walk');
   for (const gesture of ['pillion', 'cycle-pillion', 'car-seat']) {
     player.gesture = gesture;
-    player.sync(0, 0, null);
+    for (let i = 0; i < 24; i++) player.sync(0, 0, null);
     assert.ok(player.assets.walk.legs[0].leg.rotation.x > .7 && player.assets.walk.legs[0].knee.rotation.x < -.9);
     assert.ok(player.assets.walk.arms[0].rotation.x > .5 && player.assets.walk.arms[0].userData.forearm.rotation.x > .3);
   }

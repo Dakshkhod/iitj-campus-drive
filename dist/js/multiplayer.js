@@ -15,32 +15,214 @@ async function post(path, body, keepalive = false) {
   return result.status === 204 ? null : result.json();
 }
 
-function nameplate(name) {
+const peerPalette = [0x6debd0, 0xff8f6b, 0x7ad5ff, 0xffca56, 0xc59bff, 0xff7fb3, 0x9be15d, 0x4fd2ff, 0xffa64d, 0xe98bff];
+
+export function peerColor(id) {
+  let hash = 2166136261;
+  for (const char of String(id || '')) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return peerPalette[(hash >>> 0) % peerPalette.length];
+}
+
+export const cssColor = value => '#' + value.toString(16).padStart(6, '0');
+
+function nameplate(name, color = 0x8beacb, badge = '') {
   const canvas = document.createElement('canvas');
   canvas.width = 384;
-  canvas.height = 76;
+  canvas.height = 112;
   const context = canvas.getContext('2d');
   context.font = '700 32px Inter, sans-serif';
-  const pillW = Math.max(106, Math.min(360, context.measureText(name).width + 44));
+  const pillW = Math.max(120, Math.min(360, context.measureText(name).width + 64));
   const pillX = (384 - pillW) / 2;
+  const top = 46;
   context.fillStyle = 'rgba(14, 29, 36, .92)';
-  context.strokeStyle = '#8beacb';
+  context.strokeStyle = cssColor(color);
   context.lineWidth = 4;
   context.beginPath();
-  context.roundRect?.(pillX, 10, pillW, 56, 16);
-  if (!context.roundRect) context.rect(pillX, 10, pillW, 56);
+  context.roundRect?.(pillX, top, pillW, 56, 16);
+  if (!context.roundRect) context.rect(pillX, top, pillW, 56);
   context.fill();
   context.stroke();
+  context.fillStyle = cssColor(color);
+  context.beginPath();
+  context.arc(pillX + 24, top + 28, 8, 0, Math.PI * 2);
+  context.fill();
   context.fillStyle = '#e7fff5';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText(name, 192, 39, pillW - 22);
+  context.fillText(name, 192 + 10, top + 29, pillW - 48);
+  if (badge) {
+    context.font = '800 26px Inter, sans-serif';
+    const it = badge === 'IT';
+    const badgeW = Math.max(64, context.measureText(badge).width + 30);
+    context.fillStyle = it ? '#ff4f5e' : 'rgba(30, 44, 52, .92)';
+    context.beginPath();
+    context.roundRect?.(192 - badgeW / 2, 4, badgeW, 36, 11);
+    if (!context.roundRect) context.rect(192 - badgeW / 2, 4, badgeW, 36);
+    context.fill();
+    context.fillStyle = it ? '#fff' : '#cfe0e6';
+    context.fillText(badge, 192, 23);
+  }
   const texture = new T.CanvasTexture(canvas);
   texture.encoding = T.sRGBEncoding;
   const sprite = new T.Sprite(new T.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }));
-  sprite.position.y = 2.18;
-  sprite.scale.set(1.55, .31, 1);
+  sprite.position.y = 2.28;
+  sprite.scale.set(1.55, .4521, 1);
+  sprite.userData.baseScale = [1.55, .4521];
+  sprite.renderOrder = 5;
   return sprite;
+}
+
+const clampNumber = (value, low, high) => Math.max(low, Math.min(high, value));
+const wrapAngle = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
+const round = (value, places) => {
+  const factor = 10 ** places;
+  return Math.round((Number(value) || 0) * factor) / factor;
+};
+
+/*
+ * Buffers a remote player's timestamped poses and replays them a short, adaptive delay behind real
+ * time. Rendering between two known poses hides network jitter; the delay follows measured jitter so
+ * a steady connection stays close to live. When packets are late the track extrapolates along the
+ * last velocity for up to 350 ms, and any correction is blended away instead of snapping.
+ */
+export class PoseTrack {
+  constructor() {
+    this.buffer = [];
+    this.offset = null;
+    this.jitter = 0;
+    this.interval = 80;
+    this.lastSeq = -1;
+    this.lastSendT = null;
+    this.error = { x: 0, z: 0, yaw: 0 };
+    this.current = null;
+    this.window = [];
+    this.lag = null;
+  }
+
+  // How far behind the peer's own clock to play back: fastest recent transit plus a jitter buffer.
+  get targetLag() {
+    return (this.offset ?? 0) + this.delay;
+  }
+
+  get delay() {
+    return clampNumber(this.interval * 1.2 + this.jitter * 1.5 + 18, 45, 420);
+  }
+
+  push(pose, recvT = performance.now()) {
+    if (!pose || !Number.isFinite(pose.x) || !Number.isFinite(pose.z)) return false;
+    if (Number.isFinite(pose.seq)) {
+      // A much smaller sequence number means the peer restarted its counter.
+      if (pose.seq <= this.lastSeq && this.lastSeq - pose.seq < 5000) return false;
+      this.lastSeq = pose.seq;
+    }
+    const sendT = Number.isFinite(pose.t) ? pose.t : recvT;
+    const before = this.current && this.buffer.length ? this.sample(recvT) : null;
+    const sample = recvT - sendT;
+    if (this.offset === null || !Number.isFinite(pose.t)) {
+      this.offset = sample;
+      this.window = [[recvT, sample]];
+    } else {
+      // The quickest transit seen in the last few seconds approximates the clock difference;
+      // anything slower than that is network jitter.
+      this.window.push([recvT, sample]);
+      while (this.window.length > 2 && recvT - this.window[0][0] > 3000) this.window.shift();
+      this.offset = Math.min(...this.window.map(entry => entry[1]));
+      this.jitter += (Math.min(400, sample - this.offset) - this.jitter) * .06;
+    }
+    if (this.lag === null || !Number.isFinite(pose.t)) this.lag = this.targetLag;
+    if (this.lastSendT !== null) {
+      const gap = sendT - this.lastSendT;
+      if (gap > 8 && gap < 220) this.interval += (gap - this.interval) * .12;
+    }
+    this.lastSendT = sendT;
+    const last = this.buffer[this.buffer.length - 1];
+    const jump = last ? Math.hypot(pose.x - last.x, pose.z - last.z) : 0;
+    if (last && (jump > 45 || sendT <= last.t)) this.buffer.length = 0;
+    this.buffer.push({
+      t: sendT, x: pose.x, z: pose.z, y: pose.y || 0, yaw: pose.yaw || 0, speed: pose.speed || 0,
+      vx: Number.isFinite(pose.vx) ? pose.vx : 0, vz: Number.isFinite(pose.vz) ? pose.vz : 0,
+      steer: Number.isFinite(pose.steer) ? pose.steer : 0
+    });
+    if (this.buffer.length > 40) this.buffer.splice(0, this.buffer.length - 40);
+    if (before && jump <= 45) {
+      // Carry the visible position across the update, then let the difference decay.
+      const after = this.sample(recvT);
+      this.error.x += before.x - after.x;
+      this.error.z += before.z - after.z;
+      this.error.yaw = wrapAngle(this.error.yaw + wrapAngle(before.yaw - after.yaw));
+      if (Math.hypot(this.error.x, this.error.z) > 8) this.error.x = this.error.z = 0;
+    } else {
+      this.error.x = this.error.z = this.error.yaw = 0;
+    }
+    return true;
+  }
+
+  sample(now) {
+    const buffer = this.buffer;
+    if (!buffer.length) return null;
+    const renderT = now - (this.lag ?? this.targetLag);
+    const last = buffer[buffer.length - 1];
+    if (renderT >= last.t) {
+      const ahead = Math.min(renderT - last.t, 350) / 1000;
+      const prior = buffer[buffer.length - 2];
+      let yawRate = 0;
+      if (prior && last.t - prior.t > 1) yawRate = clampNumber(wrapAngle(last.yaw - prior.yaw) / ((last.t - prior.t) / 1000), -3, 3);
+      const fade = renderT - last.t > 350 ? 0 : 1;
+      return {
+        x: last.x + last.vx * ahead, z: last.z + last.vz * ahead, y: last.y,
+        yaw: last.yaw + yawRate * ahead * .6, speed: last.speed * fade, steer: last.steer,
+        vx: last.vx * fade, vz: last.vz * fade, extrapolated: true
+      };
+    }
+    if (buffer.length === 1) return { ...last, extrapolated: false };
+    let index = buffer.length - 2;
+    while (index > 0 && buffer[index].t > renderT) index--;
+    const a = buffer[index], b = buffer[index + 1];
+    if (!b || renderT <= a.t) return { ...a, extrapolated: false };
+    // Drop poses that are entirely in the past.
+    if (index > 2) buffer.splice(0, index - 1);
+    const span = (b.t - a.t) / 1000;
+    const u = clampNumber((renderT - a.t) / (b.t - a.t), 0, 1);
+    const u2 = u * u, u3 = u2 * u;
+    const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
+    const hermite = (p0, v0, p1, v1) => h00 * p0 + h10 * span * v0 + h01 * p1 + h11 * span * v1;
+    const linear = (p0, p1) => p0 + (p1 - p0) * u;
+    // Hermite curves use the sent velocity so turns stay round; fall back to linear on bad data.
+    const useCurve = span < .6 && Math.hypot(a.vx, a.vz) < 40 && Math.hypot(b.vx, b.vz) < 40;
+    return {
+      x: useCurve ? hermite(a.x, a.vx, b.x, b.vx) : linear(a.x, b.x),
+      z: useCurve ? hermite(a.z, a.vz, b.z, b.vz) : linear(a.z, b.z),
+      y: linear(a.y, b.y), yaw: a.yaw + wrapAngle(b.yaw - a.yaw) * u, speed: linear(a.speed, b.speed),
+      steer: linear(a.steer, b.steer), vx: linear(a.vx, b.vx), vz: linear(a.vz, b.vz), extrapolated: false
+    };
+  }
+
+  update(now, dt) {
+    // Ease the playback clock toward the target instead of jumping: at most 6% faster or slower
+    // than real time, which is imperceptible but absorbs changing latency without stutter.
+    if (this.lag !== null) {
+      const gap = this.targetLag - this.lag;
+      const limit = dt * 1000 * .06;
+      this.lag = Math.abs(gap) > 600 ? this.targetLag : this.lag + clampNumber(gap, -limit, limit);
+    }
+    const base = this.sample(now);
+    if (!base) return this.current;
+    const decay = Math.exp(-dt * 7);
+    this.error.x *= decay;
+    this.error.z *= decay;
+    this.error.yaw *= decay;
+    this.current = { ...base, x: base.x + this.error.x, z: base.z + this.error.z, yaw: base.yaw + this.error.yaw };
+    return this.current;
+  }
+
+  reset() {
+    this.buffer.length = 0;
+    this.offset = null;
+    this.lag = null;
+    this.window = [];
+    this.current = null;
+    this.error = { x: 0, z: 0, yaw: 0 };
+  }
 }
 
 export function createBubbleSprite(text) {
@@ -100,6 +282,8 @@ export function seatOffset(hostPose, seat) {
   };
 }
 
+const discreteKey = pose => [pose.mode, pose.color, pose.emote, pose.riding?.hostId || '', pose.riding?.seat || '', pose.away ? 1 : 0].join('|');
+
 export class Multiplayer {
   constructor(scene, Player, onChange, handlers = {}) {
     this.scene = scene;
@@ -115,42 +299,57 @@ export class Multiplayer {
     this.busPeers = new Map();
     this.status = 'offline';
     this.transport = 'lan';
+    this.links = 0;
     this.lastSend = -Infinity;
     this.lastProfileSend = -Infinity;
+    this.lastPing = -Infinity;
     this.pending = false;
     this.joinAttempt = 0;
     this.serial = 0;
+    this.seq = 0;
     this.reconnectTimer = 0;
+    this.heartbeat = 0;
     this.profileDirty = false;
+    this.forceSend = false;
+    this.lastKey = '';
+    this.lastPose = null;
+    this.motion = { x: null, z: null, vx: 0, vz: 0 };
+    this.badges = new Map();
+    this.recentEvents = new Set();
+    this.onVisibility = () => {
+      this.forceSend = true;
+      if (!document.hidden) this.sendNow();
+      else this.sendHeartbeat(true);
+    };
   }
 
-  emitBus(message) {
-    if (this.relay) this.relay.send(message);
+  get bus() {
+    return this.transport === 'cloud' || this.transport === 'local';
+  }
+
+  emitBus(message, droppable = false) {
+    if (this.relay) this.relay.send(message, { droppable });
     if (this.channel) this.channel.postMessage(message);
   }
 
-  scheduleReconnect(attempt) {
-    if (attempt !== this.joinAttempt || !this.session || this.transport !== 'cloud') return;
-    this.status = 'reconnecting';
-    this.onChange();
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = setTimeout(async () => {
-      if (attempt !== this.joinAttempt || !this.session) return;
-      try {
-        const relay = await connectRoomRelay(this.session.room, this.session.id, {
-          onMessage: data => this.handleBusMessage(data),
-          onClose: () => this.scheduleReconnect(attempt)
-        });
-        if (attempt !== this.joinAttempt) { relay.close(); return; }
-        this.relay = relay;
-        this.status = 'online';
-        this.profileDirty = true;
-        this.emitBus({ type: 'hello', id: this.session.id, name: this.session.name, profile: this.joinMeta?.profile || null });
-        this.onChange();
-      } catch {
-        this.scheduleReconnect(attempt);
-      }
-    }, 1800);
+  startSession() {
+    clearInterval(this.heartbeat);
+    // Timers keep running in background tabs (about once a second), which keeps an idle player
+    // visible to everyone even while their game loop is paused.
+    this.heartbeat = setInterval(() => this.sendHeartbeat(false), 1000);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisibility);
+  }
+
+  sendHeartbeat(force) {
+    if (!this.session || !this.lastPose) return;
+    const now = performance.now();
+    if (!force && now - this.lastSend < 900) return;
+    const hidden = typeof document !== 'undefined' && document.hidden;
+    this.publishPose({ ...this.lastPose, speed: hidden ? 0 : this.lastPose.speed, vx: 0, vz: 0, away: hidden || undefined }, now);
+  }
+
+  sendNow() {
+    this.lastSend = -Infinity;
   }
 
   async join(room, name, profile = null, transport = 'lan') {
@@ -168,12 +367,27 @@ export class Multiplayer {
       try {
         const relay = await connectRoomRelay(code, id, {
           onMessage: data => this.handleBusMessage(data),
-          onClose: () => this.scheduleReconnect(attempt)
+          onLinks: count => {
+            if (attempt !== this.joinAttempt) return;
+            this.links = count;
+            const next = count ? 'online' : 'reconnecting';
+            if (next !== this.status && this.session) { this.status = next; this.onChange(); }
+          },
+          onLinkUp: () => {
+            // A relay came (back) up: introduce ourselves on it so peers there see us at once.
+            if (attempt !== this.joinAttempt || !this.session) return;
+            this.profileDirty = true;
+            this.forceSend = true;
+            this.emitBus({ type: 'hello', id: this.session.id, name: this.session.name, profile: this.joinMeta?.profile || null });
+          }
         });
         if (attempt !== this.joinAttempt) { relay.close(); return; }
         this.relay = relay;
+        this.links = relay.links;
         this.session = { id, session: id, room: code, name: cleanName, profile, inviteBase: null };
         this.status = 'online';
+        this.startSession();
+        this.forceSend = true;
         this.emitBus({ type: 'hello', id, name: cleanName, profile });
         this.onChange();
         return;
@@ -194,6 +408,8 @@ export class Multiplayer {
       this.channel = new BroadcastChannel('iitj-campus-drive:' + code);
       this.channel.onmessage = ({ data }) => this.handleBusMessage(data);
       this.status = 'online';
+      this.startSession();
+      this.forceSend = true;
       this.emitBus({ type: 'hello', id, name: cleanName, profile });
       this.onChange();
       return;
@@ -205,6 +421,7 @@ export class Multiplayer {
         return;
       }
       this.session = session;
+      this.startSession();
       this.source = new EventSource('multiplayer/events?session=' + encodeURIComponent(session.session));
       this.source.onopen = () => {
         this.status = 'online';
@@ -216,7 +433,7 @@ export class Multiplayer {
       };
       this.source.addEventListener('players', event => this.setPeers(JSON.parse(event.data)));
       this.source.addEventListener('chat', event => this.receiveChat(JSON.parse(event.data)));
-      this.source.addEventListener('interaction', event => this.onInteraction(JSON.parse(event.data)));
+      this.source.addEventListener('interaction', event => this.receiveInteraction(JSON.parse(event.data)));
     } catch (error) {
       if (attempt !== this.joinAttempt) return;
       this.status = 'offline';
@@ -229,16 +446,23 @@ export class Multiplayer {
     const now = performance.now();
     if (data.type === 'hello' || data.type === 'pose') {
       const id = data.id || data.senderId;
-      if (!id) return;
+      if (!id || typeof id !== 'string') return;
+      const fresh = !this.busPeers.has(id);
       const existing = this.busPeers.get(id) || { id, name: data.name || 'Explorer', profile: data.profile || null, pose: null };
-      if (data.name) existing.name = data.name;
+      if (data.name) existing.name = String(data.name).slice(0, 18);
       if (data.profile) existing.profile = data.profile;
       if (data.pose) existing.pose = data.pose;
       existing.seen = now;
       this.busPeers.set(id, existing);
-      this.setPeers([...this.busPeers.values()]);
+      if (fresh) this.setPeers([...this.busPeers.values()]);
+      else {
+        const state = this.peers.get(id);
+        if (state) state.peer = existing;
+      }
+      if (data.pose) this.peers.get(id)?.track.push(data.pose, now);
       if (data.type === 'hello' && !data.ack) {
         this.profileDirty = true;
+        this.forceSend = true;
         this.emitBus({
           type: 'hello', ack: true, id: this.session.id, name: this.session.name, profile: this.joinMeta?.profile || null
         });
@@ -249,11 +473,18 @@ export class Multiplayer {
     } else if (data.type === 'chat' && data.payload) {
       this.receiveChat(data.payload);
     } else if (data.type === 'interaction' && data.payload) {
-      this.onInteraction(data.payload);
+      this.receiveInteraction(data.payload);
+    } else if (data.type === 'ping' && typeof data.from === 'string') {
+      this.emitBus({ type: 'pong', from: this.session.id, to: data.from, t: data.t }, true);
+    } else if (data.type === 'pong' && data.to === this.session.id && Number.isFinite(data.t)) {
+      const state = this.peers.get(data.from);
+      const rtt = now - data.t;
+      if (state && rtt >= 0 && rtt < 10_000) state.rtt = state.rtt == null ? rtt : state.rtt + (rtt - state.rtt) * .3;
     }
   }
 
   receiveChat(message) {
+    if (!message || this.isRepeat('c:' + message.id)) return;
     const state = this.peers.get(message.senderId);
     if (state?.avatar) {
       disposeSprite(state.bubble);
@@ -264,13 +495,28 @@ export class Multiplayer {
     this.onChat(message);
   }
 
+  receiveInteraction(payload) {
+    if (!payload || this.isRepeat('i:' + payload.id)) return;
+    this.onInteraction(payload);
+  }
+
+  isRepeat(key) {
+    if (this.recentEvents.has(key)) return true;
+    this.recentEvents.add(key);
+    if (this.recentEvents.size > 300) this.recentEvents.delete(this.recentEvents.values().next().value);
+    return false;
+  }
+
   async sendChat(text) {
     const clean = String(text || '').trim().replace(/\s+/g, ' ').slice(0, 160);
     if (!this.session || !clean) return false;
-    const payload = { id: 'm-' + Date.now(), senderId: this.session.id, senderName: this.session.name, text: clean, ts: Date.now() };
-    if (this.transport === 'cloud' || this.transport === 'local') {
+    const payload = {
+      id: 'm-' + this.session.id + '-' + Date.now().toString(36), senderId: this.session.id,
+      senderName: this.session.name, text: clean, ts: Date.now()
+    };
+    if (this.bus) {
       this.emitBus({ type: 'chat', senderId: this.session.id, payload });
-      this.onChat(payload);
+      this.receiveChat(payload);
       return true;
     }
     await post('chat', { session: this.session.session, text: clean });
@@ -279,14 +525,15 @@ export class Multiplayer {
 
   async sendInteraction(targetId, kind, label = '') {
     if (!this.session) return false;
-    if (this.transport === 'cloud' || this.transport === 'local') {
+    if (this.bus) {
       const target = targetId === 'all' ? null : this.peers.get(targetId)?.peer;
       const payload = {
-        id: 'i-' + Date.now(), kind, fromId: this.session.id, fromName: this.session.name,
-        targetId, targetName: target?.name || '', label, ts: Date.now()
+        id: 'i-' + this.session.id + '-' + (++this.serial).toString(36) + Date.now().toString(36), kind,
+        fromId: this.session.id, fromName: this.session.name,
+        targetId, targetName: target?.name || '', label: String(label).slice(0, 48), ts: Date.now()
       };
       this.emitBus({ type: 'interaction', senderId: this.session.id, payload });
-      this.onInteraction(payload);
+      this.receiveInteraction(payload);
       return true;
     }
     await post('interact', { session: this.session.session, targetId, kind, label });
@@ -297,15 +544,24 @@ export class Multiplayer {
     if (!this.session) return;
     let changed = false;
     const visible = new Set();
+    const now = performance.now();
     for (const peer of players) {
       if (peer.id === this.session.id) continue;
       visible.add(peer.id);
-      if (!this.peers.has(peer.id)) {
-        this.peers.set(peer.id, { peer, avatar: null, label: null, bubble: null, bubbleUntil: 0 });
+      let state = this.peers.get(peer.id);
+      if (!state) {
+        state = {
+          peer, avatar: null, label: null, labelKey: '', bubble: null, bubbleUntil: 0,
+          track: new PoseTrack(), display: null, color: peerColor(peer.id), rtt: null
+        };
+        this.peers.set(peer.id, state);
         changed = true;
       } else {
-        this.peers.get(peer.id).peer = peer;
+        if (state.peer.name !== peer.name) changed = true;
+        state.peer = peer;
       }
+      // LAN snapshots repeat the latest pose; the track ignores sequence numbers it has seen.
+      if (!this.bus && peer.pose) state.track.push(peer.pose, now);
     }
     for (const [id, state] of this.peers) {
       if (visible.has(id)) continue;
@@ -316,44 +572,83 @@ export class Multiplayer {
     if (changed) this.onChange();
   }
 
+  setBadge(id, text) {
+    if (text) this.badges.set(id, text);
+    else this.badges.delete(id);
+  }
+
   destroyAvatar(state) {
     if (!state.avatar) return;
     disposeSprite(state.label);
     disposeSprite(state.bubble);
     state.avatar.destroy();
     state.avatar = state.label = state.bubble = null;
+    state.labelKey = '';
+  }
+
+  // The best-known position of a peer: the smoothed pose being rendered, else the last one received.
+  poseOf(state) {
+    return state.display || state.peer.pose;
   }
 
   nearestPeer(player, maximum = 6.2) {
     let closest = null;
     let range = maximum;
-    for (const { peer } of this.peers.values()) {
-      if (!peer.pose) continue;
-      const d = Math.hypot(peer.pose.x - player.x, peer.pose.z - player.z);
+    for (const state of this.peers.values()) {
+      const pose = this.poseOf(state);
+      if (!pose) continue;
+      const d = Math.hypot(pose.x - player.x, pose.z - player.z);
       if (d < range) {
         range = d;
-        closest = { peer, distance: d };
+        closest = { peer: state.peer, pose, distance: d };
       }
     }
     return closest;
   }
 
+  trackMotion(player, dt) {
+    const motion = this.motion;
+    if (motion.x === null || dt <= 0) {
+      motion.x = player.x;
+      motion.z = player.z;
+      return;
+    }
+    const dx = player.x - motion.x, dz = player.z - motion.z;
+    motion.x = player.x;
+    motion.z = player.z;
+    if (Math.hypot(dx, dz) > 25) { motion.vx = motion.vz = 0; return; }
+    const blend = 1 - Math.exp(-dt * 16);
+    motion.vx += (dx / dt - motion.vx) * blend;
+    motion.vz += (dz / dt - motion.vz) * blend;
+  }
+
   tick(time, dt, player, riding = null) {
     if (!this.session) return;
-    if (this.transport === 'cloud' || this.transport === 'local') {
-      const expiry = this.transport === 'cloud' ? 7000 : 5500;
+    if (this.bus) {
       let pruned = false;
       for (const [id, peer] of this.busPeers) {
+        const expiry = peer.pose?.away ? 120_000 : this.transport === 'cloud' ? 9000 : 6000;
         if (time - peer.seen > expiry) { this.busPeers.delete(id); pruned = true; }
       }
       if (pruned) this.setPeers([...this.busPeers.values()]);
+      if (time - this.lastPing > 2500) {
+        this.lastPing = time;
+        this.emitBus({ type: 'ping', from: this.session.id, t: Math.round(time) }, true);
+      }
+    }
+    for (const state of this.peers.values()) {
+      state.display = state.track.update(time, dt) || state.peer.pose;
+      if (state.display && state.peer.pose) {
+        state.display.mode = state.peer.pose.mode;
+        state.display.away = !!state.peer.pose.away;
+      }
     }
     const syncPeer = (state, isPassenger) => {
       const { peer } = state;
-      if (!peer.pose) return;
+      if (!peer.pose || !state.display) return;
       const ridingPeer = !!peer.pose.riding?.hostId;
       if (ridingPeer !== isPassenger) return;
-      let pose = peer.pose;
+      let pose = { ...peer.pose, ...state.display, mode: peer.pose.mode };
       let gesture = null;
       let roll = 0;
       if (ridingPeer) {
@@ -365,7 +660,8 @@ export class Multiplayer {
             ? { x: hostState.avatar.x, z: hostState.avatar.z, yaw: hostState.avatar.yaw, mode: rawHost.mode }
             : rawHost;
           const seat = seatOffset(hostRef, pose.riding.seat);
-          pose = { ...pose, x: seat.x, z: seat.z, yaw: seat.yaw, mode: 'walk', speed: 0 };
+          pose = { ...pose, x: seat.x, z: seat.z, yaw: seat.yaw, mode: 'walk', speed: 0, vx: 0, vz: 0, steer: 0 };
+          state.display = { ...state.display, x: seat.x, z: seat.z };
           gesture = seat.gesture;
           if (rawHost.mode === 'cycle' || rawHost.mode === 'scooter') {
             const hostObj = hostId === this.session.id ? player : hostState?.avatar;
@@ -381,11 +677,22 @@ export class Multiplayer {
       const profile = peer.profile || pose.profile;
       if (!state.avatar) {
         state.avatar = new this.Player(this.scene, pose, profile || {});
-        state.label = nameplate(peer.name);
-        state.avatar.root.add(state.label);
       } else if (profile) {
         state.avatar.setProfile(profile);
       }
+      const badge = this.badges.get(peer.id) || (peer.pose.away ? 'away' : '');
+      const labelKey = peer.name + '|' + badge;
+      if (state.labelKey !== labelKey) {
+        disposeSprite(state.label);
+        state.label = nameplate(peer.name, state.color, badge);
+        state.labelKey = labelKey;
+        state.avatar.root.add(state.label);
+      }
+      // Keep distant names readable without making close ones huge.
+      const grow = clampNumber(distance / 22, 1, 4.2);
+      const [bw, bh] = state.label.userData.baseScale;
+      state.label.scale.set(bw * grow, bh * grow, 1);
+      state.label.position.y = 2.28 + (grow - 1) * .32 + (pose.mode === 'car' ? .25 : 0);
       if (state.bubble && time > state.bubbleUntil) {
         disposeSprite(state.bubble);
         state.bubble = null;
@@ -397,38 +704,73 @@ export class Multiplayer {
     };
     for (const state of this.peers.values()) syncPeer(state, false);
     for (const state of this.peers.values()) syncPeer(state, true);
-    const interval = this.transport === 'cloud' ? 110 : 90;
-    if (this.pending || time - this.lastSend < interval) return;
-    this.lastSend = time;
-    const yaw = Math.atan2(Math.sin(player.yaw), Math.cos(player.yaw));
+
+    this.trackMotion(player, dt);
+    if (player.profile && player.profile !== this.currentProfile) {
+      if (this.currentProfile) this.profileDirty = true;
+      this.currentProfile = player.profile;
+      if (this.joinMeta) this.joinMeta.profile = player.profile;
+    }
+    const yaw = wrapAngle(player.yaw);
+    const moving = Math.abs(player.speed) > .05 || Math.hypot(this.motion.vx, this.motion.vz) > .05;
     const pose = {
-      x: player.x, y: player.elevation ? Math.round(player.elevation * 100) / 100 : 0,
-      z: player.z, yaw, speed: player.speed, mode: player.mode, color: player.color,
-      emote: player.emote || 'none', riding: riding || null
+      x: round(player.x, 2), y: player.elevation ? round(player.elevation, 2) : 0,
+      z: round(player.z, 2), yaw: round(yaw, 3), speed: round(player.speed, 2),
+      vx: riding ? 0 : round(this.motion.vx, 2), vz: riding ? 0 : round(this.motion.vz, 2),
+      steer: player.mode === 'walk' ? 0 : round(player.steer || 0, 2),
+      mode: player.mode, color: player.color, emote: player.emote || 'none', riding: riding || null
     };
-    const refreshProfile = this.transport === 'cloud' && time - this.lastProfileSend > 3000;
+    this.lastPose = pose;
+    const key = discreteKey(pose);
+    if (key !== this.lastKey) {
+      this.lastKey = key;
+      this.forceSend = true;
+    }
+    // Moving players send ~15 times a second; idle ones a few times a second. Discrete changes
+    // (mode, emote, ride) go out immediately so actions feel instant on the other screen.
+    const interval = moving ? 66 : 350;
+    if (this.pending || (!this.forceSend && time - this.lastSend < interval)) return;
+    this.publishPose(pose, time);
+  }
+
+  publishPose(source, time) {
+    if (!this.session || this.pending) return;
+    this.lastSend = time;
+    this.forceSend = false;
+    const pose = { ...source, seq: ++this.seq, t: Math.round(time) };
+    if (pose.away === undefined) delete pose.away;
+    const refreshProfile = this.transport === 'cloud' && time - this.lastProfileSend > 4000;
     if (this.profileDirty || this.transport === 'local' || refreshProfile) {
-      pose.profile = player.profile;
+      pose.profile = this.joinMeta?.profile || null;
+      if (!pose.profile) delete pose.profile;
       this.profileDirty = false;
       this.lastProfileSend = time;
     }
-    if (this.transport === 'cloud' || this.transport === 'local') {
+    if (this.bus) {
       this.emitBus({
         type: 'pose', id: this.session.id, name: this.session.name, profile: pose.profile, pose
-      });
+      }, !pose.profile);
       return;
     }
     this.pending = true;
     const session = this.session.session;
-    const serial = this.serial;
+    const serial = this.joinAttempt;
     post('pose', { session, pose }).catch(error => {
       if (error.status === 404 && this.session?.session === session) {
         const { room, name, profile } = this.joinMeta;
         this.join(room, name, profile, this.transport);
       }
     }).finally(() => {
-      if (serial === this.serial) this.pending = false;
+      if (serial === this.joinAttempt) this.pending = false;
     });
+  }
+
+  setProfile(profile) {
+    if (!this.joinMeta) return;
+    this.joinMeta.profile = profile;
+    if (this.session) this.session.profile = profile;
+    this.profileDirty = true;
+    this.forceSend = true;
   }
 
   get invite() {
@@ -445,6 +787,8 @@ export class Multiplayer {
     this.joinAttempt++;
     this.serial++;
     clearTimeout(this.reconnectTimer);
+    clearInterval(this.heartbeat);
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
     this.status = 'offline';
     this.source?.close();
     this.source = null;
@@ -453,6 +797,7 @@ export class Multiplayer {
     }
     this.relay?.close();
     this.relay = null;
+    this.links = 0;
     this.channel?.close();
     this.channel = null;
     this.busPeers.clear();
@@ -460,6 +805,11 @@ export class Multiplayer {
     const transport = this.transport;
     this.session = null;
     this.pending = false;
+    this.lastPose = null;
+    this.lastKey = '';
+    this.currentProfile = null;
+    this.motion = { x: null, z: null, vx: 0, vz: 0 };
+    this.badges.clear();
     for (const state of this.peers.values()) this.destroyAvatar(state);
     this.peers.clear();
     if (session && transport === 'lan') post('leave', { session }, true).catch(() => {});

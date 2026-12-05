@@ -2,9 +2,14 @@ import { randomBytes } from 'node:crypto';
 
 const roomCode = value => typeof value === 'string' ? value.trim().toUpperCase() : '';
 const bios = new Set(['walk', 'cycle', 'scooter', 'car']);
-const allowedEmotes = new Set(['none', 'wave', 'dance', 'cheer', 'sit', 'tea', 'coffee', 'snack', 'hug', 'highfive']);
+const allowedEmotes = new Set([
+  'none', 'wave', 'dance', 'cheer', 'sit', 'tea', 'coffee', 'snack', 'hug', 'highfive',
+  'namaste', 'clap', 'fistbump', 'selfie', 'laugh'
+]);
 const allowedInteractions = new Set([
-  'wave', 'highfive', 'hug', 'dance', 'ride-request', 'ride-leave', 'race-invite', 'race-accept', 'race-decline', 'race-finish'
+  'wave', 'highfive', 'hug', 'dance', 'fistbump', 'namaste', 'selfie', 'chai',
+  'ride-request', 'ride-leave', 'race-invite', 'race-accept', 'race-decline', 'race-finish',
+  'tag-invite', 'tag-accept', 'tag-decline', 'tag-it', 'tag-end', 'ping'
 ]);
 const allowedGenders = new Set(['boy', 'girl']);
 const allowedOutfits = new Set(['jacket', 'hoodie', 'tee', 'kurti']);
@@ -12,7 +17,7 @@ const allowedBottoms = new Set(['jeans', 'cargos', 'shorts', 'skirt', 'palazzo']
 const allowedHair = new Set(['fade', 'quiff', 'parted', 'curly', 'waves', 'ponytail', 'braids', 'bun']);
 const allowedEyewear = new Set(['none', 'shades', 'glasses']);
 const maxRoomSize = 16;
-const tickMillis = 85;
+const tickMillis = 50;
 const silentExpiry = 30_000;
 const maxBodyBytes = 2048;
 
@@ -71,6 +76,10 @@ function validPose(data) {
   if (data.emote !== undefined && !allowedEmotes.has(data.emote)) return false;
   if (data.riding !== undefined && data.riding !== null && !sanitizeRiding(data.riding)) return false;
   if (data.profile !== undefined && !sanitizeProfile(data.profile)) return false;
+  for (const [key, max] of [['vx', 60], ['vz', 60], ['steer', 1.5], ['seq', 1e12], ['t', 1e13]]) {
+    if (data[key] !== undefined && !(Number.isFinite(data[key]) && Math.abs(data[key]) <= max)) return false;
+  }
+  if (data.away !== undefined && typeof data.away !== 'boolean') return false;
   return Object.entries(limits).every(([key, max]) => Number.isFinite(data[key]) && Math.abs(data[key]) <= max);
 }
 
@@ -90,6 +99,7 @@ export function createMultiplayer(inviteUrl = null) {
     sessions.delete(client.session);
     const room = rooms.get(client.room);
     room?.delete(client.id);
+    if (room) room.dirty = true;
     if (!room?.size) rooms.delete(client.room);
     client.stream?.end();
   }
@@ -108,6 +118,10 @@ export function createMultiplayer(inviteUrl = null) {
       if (!client.stream && now - client.seen > silentExpiry) remove(client);
     }
     for (const room of rooms.values()) {
+      // Send when a pose changed, plus a periodic refresh so late joiners and idle rooms stay in sync.
+      if (!room.dirty && now - (room.lastSent || 0) < 1000) continue;
+      room.dirty = false;
+      room.lastSent = now;
       emitEvent(room, 'players', roomSnapshot(room));
     }
   }, tickMillis);
@@ -131,11 +145,14 @@ export function createMultiplayer(inviteUrl = null) {
       });
       response.write('retry: 1600\n\n');
       const room = rooms.get(client.room);
+      if (room) room.dirty = true;
       if (room) response.write('event: players\ndata: ' + JSON.stringify(roomSnapshot(room)) + '\n\n');
       response.on('close', () => {
         if (client.stream === response) {
           client.stream = null;
           client.seen = Date.now();
+          const current = rooms.get(client.room);
+          if (current) current.dirty = true;
         }
       });
       return true;
@@ -189,9 +206,12 @@ export function createMultiplayer(inviteUrl = null) {
     }
     if (url.pathname === '/multiplayer/pose' && validPose(data.pose)) {
       const now = Date.now();
-      if (now - client.seen > 32 || !client.pose) {
+      // Poses carry their own sequence number and send time, so clients can interpolate smoothly.
+      if (now - client.seen > 20 || !client.pose || data.pose.seq !== undefined) {
         const { x, z, yaw, speed, mode, color, emote, riding, profile } = data.pose;
         const pose = { x, z, yaw, speed, mode, color };
+        for (const key of ['y', 'vx', 'vz', 'steer', 'seq', 't']) if (data.pose[key] !== undefined) pose[key] = data.pose[key];
+        if (data.pose.away) pose.away = true;
         if (emote !== undefined) pose.emote = emote;
         if (riding !== undefined) pose.riding = sanitizeRiding(riding);
         if (profile !== undefined) {
@@ -200,6 +220,8 @@ export function createMultiplayer(inviteUrl = null) {
         }
         client.pose = pose;
         client.seen = now;
+        const room = rooms.get(client.room);
+        if (room) room.dirty = true;
       }
       response.writeHead(204).end();
       return true;

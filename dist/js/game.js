@@ -2,7 +2,7 @@ import { Wildlife } from './animals.js';
 import { Campus } from './campus.js';
 import { clamp, heading, project, turnTo, unproject } from './geo.js';
 import { CampusMap } from './minimap.js';
-import { createBubbleSprite, Multiplayer, seatOffset } from './multiplayer.js';
+import { createBubbleSprite, cssColor, Multiplayer, peerColor, seatOffset } from './multiplayer.js';
 
 const $ = id => document.getElementById(id);
 const vectorIcon = name => '<svg aria-hidden="true"><use href="#i-' + name + '"/></svg>';
@@ -173,6 +173,7 @@ async function start() {
     onChat: msg => handleChat(msg),
     onInteraction: evt => handleInteraction(evt)
   });
+  if (globalThis.__campusDebug) Object.assign(globalThis.__campusDebug, { network, map });
   const save = readProgress();
   const validStamps = new Set(campus.destinations.map(place => place.id));
   for (const id of save.stamps) if (!validStamps.has(id)) save.stamps.delete(id);
@@ -203,7 +204,7 @@ async function start() {
     location: $('location-name'), coords: $('coordinates'), heading: $('heading'), ticks: $('compass-ticks'),
     marker: $('world-label')
   };
-  let waypoint = null, selected = null, target = null, route = [], trial = null, lightIndex = 0;
+  let waypoint = null, target = null, route = [], trial = null, lightIndex = 0;
   let activePanel = '', toastTimer = 0, drag = null, forceCamera = true, contextLost = false;
   let lookHintShown = false, lookReleasedAt = -Infinity;
   let passportGuidance = false;
@@ -217,7 +218,12 @@ async function start() {
   let creatorOpen = false, firstStart = true, previewOrbit = .32, creatorDrag = null;
   let riding = null, pendingInvite = null, peerRace = null, lastPeerUi = '';
   let selfBubble = null, selfBubbleUntil = 0, emoteResetTimer = 0;
-  let chatVisible = false, roomWelcomed = false;
+  let chatVisible = false, roomWelcomed = false, chatPeekTimer = 0, peerMenuFor = '';
+  let mapSelection = null, lastMini = 0, lastFull = 0, lastTrack = 0, lastMembers = 0, mapPeerKey = '';
+  let tag = null, selfie = null, pairMove = null;
+  const pings = new Map();
+  const T3 = globalThis.THREE;
+  const TAG_SECONDS = 120;
   let previous = performance.now(), lastMap = 0, lastReadout = 0, lastSave = 0, lastRoute = 0;
   let lastRoutePosition = { x: Infinity, z: Infinity };
   let lastHeading = Infinity;
@@ -233,6 +239,8 @@ async function start() {
     list.push(entry);
   }
   const byId = new Map(list.map(place => [String(place.id), place]));
+  for (const place of campus.destinations) place.landmark = true;
+  map.places = list;
 
   function say(text) {
     const toast = $('toast');
@@ -267,6 +275,8 @@ async function start() {
   }
 
   function refreshObjective() {
+    // Free roam needs no briefing: shrink the card so the view stays clear.
+    $('mission').classList.toggle('compact', !trial && !rideTarget && !waypoint && !passportGuidance && !tag);
     UI.kicker.textContent = trial ? trial.course.name.toUpperCase() : rideTarget ? 'PARKED VEHICLE' : waypoint ? 'WAYPOINT'
       : passportGuidance ? 'CAMPUS PASSPORT' : 'OPEN WORLD';
     UI.title.textContent = target?.name || (passportGuidance ? 'Passport complete' : 'Free roam');
@@ -594,8 +604,9 @@ async function start() {
       network.sendInteraction('all', 'race-finish', finishedDest.id).catch(() => {});
     }
     if (!trial) {
-      if (!rideTarget && waypoint && target && Math.hypot(player.x - target.marker.x, player.z - target.marker.z) < 9) {
-        say('Arrived · ' + target.name);
+      const reach = waypoint?.trackId ? Math.min(9, Math.hypot(player.x - waypoint.x, player.z - waypoint.z)) : Infinity;
+      if (!rideTarget && waypoint && target && (Math.hypot(player.x - target.marker.x, player.z - target.marker.z) < 9 || reach < 7)) {
+        say(waypoint.trackId ? 'Caught up with ' + waypoint.name : 'Arrived · ' + target.name);
         waypoint = null;
         collected = true;
       }
@@ -700,16 +711,19 @@ async function start() {
       updateRoom();
       checkRoomHost();
     }
+    panel.classList.toggle('wide', kind === 'map');
     if (kind === 'map') {
-      selected = target || campus.destinations[0];
-      if (!byId.has(String(selected.id))) selected = campus.destinations[0];
-      $('destination').value = String(selected.id);
-      $('fast-travel').disabled = !!trial;
-      $('waypoint').disabled = !!trial;
-      $('clear-waypoint').hidden = (!waypoint && !rideTarget) || !!trial;
+      mapSelection = waypoint ? selectionForPlace(waypoint) : null;
+      $('destination').value = mapSelection?.place ? String(mapSelection.place.id) : '';
     }
+    if (kind === 'online') renderMembers(true);
     if (!panel.open) panel.showModal();
-    if (kind === 'map') redrawMaps();
+    if (kind === 'map') {
+      map.resetView(player.x, player.z);
+      renderMapPlayers(true);
+      updateMapCard();
+      redrawMaps();
+    }
   }
 
   function fillPassport() {
@@ -782,33 +796,29 @@ async function start() {
       if (riding) stopRiding(false);
     } else if (!roomWelcomed) {
       roomWelcomed = true;
-      chatVisible = true;
-      $('chat-dock').hidden = false;
-      $('toggle-chat').setAttribute('aria-pressed', 'true');
       $('chat-log').replaceChildren();
       addChatLine('', 'Joined ' + session.room + '. Press Y to chat or F near players to interact!', true);
     }
     $('active-room').hidden = !session;
     $('join-submit').disabled = status === 'joining';
     $('join-submit').textContent = status === 'joining' ? 'Joining…' : session ? 'Switch rooms' : 'Join room';
-    const modeTag = network.transport === 'cloud' ? ' (online)' : network.transport === 'lan' ? ' (LAN)' : ' (browser tabs)';
+    const modeTag = network.transport === 'cloud' ? ' · online via ' + network.links + (network.links === 1 ? ' relay' : ' relays')
+      : network.transport === 'lan' ? ' · LAN' : ' · browser tabs';
     $('room-status').textContent = error || (status === 'joining' ? 'Joining room…'
       : status === 'reconnecting' ? 'Reconnecting to the room…' : online
         ? session.room + ' · ' + count + (count === 1 ? ' explorer' : ' explorers') + modeTag : '');
-    if (!session) return;
-    const members = $('room-members');
-    members.replaceChildren();
-    const names = [session.name + ' (you)', ...[...peers.values()].map(state => state.peer.name)];
-    for (const name of names) {
-      const item = document.createElement('li');
-      item.textContent = name;
-      members.append(item);
+    if (!session) {
+      if (tag) endTag('You left the room, so the game of tag ended.');
+      return;
     }
+    renderMembers(true);
+    syncTagBadges();
+    if (panel.open && activePanel === 'map') renderMapPlayers(true);
     $('room-link').value = network.invite;
     updatePeerPrompt();
   }
 
-  function addChatLine(sender, text, system = false) {
+  function addChatLine(sender, text, system = false, color = '') {
     const log = $('chat-log');
     const row = document.createElement('div');
     row.className = 'chat-line' + (system ? ' sys' : '');
@@ -817,11 +827,13 @@ async function start() {
     } else {
       const name = document.createElement('b');
       name.textContent = sender + ': ';
+      if (color) name.style.color = color;
       row.append(name, document.createTextNode(text));
     }
     log.append(row);
     while (log.children.length > 24) log.firstElementChild.remove();
     log.scrollTop = log.scrollHeight;
+    peekChat();
   }
 
   function showSelfBubble(text) {
@@ -836,9 +848,19 @@ async function start() {
   }
 
   function handleChat(msg) {
-    addChatLine(msg.senderName, msg.text);
+    const mine = msg.senderId === network.session?.id;
+    addChatLine(msg.senderName, msg.text, false, mine ? '#ffcb55' : cssColor(peerColor(msg.senderId)));
     if (msg.senderId === network.session?.id) showSelfBubble(msg.text);
-    if (!chatVisible && network.session) toggleChat(true);
+  }
+
+  // New messages fade in briefly over the game, then get out of the way; Y opens the full chat.
+  function peekChat() {
+    if (chatVisible || !network.session) return;
+    const dock = $('chat-dock');
+    dock.hidden = false;
+    dock.classList.add('peek');
+    clearTimeout(chatPeekTimer);
+    chatPeekTimer = setTimeout(() => { if (!chatVisible) dock.hidden = true; }, 6500);
   }
 
   function triggerEmote(emote, autoClearMs = 0) {
@@ -873,6 +895,8 @@ async function start() {
   function toggleChat(force) {
     if (!network.session) return;
     chatVisible = force ?? !chatVisible;
+    clearTimeout(chatPeekTimer);
+    $('chat-dock').classList.toggle('peek', !chatVisible);
     $('chat-dock').hidden = !chatVisible;
     $('toggle-chat').setAttribute('aria-pressed', String(chatVisible));
   }
@@ -919,23 +943,44 @@ async function start() {
     addChatLine('', 'Race started to ' + dest.name + '!', true);
   }
 
+  // Paired moves: how close partners stand, and whether the other player mirrors the move.
+  const pairedMoves = {
+    highfive: { verb: 'high-fived', ideal: .95, mirror: true, ms: 2400 },
+    fistbump: { verb: 'fist-bumped', ideal: .85, mirror: true, ms: 2200 },
+    hug: { verb: 'hugged', ideal: .5, mirror: true, ms: 2600 },
+    namaste: { verb: 'greeted', ideal: 1.35, mirror: true, ms: 2600 },
+    wave: { verb: 'waved at', ideal: 0, mirror: false, ms: 2500 },
+    dance: { verb: 'invited to dance with', ideal: 0, mirror: false, ms: 5000 },
+    chai: { verb: 'shared chai with', ideal: 1.2, mirror: true, ms: 9000 },
+    selfie: { verb: 'took a selfie with', ideal: 0, mirror: true, ms: 3900 }
+  };
+
   function handleInteraction(evt) {
     const me = network.session?.id;
     const isMine = evt.fromId === me;
     const forMe = evt.targetId === me || evt.targetId === 'all';
-    const labels = {
-      wave: 'waved at', highfive: 'high-fived', hug: 'hugged', dance: 'invited to dance with'
-    };
-    if (labels[evt.kind]) {
-      const note = evt.fromName + ' ' + labels[evt.kind] + ' ' + (evt.targetId === me ? 'you' : evt.targetName || 'everyone');
+    const fromPose = !isMine ? livePeer(evt.fromId)?.pose : null;
+    const near = fromPose && Math.hypot(fromPose.x - player.x, fromPose.z - player.z) < 6.5;
+    const move = pairedMoves[evt.kind];
+    if (move) {
+      const note = (isMine ? 'You' : evt.fromName) + ' ' + move.verb + ' ' + (evt.targetId === me ? 'you' : evt.targetName || 'everyone');
       addChatLine('', note, true);
       if (!isMine && forMe) {
         say(note);
-        if (player.mode === 'walk' && (evt.kind === 'highfive' || evt.kind === 'hug')) {
-          const fromPeer = network.peers.get(evt.fromId)?.peer;
-          if (fromPeer?.pose && Math.hypot(fromPeer.pose.x - player.x, fromPeer.pose.z - player.z) < 6) {
-            player.walkDirection = player.yaw = heading(fromPeer.pose.x - player.x, fromPeer.pose.z - player.z);
-            triggerEmote(evt.kind, 2400);
+        const canMirror = player.mode === 'walk' && !riding && near;
+        if (move.mirror && canMirror) {
+          if (evt.kind === 'selfie') {
+            // Stand beside the photographer, facing the same way.
+            const yaw = Number(evt.label);
+            const faceYaw = Number.isFinite(yaw) ? yaw : fromPose.yaw;
+            const rightX = Math.cos(faceYaw), rightZ = Math.sin(faceYaw);
+            const side = (player.x - fromPose.x) * rightX + (player.z - fromPose.z) * rightZ >= 0 ? 1 : -1;
+            approach(fromPose.x + rightX * .8 * side, fromPose.z + rightZ * .8 * side,
+              fromPose.x + Math.sin(faceYaw) * 6, fromPose.z - Math.cos(faceYaw) * 6);
+            startSelfie(faceYaw);
+          } else {
+            player.walkDirection = player.yaw = heading(fromPose.x - player.x, fromPose.z - player.z);
+            triggerEmote(evt.kind === 'chai' ? 'tea' : evt.kind, move.ms);
           }
         }
         if (evt.kind === 'dance') {
@@ -966,12 +1011,49 @@ async function start() {
       audio.chime();
       addChatLine('', evt.fromName + ' won the race to ' + name + '!', true);
       if (!isMine) say(evt.fromName + ' won the race to ' + name + '!');
+    } else if (evt.kind === 'tag-invite' && evt.targetId === me) {
+      pendingInvite = { kind: 'tag', fromId: evt.fromId, fromName: evt.fromName, expires: performance.now() + 18_000 };
+      say(evt.fromName + ' wants to play tag! Press F to accept.');
+      addChatLine('', evt.fromName + ' wants to play tag.', true);
+    } else if (evt.kind === 'tag-accept' && (evt.targetId === me || isMine)) {
+      // The inviter starts as IT.
+      const opponentId = isMine ? evt.targetId : evt.fromId;
+      const opponentName = isMine ? evt.targetName : evt.fromName;
+      startTag(opponentId, opponentName, evt.targetId);
+    } else if (evt.kind === 'tag-decline' && evt.targetId === me) {
+      say(evt.fromName + ' passed on tag this time.');
+    } else if (evt.kind === 'tag-it') {
+      const note = (isMine ? 'You' : evt.fromName) + ' tagged ' + (evt.targetId === me ? 'you' : evt.targetName || 'someone') + '!';
+      addChatLine('', note, true);
+      if (tag && (evt.targetId === me || isMine)) {
+        tag.it = evt.targetId;
+        tag.graceUntil = performance.now() + 3000;
+        syncTagBadges();
+        audio.bump(6);
+        say(isMine ? 'Tagged ' + tag.opponentName + '! Now run!' : evt.fromName + ' tagged you. You\'re IT!');
+      }
+    } else if (evt.kind === 'tag-end' && tag && (evt.fromId === tag.opponentId || isMine)) {
+      if (!isMine) endTag(evt.fromName + ' ended the game of tag.');
+    } else if (evt.kind === 'ping') {
+      const [xs, zs, ...rest] = String(evt.label || '').split(',');
+      const x = Number(xs), z = Number(zs);
+      if (Number.isFinite(x) && Number.isFinite(z)) {
+        const name = rest.join(',').trim() || 'Ping';
+        const who = isMine ? 'You' : evt.fromName;
+        addPing({ id: 'ping:' + evt.fromId, x, z, name, fromName: who, fromId: evt.fromId, css: isMine ? '#ffcb55' : cssColor(peerColor(evt.fromId)) });
+        addChatLine('', who + ' pinged ' + name + ' · ' + displayDistance(Math.hypot(x - player.x, z - player.z)) + ' away', true);
+        if (!isMine) {
+          say(evt.fromName + ' pinged ' + name + '. Open the map (M) to see it.');
+          audio.chime();
+        }
+      }
     }
     updatePeerPrompt();
   }
 
   function sendPeerAction(peer, kind) {
     if (!peer) return;
+    const pose = livePeer(peer.id)?.pose || peer.pose;
     if (kind === 'ride') { hopOnPeer(peer); return; }
     if (kind === 'race') {
       const dest = campus.destinations.find(d => Math.hypot(d.x - player.x, d.z - player.z) > 180) || campus.destinations[0];
@@ -980,11 +1062,27 @@ async function start() {
       addChatLine('', 'Challenged ' + peer.name + ' to race to ' + dest.name + '.', true);
       return;
     }
-    if (player.mode === 'walk') {
-      if (peer.pose && (kind === 'highfive' || kind === 'hug' || kind === 'wave')) {
-        player.walkDirection = player.yaw = heading(peer.pose.x - player.x, peer.pose.z - player.z);
+    if (kind === 'tag') {
+      if (tag) {
+        network.sendInteraction(tag.opponentId, 'tag-end').catch(() => {});
+        endTag('You ended the game of tag.');
+        return;
       }
-      triggerEmote(kind, kind === 'dance' ? 5000 : 2500);
+      network.sendInteraction(peer.id, 'tag-invite').catch(() => {});
+      say('Tag invite sent to ' + peer.name);
+      addChatLine('', 'Invited ' + peer.name + ' to play tag.', true);
+      return;
+    }
+    if (kind === 'selfie') {
+      if (!startSelfie()) return;
+      network.sendInteraction(peer.id, 'selfie', player.yaw.toFixed(3)).catch(() => {});
+      return;
+    }
+    const move = pairedMoves[kind];
+    if (player.mode === 'walk' && !riding) {
+      if (pose && move?.ideal) approachPartner(pose, move.ideal);
+      else if (pose && kind === 'wave') player.walkDirection = player.yaw = heading(pose.x - player.x, pose.z - player.z);
+      triggerEmote(kind === 'chai' ? 'tea' : kind, move?.ms || 2500);
     }
     network.sendInteraction(peer.id, kind).catch(() => {});
   }
@@ -995,6 +1093,8 @@ async function start() {
     pendingInvite = null;
     if (inv.kind === 'race') {
       network.sendInteraction(inv.fromId, 'race-accept', inv.dest.id).catch(() => {});
+    } else if (inv.kind === 'tag') {
+      network.sendInteraction(inv.fromId, 'tag-accept').catch(() => {});
     } else if (inv.kind === 'dance') {
       triggerEmote('dance', 5000);
       network.sendInteraction(inv.fromId, 'dance').catch(() => {});
@@ -1014,15 +1114,20 @@ async function start() {
       actions = [{ text: 'Hop off (F)', primary: true, run: () => stopRiding() }];
     } else if (pendingInvite) {
       key = 'inv:' + pendingInvite.kind + ':' + pendingInvite.fromId;
-      label = pendingInvite.kind === 'race'
-        ? pendingInvite.fromName + ' · Race to ' + pendingInvite.dest.name
-        : pendingInvite.fromName + ' is dancing!';
+      const inviteLabels = {
+        race: pendingInvite.fromName + ' · Race to ' + pendingInvite.dest?.name,
+        tag: pendingInvite.fromName + ' wants to play tag',
+        dance: pendingInvite.fromName + ' is dancing!'
+      };
+      const acceptLabels = { race: 'Accept race (F)', tag: 'Play tag (F)', dance: 'Join dance (F)' };
+      label = inviteLabels[pendingInvite.kind];
       actions = [
-        { text: pendingInvite.kind === 'race' ? 'Accept (F)' : 'Join Dance (F)', primary: true, run: acceptPendingInvite },
+        { text: acceptLabels[pendingInvite.kind], primary: true, run: acceptPendingInvite },
         {
           text: 'Decline',
           run: () => {
             if (pendingInvite?.kind === 'race') network.sendInteraction(pendingInvite.fromId, 'race-decline').catch(() => {});
+            if (pendingInvite?.kind === 'tag') network.sendInteraction(pendingInvite.fromId, 'tag-decline').catch(() => {});
             pendingInvite = null;
             updatePeerPrompt();
           }
@@ -1030,42 +1135,83 @@ async function start() {
       ];
     } else {
       const near = network.nearestPeer(player, 6.2);
-      if (near) {
-        const { peer } = near;
-        const canRide = player.mode === 'walk' && rideSeats.has(peer.pose?.mode);
-        key = 'near:' + peer.id + ':' + (canRide ? peer.pose.mode : 'foot');
-        label = 'Near ' + peer.name + ' · Press F';
+      if (!near || near.peer.id !== peerMenuFor) peerMenuFor = '';
+      if (near && !peerMenuFor) {
+        // Just a small hint until the player asks for the full menu.
+        key = 'chip:' + near.peer.id;
+        label = '';
+        actions = [{ text: 'Interact with ' + near.peer.name, primary: true, hint: 'F', run: () => { peerMenuFor = near.peer.id; updatePeerPrompt(); } }];
+      } else if (near) {
+        const { peer, pose } = near;
+        const canRide = player.mode === 'walk' && rideSeats.has(pose?.mode);
+        key = 'near:' + peer.id + ':' + (canRide ? pose.mode : 'foot') + ':' + (tag ? 'tag' : '');
+        label = peer.name;
         if (canRide) {
-          const rideText = peer.pose.mode === 'car' ? 'Hop in car (F)'
-            : peer.pose.mode === 'scooter' ? 'Sit behind scooty (F)' : 'Sit on cycle (F)';
-          actions.push({
-            text: rideText,
-            primary: true,
-            run: () => sendPeerAction(peer, 'ride')
-          });
+          const rideText = pose.mode === 'car' ? 'Hop in car (F)'
+            : pose.mode === 'scooter' ? 'Sit behind scooty (F)' : 'Sit on cycle (F)';
+          actions.push({ text: rideText, primary: true, run: () => sendPeerAction(peer, 'ride') });
         }
         actions.push(
-          { text: 'Wave', run: () => sendPeerAction(peer, 'wave') },
-          { text: 'High-five', primary: !canRide, run: () => sendPeerAction(peer, 'highfive') },
-          { text: 'Hug', run: () => sendPeerAction(peer, 'hug') },
-          { text: 'Dance', run: () => sendPeerAction(peer, 'dance') },
-          { text: 'Race', run: () => sendPeerAction(peer, 'race') }
+          { group: 'Greet', text: 'Wave', run: () => sendPeerAction(peer, 'wave') },
+          { group: 'Greet', text: 'High-five', primary: !canRide, run: () => sendPeerAction(peer, 'highfive') },
+          { group: 'Greet', text: 'Fist bump', run: () => sendPeerAction(peer, 'fistbump') },
+          { group: 'Greet', text: 'Hug', run: () => sendPeerAction(peer, 'hug') },
+          { group: 'Greet', text: 'Namaste', run: () => sendPeerAction(peer, 'namaste') },
+          { group: 'Hang out', text: 'Selfie', run: () => sendPeerAction(peer, 'selfie') },
+          { group: 'Hang out', text: 'Share chai', run: () => sendPeerAction(peer, 'chai') },
+          { group: 'Hang out', text: 'Dance', run: () => sendPeerAction(peer, 'dance') },
+          { group: 'Play', text: 'Race', run: () => sendPeerAction(peer, 'race') },
+          { group: 'Play', text: tag ? 'End tag' : 'Tag', run: () => sendPeerAction(peer, 'tag') }
         );
       }
     }
     box.hidden = !actions.length;
     if (!actions.length || key === lastPeerUi) return;
     lastPeerUi = key;
+    box.classList.toggle('compact', key.startsWith('chip:'));
     $('peer-label').textContent = label;
+    $('peer-label').hidden = !label;
     const host = $('peer-buttons');
     host.replaceChildren();
+    const rows = new Map();
     for (const action of actions) {
+      const group = action.group || '';
+      if (!rows.has(group)) {
+        const row = document.createElement('div');
+        row.className = 'peer-row';
+        if (group) {
+          const tagEl = document.createElement('span');
+          tagEl.className = 'peer-group';
+          tagEl.textContent = group;
+          row.append(tagEl);
+        }
+        rows.set(group, row);
+        host.append(row);
+      }
       const btn = document.createElement('button');
       btn.type = 'button';
       if (action.primary) btn.className = 'primary';
       btn.textContent = action.text;
-      btn.onclick = action.run;
-      host.append(btn);
+      if (action.hint) {
+        const kbd = document.createElement('kbd');
+        kbd.textContent = action.hint;
+        btn.prepend(kbd);
+      }
+      btn.onclick = () => {
+        action.run();
+        // Picking a move closes the menu again.
+        if (!action.hint && peerMenuFor) { peerMenuFor = ''; updatePeerPrompt(); }
+      };
+      rows.get(group).append(btn);
+    }
+    if (key.startsWith('near:')) {
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'peer-close';
+      close.setAttribute('aria-label', 'Close interactions');
+      close.innerHTML = vectorIcon('close');
+      close.onclick = () => { peerMenuFor = ''; updatePeerPrompt(); };
+      host.append(close);
     }
   }
 
@@ -1075,16 +1221,424 @@ async function start() {
     if (pendingInvite) { acceptPendingInvite(); return true; }
     const near = network.nearestPeer(player, 6.2);
     if (!near) return false;
-    const canRide = player.mode === 'walk' && rideSeats.has(near.peer.pose?.mode);
-    sendPeerAction(near.peer, canRide ? 'ride' : 'highfive');
+    peerMenuFor = peerMenuFor === near.peer.id ? '' : near.peer.id;
+    updatePeerPrompt();
     return true;
   }
 
+  function cameraHeading() {
+    return (world.chaseYaw ?? (player.mode === 'walk' ? view.walkYaw : player.yaw)) + (view.orbit || 0);
+  }
+
+  function peerBlips() {
+    const blips = [];
+    for (const state of network.peers.values()) {
+      const pose = network.poseOf(state);
+      if (!pose) continue;
+      blips.push({ id: state.peer.id, name: state.peer.name, pose, css: cssColor(state.color), it: tag?.it === state.peer.id });
+    }
+    return blips;
+  }
+
+  function mapState() {
+    return {
+      player, heading: cameraHeading(), speed: player.speed, target, route, stamps: save.stamps,
+      selected: mapSelection, peers: peerBlips(), rides: fleet.mapPins(), pings: [...pings.values()],
+      time: performance.now(), selfIt: !!tag && tag.it === network.session?.id
+    };
+  }
+
   function redrawMaps() {
-    const peers = [...network.peers.values()].map(state => state.peer);
-    const rides = fleet.mapPins();
-    map.render($('mini'), player, target, route, save.stamps, null, peers, rides);
-    if (panel.open && activePanel === 'map') map.render($('full-map'), player, target, route, save.stamps, selected, peers, rides);
+    const state = mapState();
+    map.render($('mini'), state);
+    if (panel.open && activePanel === 'map') {
+      map.render($('full-map'), state);
+      updateMapCard();
+    }
+  }
+
+  // ---- Full map: selection card, players list and actions ----
+
+  function selectionForPlace(place) {
+    if (place.trackId) return { kind: 'peer', id: place.trackId, name: place.name, x: place.x, z: place.z };
+    if (place.custom) return { kind: 'point', name: place.name, x: place.x, z: place.z };
+    return { kind: 'place', place, name: place.name, x: place.x, z: place.z };
+  }
+
+  function livePeer(id) {
+    const state = network.peers.get(id);
+    const pose = state && network.poseOf(state);
+    return pose ? { state, pose, name: state.peer.name } : null;
+  }
+
+  function placeFromSelection(sel) {
+    if (!sel) return null;
+    if (sel.kind === 'place') return sel.place;
+    let { x, z } = sel;
+    if (sel.kind === 'peer') {
+      const live = livePeer(sel.id);
+      if (!live) return null;
+      x = live.pose.x;
+      z = live.pose.z;
+    }
+    const [lng, lat] = unproject(x, z);
+    return {
+      id: sel.kind === 'peer' ? 'peer:' + sel.id : 'pin', custom: sel.kind !== 'peer', trackId: sel.kind === 'peer' ? sel.id : null,
+      name: sel.name, x, z, lng, lat,
+      description: sel.kind === 'peer' ? 'Following ' + sel.name + ' live. The route updates as they move.' : 'Custom waypoint set on the campus map.'
+    };
+  }
+
+  function selectOnMap(hit, fly = false) {
+    if (!hit) return;
+    if (hit.kind === 'peer') {
+      const live = livePeer(hit.id);
+      if (live) Object.assign(hit, { x: live.pose.x, z: live.pose.z, name: live.name });
+    }
+    mapSelection = hit;
+    $('destination').value = hit.kind === 'place' ? String(hit.place.id) : '';
+    if (fly) {
+      const ratio = map.full.width / Math.max(1, map.full.clientWidth);
+      map.flyTo(hit.x, hit.z, Math.max(map.view?.scale || 0, 2.4 * ratio));
+    }
+    updateMapCard();
+    map.requestDraw();
+  }
+
+  function updateMapCard() {
+    if (!panel.open || activePanel !== 'map') return;
+    const sel = mapSelection;
+    if (sel?.kind === 'peer') {
+      const live = livePeer(sel.id);
+      if (!live) mapSelection = null;
+      else Object.assign(sel, { x: live.pose.x, z: live.pose.z });
+    }
+    const current = mapSelection;
+    const kinds = {
+      place: current?.place?.landmark ? 'LANDMARK' + (current.place.zone ? ' · ' + current.place.zone.toUpperCase() : '') : 'CAMPUS LOCATION',
+      point: 'MAP MARKER', peer: 'PLAYER', ping: 'ROOM PING', self: 'YOU ARE HERE', outside: 'OUT OF BOUNDS'
+    };
+    $('map-card-kind').textContent = current ? kinds[current.kind] : 'CAMPUS MAP';
+    $('map-card-title').textContent = current ? current.name : 'Select a destination';
+    let meta = 'Drag to pan · scroll or pinch to zoom · click to select · double-click to set a waypoint · right-click or long-press to ping.';
+    if (current) {
+      const distance = Math.hypot(current.x - player.x, current.z - player.z);
+      const parts = [current.kind === 'self' ? 'Your position' : displayDistance(distance) + ' away'];
+      if (current.kind === 'peer') {
+        const live = livePeer(current.id);
+        const mode = live?.pose.mode;
+        if (mode) parts.push(mode === 'walk' ? 'on foot' : 'on a ' + (mode === 'scooter' ? 'scooty' : mode));
+        if (live?.state.rtt != null) parts.push(Math.round(live.state.rtt) + ' ms ping');
+        if (live?.pose.away) parts.push('away');
+      }
+      if (current.kind === 'ping' && current.from) parts.push('pinged by ' + current.from);
+      if (current.kind === 'place' && current.place.landmark) parts.push(save.stamps.has(current.place.id) ? 'stamp collected' : 'passport stamp');
+      if (waypoint?.trackId && current.kind === 'peer' && waypoint.trackId === current.id) parts.push('tracking');
+      meta = parts.join(' · ');
+    }
+    $('map-card-meta').textContent = meta;
+    const usable = current && current.kind !== 'self' && current.kind !== 'outside';
+    const waypointButton = $('waypoint'), travel = $('fast-travel'), pingButton = $('map-ping');
+    waypointButton.hidden = !usable;
+    travel.hidden = !usable;
+    waypointButton.disabled = travel.disabled = !!trial;
+    waypointButton.textContent = current?.kind === 'peer' ? 'Track player' : 'Set waypoint';
+    travel.textContent = current?.kind === 'peer' ? 'Go to player' : 'Fast travel';
+    pingButton.hidden = !usable;
+    pingButton.textContent = network.session ? 'Ping room' : 'Drop pin';
+    $('clear-waypoint').hidden = (!waypoint && !rideTarget) || !!trial;
+    if (performance.now() - lastMembers > 900) renderMapPlayers();
+  }
+
+  function setWaypointFromSelection() {
+    if (trial) { say('End the time trial to set a new waypoint.'); return; }
+    const place = placeFromSelection(mapSelection);
+    if (!place) return;
+    rideTarget = null;
+    waypoint = place;
+    selectTarget();
+    say(place.trackId ? 'Tracking ' + place.name : 'Waypoint set · ' + place.name);
+    map.requestDraw();
+  }
+
+  function travelToSelection() {
+    if (trial) { say('End the time trial to fast travel.'); return; }
+    const place = placeFromSelection(mapSelection);
+    if (!place) return;
+    if (riding) stopRiding();
+    if (!place.trackId) waypoint = null;
+    rideTarget = null;
+    panel.close();
+    jumpTo(place);
+    selectTarget();
+  }
+
+  // Players list beside the full map: click a name to find that player.
+  function renderMapPlayers(force = false) {
+    lastMembers = performance.now();
+    const host = $('map-player-list');
+    const box = $('map-players');
+    const states = [...network.peers.values()];
+    box.hidden = !network.session;
+    if (!network.session) return;
+    const key = states.map(state => state.peer.id + state.peer.name).join('|');
+    if (force || key !== mapPeerKey) {
+      mapPeerKey = key;
+      host.replaceChildren();
+      const me = document.createElement('li');
+      me.innerHTML = '<button type="button"><i style="background:#fff4b2"></i><b></b><small></small></button>';
+      me.querySelector('b').textContent = network.session.name + ' (you)';
+      me.querySelector('button').onclick = () => selectOnMap({ kind: 'self', name: 'You', x: player.x, z: player.z }, true);
+      host.append(me);
+      for (const state of states) {
+        const item = document.createElement('li');
+        item.dataset.id = state.peer.id;
+        item.innerHTML = '<button type="button"><i></i><b></b><small></small></button>';
+        item.querySelector('i').style.background = cssColor(state.color);
+        item.querySelector('b').textContent = state.peer.name;
+        item.querySelector('button').onclick = () => selectOnMap({ kind: 'peer', id: state.peer.id, name: state.peer.name, x: 0, z: 0 }, true);
+        host.append(item);
+      }
+      if (!states.length) {
+        const empty = document.createElement('li');
+        empty.className = 'empty';
+        empty.textContent = 'Share the invite link to bring friends here.';
+        host.append(empty);
+      }
+    }
+    for (const item of host.querySelectorAll('li[data-id]')) {
+      const live = livePeer(item.dataset.id);
+      item.querySelector('small').textContent = live ? displayDistance(Math.hypot(live.pose.x - player.x, live.pose.z - player.z)) +
+        (tag?.it === item.dataset.id ? ' · IT' : live.pose.away ? ' · away' : '') : '';
+    }
+  }
+
+  // ---- Pings shared with the room ----
+
+  function makeBeacon(css) {
+    const group = new T3.Group();
+    const color = new T3.Color(css);
+    const column = new T3.Mesh(new T3.CylinderGeometry(.32, .32, 70, 12, 1, true),
+      new T3.MeshBasicMaterial({ color, transparent: true, opacity: .3, depthWrite: false, side: T3.DoubleSide, fog: false }));
+    column.position.y = 35;
+    const ring = new T3.Mesh(new T3.RingGeometry(1.35, 1.75, 40),
+      new T3.MeshBasicMaterial({ color, transparent: true, opacity: .85, depthWrite: false, side: T3.DoubleSide, fog: false }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = .22;
+    group.add(column, ring);
+    group.userData = { column, ring };
+    return group;
+  }
+
+  function removePing(id) {
+    const ping = pings.get(id);
+    if (!ping) return;
+    ping.beacon.removeFromParent();
+    ping.beacon.traverse(node => { node.geometry?.dispose(); node.material?.dispose(); });
+    ping.labelEl.remove();
+    pings.delete(id);
+  }
+
+  function addPing(ping) {
+    for (const [id, other] of pings) if (other.fromId === ping.fromId) removePing(id);
+    ping.expires = performance.now() + 90_000;
+    ping.beacon = makeBeacon(ping.css);
+    ping.beacon.position.set(ping.x, 0, ping.z);
+    world.scene.add(ping.beacon);
+    ping.labelEl = document.createElement('div');
+    ping.labelEl.className = 'ping-label';
+    ping.labelEl.style.setProperty('--ping', ping.css);
+    ping.labelEl.innerHTML = '<span></span><b></b><small></small>';
+    ping.labelEl.querySelector('b').textContent = ping.fromName + ' · ' + ping.name;
+    ping.labelEl.hidden = true;
+    $('game').append(ping.labelEl);
+    pings.set(ping.id, ping);
+    redrawMaps();
+  }
+
+  function sendPing(sel) {
+    if (!sel || sel.kind === 'outside' || sel.kind === 'self') return;
+    if (!network.session) {
+      addPing({ id: 'local', x: sel.x, z: sel.z, name: sel.name, fromName: 'You', fromId: 'self', css: '#ffcb55' });
+      say('Pin dropped. Join a room to share pings with friends.');
+      return;
+    }
+    const name = sel.name.replace(/,/g, ' ').slice(0, 30);
+    network.sendInteraction('all', 'ping', sel.x.toFixed(1) + ',' + sel.z.toFixed(1) + ',' + name).catch(() => say('Unable to send the ping.'));
+  }
+
+  function updatePings(time) {
+    for (const [id, ping] of pings) {
+      if (time > ping.expires) { removePing(id); continue; }
+      const pulse = .5 + .5 * Math.sin(time / 260);
+      ping.beacon.userData.ring.scale.setScalar(1 + pulse * .35);
+      ping.beacon.userData.column.material.opacity = .18 + pulse * .16;
+      const distance = Math.hypot(ping.x - player.x, ping.z - player.z);
+      const screen = distance > 6 && distance < 700 && !panel.open ? world.screenPosition(ping.x, 7, ping.z) : null;
+      ping.labelEl.hidden = !screen;
+      if (screen) {
+        ping.labelEl.style.left = screen[0] + 'px';
+        ping.labelEl.style.top = screen[1] + 'px';
+        ping.labelEl.lastElementChild.textContent = displayDistance(distance);
+      }
+    }
+  }
+
+  // ---- Game of tag ----
+
+  function syncTagBadges() {
+    for (const id of network.peers.keys()) network.setBadge(id, tag && tag.it === id ? 'IT' : '');
+  }
+
+  function startTag(opponentId, opponentName, itId) {
+    const now = performance.now();
+    tag = { opponentId, opponentName, it: itId, graceUntil: now + 3000, endsAt: now + TAG_SECONDS * 1000 };
+    pendingInvite = null;
+    syncTagBadges();
+    const mine = itId === network.session?.id;
+    say(mine ? 'Tag! You\'re IT. Catch ' + opponentName + '!' : 'Tag! ' + opponentName + ' is IT. Run!');
+    addChatLine('', 'Game of tag with ' + opponentName + ' · 2 minutes on the clock.', true);
+    audio.chime();
+  }
+
+  function endTag(reason = '') {
+    if (!tag) return;
+    const loser = tag.it === network.session?.id;
+    const text = reason || (loser ? 'Time! You were IT. ' + tag.opponentName + ' wins.' : 'Time! ' + tag.opponentName + ' was IT. You win!');
+    if (!reason && !loser && player.mode === 'walk' && !riding) triggerEmote('cheer', 2600);
+    tag = null;
+    syncTagBadges();
+    say(text);
+    addChatLine('', text, true);
+    refreshObjective();
+  }
+
+  function updateTag(now) {
+    if (!tag) return;
+    const me = network.session?.id;
+    const live = livePeer(tag.opponentId);
+    if (!me || !live) { endTag(tag.opponentName + ' left the game of tag.'); return; }
+    if (now >= tag.endsAt) { endTag(); return; }
+    const distance = Math.hypot(live.pose.x - player.x, live.pose.z - player.z);
+    if (tag.it === me && now > tag.graceUntil && !riding && distance < 1.9) {
+      tag.graceUntil = now + 3000;
+      network.sendInteraction(tag.opponentId, 'tag-it').catch(() => {});
+    }
+    $('mission').classList.remove('compact');
+    const left = Math.max(0, (tag.endsAt - now) / 1000);
+    UI.kicker.textContent = 'GAME OF TAG · ' + Math.floor(left / 60) + ':' + String(Math.floor(left % 60)).padStart(2, '0');
+    UI.title.textContent = tag.it === me ? 'You\'re IT. Catch ' + tag.opponentName : 'Run from ' + tag.opponentName + '!';
+    UI.detail.textContent = (tag.it === me ? 'Get within arm\'s reach to tag them.' : 'Keep your distance until the clock runs out.') +
+      (now < tag.graceUntil ? ' No tag-backs for a moment.' : '');
+    UI.distance.textContent = displayDistance(distance);
+  }
+
+  // ---- Selfies and paired moves ----
+
+  function startSelfie(faceYaw = null) {
+    if (player.mode !== 'walk' || riding) { say('Step out on foot to take a selfie.'); return false; }
+    const now = performance.now();
+    const yaw = faceYaw ?? view.walkYaw;
+    view.walkYaw = yaw;
+    player.walkDirection = player.yaw = yaw;
+    // Swing the camera round to the front, like holding the phone out.
+    view.targetOrbit = Math.PI;
+    view.targetPitch = -.04;
+    view.lastLook = now;
+    triggerEmote('selfie', 3900);
+    selfie = { shootAt: now + 1500, restoreAt: now + 3700, captured: false };
+    return true;
+  }
+
+  function captureSelfie() {
+    const flash = $('flash');
+    flash.classList.remove('go');
+    void flash.offsetWidth;
+    flash.classList.add('go');
+    audio.chime();
+    let url = '';
+    try { url = canvas.toDataURL('image/jpeg', .9); } catch { url = ''; }
+    if (!url || url.length < 2000) return;
+    $('photo-img').src = url;
+    $('photo-save').href = url;
+    $('photo-save').download = 'iitj-campus-selfie-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.jpg';
+    $('photo-card').hidden = false;
+    clearTimeout(captureSelfie.timer);
+    captureSelfie.timer = setTimeout(() => { $('photo-card').hidden = true; }, 9000);
+  }
+
+  // Walk a short way to meet a partner so paired moves line up instead of happening at a distance.
+  function approach(x, z, faceX, faceZ) {
+    if (player.mode !== 'walk' || riding) return;
+    if (Math.hypot(x - player.x, z - player.z) < .12) {
+      player.walkDirection = player.yaw = heading(faceX - player.x, faceZ - player.z);
+      return;
+    }
+    pairMove = { x, z, faceX, faceZ, until: performance.now() + 1100 };
+  }
+
+  function approachPartner(pose, ideal) {
+    const dx = player.x - pose.x, dz = player.z - pose.z;
+    const distance = Math.hypot(dx, dz) || 1;
+    if (distance > 5.5) return;
+    approach(pose.x + dx / distance * ideal, pose.z + dz / distance * ideal, pose.x, pose.z);
+  }
+
+  function stepPairMove(dt, time, inputActive) {
+    if (!pairMove) return;
+    const dx = pairMove.x - player.x, dz = pairMove.z - player.z;
+    const distance = Math.hypot(dx, dz);
+    const face = () => { player.walkDirection = player.yaw = heading(pairMove.faceX - player.x, pairMove.faceZ - player.z); };
+    if (inputActive || player.mode !== 'walk' || time > pairMove.until || distance < .05) {
+      if (!inputActive && player.mode === 'walk') face();
+      pairMove = null;
+      return;
+    }
+    const step = Math.min(distance, 2.7 * dt);
+    const nx = player.x + dx / distance * step, nz = player.z + dz / distance * step;
+    if (campus.blocked(nx, nz, .32, player.elevation) || player.obstacleAt?.(nx, nz, .32)) { face(); pairMove = null; return; }
+    player.x = nx;
+    player.z = nz;
+    player.stride += dt * 7;
+    face();
+  }
+
+  function renderMembers(force = false) {
+    lastMembers = performance.now();
+    const members = $('room-members');
+    if (!network.session) return;
+    if (force || members.dataset.key !== [...network.peers.keys()].join('|')) {
+      members.dataset.key = [...network.peers.keys()].join('|');
+      members.replaceChildren();
+      const self = document.createElement('li');
+      self.innerHTML = '<i style="background:#fff4b2"></i><b></b><small>you</small>';
+      self.querySelector('b').textContent = network.session.name;
+      members.append(self);
+      for (const state of network.peers.values()) {
+        const item = document.createElement('li');
+        item.dataset.id = state.peer.id;
+        item.innerHTML = '<i></i><b></b><small></small><span class="member-actions"><button type="button" class="pill" data-act="find">Find</button><button type="button" class="pill" data-act="go">Go to</button></span>';
+        item.querySelector('i').style.background = cssColor(state.color);
+        item.querySelector('b').textContent = state.peer.name;
+        item.querySelector('[data-act="find"]').onclick = () => {
+          openPanel('map');
+          selectOnMap({ kind: 'peer', id: state.peer.id, name: state.peer.name, x: 0, z: 0 }, true);
+        };
+        item.querySelector('[data-act="go"]').onclick = () => {
+          mapSelection = { kind: 'peer', id: state.peer.id, name: state.peer.name, x: 0, z: 0 };
+          travelToSelection();
+        };
+        members.append(item);
+      }
+    }
+    for (const item of members.querySelectorAll('li[data-id]')) {
+      const live = livePeer(item.dataset.id);
+      const parts = [];
+      if (live) parts.push(displayDistance(Math.hypot(live.pose.x - player.x, live.pose.z - player.z)));
+      if (live?.state.rtt != null) parts.push(Math.round(live.state.rtt) + ' ms');
+      if (live?.pose.away) parts.push('away');
+      item.querySelector('small').textContent = parts.join(' · ') || 'connecting…';
+    }
   }
 
   function inputState() {
@@ -1241,6 +1795,7 @@ async function start() {
       view.zoom += (view.targetZoom - view.zoom) * (forceCamera ? 1 : 1 - Math.exp(-dt * 12));
       input.walkHeading = view.walkYaw + view.orbit;
       input.steerSensitivity = look.steering;
+      if (pairMove && !riding) stepPairMove(dt, time, !!(motionInput || steerInput));
       if (!riding) {
         const steps = Math.max(1, Math.ceil(dt / .023));
         for (let step = 0; step < steps; step++) player.update(dt / steps, input, campus);
@@ -1257,16 +1812,50 @@ async function start() {
       wildlife.update(dt, player, time / 1000);
       world.draw(player, view, time / 1000, dt, forceCamera);
       forceCamera = false;
+      // Read the frame straight after rendering, while the drawing buffer still holds it.
+      if (selfie && !selfie.captured && time >= selfie.shootAt) {
+        selfie.captured = true;
+        captureSelfie();
+      }
       updateMarker();
     }
+    if (selfie && time >= selfie.restoreAt) {
+      selfie = null;
+      view.targetOrbit = 0;
+      view.targetPitch = 0;
+    }
+    updatePings(time);
     if (paused && !document.hidden) network.tick(time, dt, player, riding ? { hostId: riding.hostId, seat: riding.seat } : null);
-    if (time - lastMap > 110) {
-      lastMap = time;
-      redrawMaps();
+    // The radar redraws at ~30 fps so it turns smoothly with the camera; the open full map at ~16 fps.
+    if (time - lastMini > 33) {
+      lastMini = time;
+      const state = mapState();
+      map.render($('mini'), state);
+      if (panel.open && activePanel === 'map' && time - lastFull > 60) {
+        lastFull = time;
+        map.stepAnimation(time);
+        map.render($('full-map'), state);
+        if (time - lastMap > 300) { lastMap = time; updateMapCard(); }
+      }
+    }
+    if (waypoint?.trackId && time - lastTrack > 1000) {
+      lastTrack = time;
+      const live = livePeer(waypoint.trackId);
+      if (!live) {
+        say(waypoint.name + ' left the room. Tracking stopped.');
+        waypoint = null;
+        selectTarget();
+      } else if (Math.hypot(live.pose.x - waypoint.x, live.pose.z - waypoint.z) > 6) {
+        const [lng, lat] = unproject(live.pose.x, live.pose.z);
+        waypoint = { ...waypoint, x: live.pose.x, z: live.pose.z, lng, lat };
+        selectTarget();
+      }
     }
     if (time - lastReadout > 105) {
       lastReadout = time;
       readout();
+      updateTag(time);
+      if (panel.open && activePanel === 'online' && time - lastMembers > 1000) renderMembers();
       updatePeerPrompt();
       audio.update(player.speed, player.mode, paused);
     }
@@ -1285,33 +1874,40 @@ async function start() {
     other.append(new Option(place.name, place.id));
   }
   $('destination').append(other);
-  $('destination').onchange = event => { selected = byId.get(event.target.value); redrawMaps(); };
-  $('full-map').onclick = event => {
-    const point = map.fromClick(event);
-    const picked = list.reduce((best, place) => {
-      const distance = Math.hypot(point.x - place.x, point.z - place.z);
-      return distance < best.distance ? { place, distance } : best;
-    }, { distance: Infinity });
-    selected = picked.place;
-    $('destination').value = String(selected.id);
-    redrawMaps();
+  $('destination').onchange = event => {
+    const place = byId.get(event.target.value);
+    if (place) selectOnMap({ kind: 'place', place, name: place.name, x: place.x, z: place.z }, true);
   };
-  $('waypoint').onclick = () => {
-    if (!selected || trial) return;
-    rideTarget = null;
-    waypoint = selected;
-    panel.close();
-    selectTarget();
-  };
-  $('fast-travel').onclick = () => {
-    if (!selected || trial) return;
-    const place = selected;
-    waypoint = null;
-    rideTarget = null;
-    panel.close();
-    jumpTo(place);
-    selectTarget();
-  };
+  map.provider = () => (panel.open && activePanel === 'map' ? mapState() : null);
+  map.attach({
+    onSelect: hit => selectOnMap(hit),
+    onActivate: hit => {
+      selectOnMap(hit);
+      if (hit && hit.kind !== 'self' && hit.kind !== 'outside') setWaypointFromSelection();
+    },
+    onPing: hit => {
+      if (!hit || hit.kind === 'outside' || hit.kind === 'self') return;
+      selectOnMap(hit);
+      sendPing(hit);
+    },
+    onHover: (hit, clientX, clientY) => {
+      const tip = $('map-tip');
+      tip.hidden = !hit;
+      if (!hit) return;
+      const rect = $('map-wrap').getBoundingClientRect();
+      tip.textContent = hit.name + (hit.kind === 'self' ? '' : ' · ' + displayDistance(Math.hypot(hit.x - player.x, hit.z - player.z)));
+      tip.style.left = clientX - rect.left + 'px';
+      tip.style.top = clientY - rect.top + 'px';
+    }
+  });
+  $('map-zoom-in').onclick = () => map.zoomBy(1.7, undefined, undefined, true);
+  $('map-zoom-out').onclick = () => map.zoomBy(1 / 1.7, undefined, undefined, true);
+  $('map-center').onclick = () => map.flyTo(player.x, player.z);
+  $('map-fit').onclick = () => map.fitAll();
+  $('map-ping').onclick = () => sendPing(mapSelection);
+  $('waypoint').onclick = setWaypointFromSelection;
+  $('fast-travel').onclick = travelToSelection;
+  $('photo-close').onclick = () => { $('photo-card').hidden = true; };
 
   for (const id of ['open-map', 'mini-open']) $(id).onclick = () => openPanel('map');
   $('help').onclick = () => openPanel('help');
@@ -1327,8 +1923,9 @@ async function start() {
   $('clear-waypoint').onclick = () => {
     waypoint = null;
     rideTarget = null;
-    panel.close();
     selectTarget();
+    updateMapCard();
+    say('Waypoint cleared');
   };
   $('join-room').onsubmit = async event => {
     event.preventDefault();
@@ -1365,6 +1962,15 @@ async function start() {
   $('circuit').onclick = () => openPanel('circuit');
   $('stop-circuit').onclick = cancelCourse;
   $('close-panel').onclick = () => panel.close();
+  const moreMenu = $('more-menu');
+  const setMore = open => {
+    moreMenu.hidden = !open;
+    $('more').setAttribute('aria-expanded', String(open));
+  };
+  $('more').onclick = event => { event.stopPropagation(); setMore(moreMenu.hidden); };
+  moreMenu.addEventListener('click', event => { if (event.target.closest('button') && event.target.closest('#sound') === null) setMore(false); });
+  document.addEventListener('pointerdown', event => { if (!moreMenu.hidden && !event.target.closest('.more-wrap')) setMore(false); });
+  setTimeout(() => document.querySelector('.key-help')?.classList.add('faded'), 25_000);
   $('camera').onclick = camera;
   $('light').onclick = changeLight;
   $('recover').onclick = recover;
@@ -1379,7 +1985,7 @@ async function start() {
     btn.onclick = () => { activeStoreCategory = btn.dataset.cat; renderStorePanel(); };
   }
   for (const btn of document.querySelectorAll('#emote-bar [data-emote]')) {
-    btn.onclick = () => triggerEmote(btn.dataset.emote);
+    btn.onclick = () => (btn.dataset.emote === 'selfie' ? startSelfie() : triggerEmote(btn.dataset.emote));
   }
   $('chat-form').onsubmit = async event => {
     event.preventDefault();
@@ -1389,6 +1995,8 @@ async function start() {
     input.value = '';
     await network.sendChat(text).catch(() => say('Unable to send chat right now.'));
     input.blur();
+    toggleChat(false);
+    peekChat();
   };
   for (const btn of document.querySelectorAll('#chat-quick [data-quick]')) {
     btn.onclick = () => network.sendChat(btn.dataset.quick).catch(() => {});
@@ -1532,7 +2140,7 @@ async function start() {
       const enabled = await audio.toggle();
       $('sound').setAttribute('aria-pressed', String(enabled));
       $('sound').setAttribute('aria-label', enabled ? 'Mute game audio' : 'Enable game audio');
-      $('sound').innerHTML = vectorIcon(enabled ? 'sound' : 'mute');
+      $('sound').innerHTML = vectorIcon(enabled ? 'sound' : 'mute') + '<span>' + (enabled ? 'Sound on' : 'Sound off') + '</span>';
     } catch { say('Game audio is unavailable in this browser.'); }
   };
   $('ride-action').onclick = () => interactWithVehicle();
@@ -1707,6 +2315,25 @@ async function start() {
       event.preventDefault();
       return;
     }
+    if (panel.open && activePanel === 'map' && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) {
+      const pan = 110 * map.full.width / Math.max(1, map.full.clientWidth);
+      const onButton = event.target instanceof HTMLButtonElement;
+      const zoomIn = () => map.zoomBy(1.6, undefined, undefined, true);
+      const zoomOut = () => map.zoomBy(1 / 1.6, undefined, undefined, true);
+      const mapKeys = {
+        Equal: zoomIn, NumpadAdd: zoomIn, Minus: zoomOut, NumpadSubtract: zoomOut, KeyE: zoomIn, KeyQ: zoomOut,
+        ArrowUp: () => map.panBy(0, pan), KeyW: () => map.panBy(0, pan), ArrowDown: () => map.panBy(0, -pan), KeyS: () => map.panBy(0, -pan),
+        ArrowLeft: () => map.panBy(pan, 0), KeyA: () => map.panBy(pan, 0), ArrowRight: () => map.panBy(-pan, 0), KeyD: () => map.panBy(-pan, 0),
+        KeyC: () => map.flyTo(player.x, player.z), KeyF: () => map.fitAll(), KeyM: () => panel.close(),
+        KeyP: () => sendPing(mapSelection), KeyX: () => $('clear-waypoint').hidden || $('clear-waypoint').click(),
+        Enter: () => { if (!onButton) setWaypointFromSelection(); }
+      };
+      if (mapKeys[code] && !(onButton && (code === 'Enter' || code === 'Space'))) {
+        mapKeys[code]();
+        event.preventDefault();
+        return;
+      }
+    }
     if (panel.open || creatorOpen) return;
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement ||
       event.target instanceof HTMLSelectElement) {
@@ -1735,7 +2362,10 @@ async function start() {
       Slash: () => { if (network.session) { toggleChat(true); $('chat-input').focus(); } },
       KeyF: () => { if (!triggerPrimaryPeerAction()) say('Walk closer to another player to interact.'); },
       KeyC: camera, KeyT: changeLight, KeyR: recover,
-      Escape: () => { if (performance.now() - lookReleasedAt > 250) resetLook(false); },
+      Escape: () => {
+        if (peerMenuFor) { peerMenuFor = ''; updatePeerPrompt(); return; }
+        if (performance.now() - lookReleasedAt > 250) resetLook(false);
+      },
       KeyV: () => resetLook(false)
     };
     if (actions[code]) { actions[code](); event.preventDefault(); }
@@ -1745,7 +2375,12 @@ async function start() {
   window.addEventListener('pagehide', () => { persist(); network.leave(false); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { resetInput(); persist(); } });
   window.addEventListener('resize', () => { world.resize(); redrawMaps(); });
-  panel.addEventListener('close', () => { activePanel = ''; resetInput(); });
+  panel.addEventListener('close', () => {
+    activePanel = '';
+    panel.classList.remove('wide');
+    $('map-tip').hidden = true;
+    resetInput();
+  });
   panel.addEventListener('click', event => {
     if (event.target !== panel) return;
     const rect = panel.getBoundingClientRect();

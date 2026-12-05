@@ -229,3 +229,101 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 @media(max-width:352px){.hud{inset-inline:6px;gap:4px}.mode-list button{min-width:39px;font-size:.65rem}.speed{width:59px}.minimap{width:57px}}
 @media(max-height:440px) and (pointer:coarse){.mission p,.mission-actions{display:none}.touch-controls{bottom:70px}.minimap{height:53px}.toast{bottom:120px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:0s!important}}
+/* Multiplayer peer actions, grouped */
+.peer-buttons{display:grid;gap:5px;justify-items:center}
+.peer-row{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:5px}
+.peer-group{font:650 .6rem var(--mono);letter-spacing:.1em;text-transform:uppercase;color:#9fc4bd;margin-right:2px}
+/* Room members with live distance and ping */
+.room-members{display:grid;gap:6px}
+.room-members li{display:flex;align-items:center;gap:9px;padding:7px 9px}
+.room-members li i,.map-players i{width:10px;height:10px;border-radius:50%;flex:none;box-shadow:0 0 0 2px #0f1d24}
+.room-members li b{font-weight:700}
+.room-members li small{color:#a9c4c9;font:550 .72rem var(--mono)}
+.member-actions{margin-left:auto;display:flex;gap:5px}
+.member-actions .pill{padding:4px 9px;font-size:.72rem}
+/* Full campus map */
+.panel.wide{width:min(1240px,calc(100% - 26px))}
+.map-body{padding-top:12px}
+.panel.wide #full-map{height:clamp(260px,calc(100dvh - 250px),760px)}
+#full-map{cursor:crosshair;touch-action:none;user-select:none}
+#full-map.dragging{cursor:grabbing!important}
+.map-zoom{position:absolute;right:8px;top:40px;display:grid;gap:5px}
+.map-zoom button{width:34px;height:34px;border-radius:8px;background:#0f2633e8;border:1px solid var(--line);color:#f3eedb;font:700 1.15rem/1 Inter,sans-serif;display:grid;place-items:center}
+.map-zoom button:hover{background:var(--yellow);color:var(--yellow-text)}
+.map-zoom svg{width:17px;height:17px}
+.map-tip{position:absolute;transform:translate(14px,-50%);pointer-events:none;background:#0f2633f2;border:1px solid #ffce6990;color:#fff3c4;font-size:.76rem;font-weight:650;padding:5px 9px;border-radius:7px;white-space:nowrap;z-index:2}
+.map-players{position:absolute;left:10px;top:10px;border-radius:11px;padding:9px;max-height:calc(100% - 20px);overflow:auto;width:190px;background:#0f2633e6}
+.map-players ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:3px}
+.map-players button{width:100%;display:flex;align-items:center;gap:8px;padding:6px 7px;border-radius:7px;text-align:left;font-size:.8rem}
+.map-players button:hover{background:#ffffff14}
+.map-players b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650}
+.map-players small{font:550 .68rem var(--mono);color:#a9c4c9}
+.map-players .empty{font-size:.74rem;color:#a9c4c9;padding:4px 6px;line-height:1.4}
+.map-card{position:absolute;right:10px;bottom:10px;width:min(330px,calc(100% - 20px));border-radius:12px;padding:12px 13px;background:#0f2633ee}
+.map-card h3{margin:4px 0 4px;font-size:1.08rem;letter-spacing:-.02em;line-height:1.2}
+.map-card p#map-card-meta{margin:0;color:#c3d6da;font-size:.8rem;line-height:1.45}
+.map-card-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.map-card-actions button{min-height:34px;padding:7px 10px;font-size:.78rem}
+.map-card-actions button:empty{display:none}
+.map-foot{display:flex;gap:14px;align-items:end;margin-top:10px;flex-wrap:wrap}
+.map-foot .select-wrap{flex:0 1 320px}
+.map-foot .ride-legend{margin:0 0 8px;flex-wrap:wrap}
+.ride-legend .lg-you::before{background:#fff4b2;clip-path:polygon(50% 0,100% 100%,50% 75%,0 100%);border-radius:0;width:9px;height:9px}
+.ride-legend .lg-peer::before{background:#ff8f6b;clip-path:polygon(50% 0,100% 100%,50% 75%,0 100%);border-radius:0;width:9px;height:9px}
+.ride-legend .lg-pin::before{background:var(--yellow);border-radius:50% 50% 50% 0;transform:rotate(-45deg)}
+.ride-legend .lg-ping::before{background:var(--mint);transform:rotate(45deg)}
+.ride-legend span:nth-child(5)::before{background:var(--blue)}
+.ride-legend span:nth-child(6)::before{background:#ffad8a}
+.ride-legend span:nth-child(7)::before{background:var(--yellow)}
+@media(max-width:760px){.map-players{display:none}.panel.wide #full-map{height:58dvh}.map-card{left:8px;right:8px;bottom:8px;width:auto;padding:9px 10px}.map-card p#map-card-meta{font-size:.74rem}.map-foot .ride-legend{display:none}}
+/* Room pings in the 3D view */
+.ping-label{position:absolute;z-index:2;transform:translate(-50%,-100%);display:flex;align-items:center;gap:7px;pointer-events:none;white-space:nowrap;background:#182b38f0;color:#f4fbf8;border:1px solid var(--ping);border-radius:8px;padding:6px 10px;font-size:.74rem;box-shadow:0 3px 10px #1a1c1a44}
+.ping-label span{width:8px;height:8px;transform:rotate(45deg);background:var(--ping);box-shadow:0 0 10px var(--ping)}
+.ping-label small{font:600 .68rem var(--mono);color:#c9dde0}
+/* Selfie flash and photo */
+.flash{position:absolute;inset:0;z-index:6;background:#fff;opacity:0;pointer-events:none}
+.flash.go{animation:camflash .55s ease-out}
+@keyframes camflash{0%{opacity:.92}100%{opacity:0}}
+.photo-card{position:absolute;z-index:5;left:25px;bottom:150px;margin:0;width:min(270px,calc(100% - 50px));border-radius:12px;padding:8px;animation:photoin .4s cubic-bezier(.2,.9,.3,1.25);transform-origin:left bottom}
+.photo-card img{display:block;width:100%;border-radius:7px;aspect-ratio:16/10;object-fit:cover;background:#0f2633}
+.photo-card figcaption{display:flex;align-items:center;gap:6px;margin-top:7px;font-size:.78rem;font-weight:650}
+.photo-card figcaption span{flex:1}
+.photo-card .action{min-height:32px;padding:6px 10px;font-size:.75rem;text-decoration:none}
+.photo-card .tool{min-width:32px;min-height:32px;padding:4px}
+@keyframes photoin{from{opacity:0;transform:rotate(-6deg) scale(.7)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.flash.go,.photo-card{animation:none}}
+/* ---- Cleaner HUD ---- */
+/* Objective card shrinks to a slim title bar during free roam. */
+.mission{transition:width .25s ease,padding .25s ease}
+.mission.compact{width:auto;max-width:280px;padding:9px 11px}
+.mission.compact p,.mission.compact .mission-foot,.mission.compact .progress-line{display:none}
+.mission.compact .mission-icon{width:28px;height:28px}
+.mission.compact .mission-icon svg{width:15px;height:15px}
+.mission.compact h2{font-size:.98rem}
+.mission.compact .mission-actions{margin-top:8px}
+.mission.compact .text-button{padding:5px 8px;font-size:.72rem}
+/* Toolbar overflow menu */
+.more-wrap{position:relative}
+.more-menu{position:absolute;right:0;top:calc(100% + 8px);z-index:6;display:grid;gap:2px;padding:5px;border-radius:11px;min-width:190px;background:#0e2736f5}
+.more-menu button{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:7px;font-size:.84rem;font-weight:600;color:#efeee5;text-align:left}
+.more-menu button span{flex:1}
+.more-menu button:hover{background:#ece9cd19;color:var(--yellow)}
+.more-menu svg{width:17px;height:17px}
+/* Player interactions: a small chip until F opens the menu */
+.peer-action{position:relative}
+.peer-action.compact{padding:4px;border-radius:999px;width:max-content;background:#0e2736d9}
+.peer-action.compact .peer-buttons button{border-radius:999px;padding:5px 12px 5px 5px;display:inline-flex;align-items:center;gap:7px;font-size:.78rem}
+.peer-action kbd{background:#0f2622;color:var(--mint);border-color:#0f262255;padding:.25em .45em}
+.peer-close{position:absolute;top:5px;right:6px;padding:3px!important;border:0!important;background:none!important;color:#a9c4c9}
+.peer-close svg{width:15px;height:15px}
+.peer-close:hover{color:#fff}
+/* Chat peeks in briefly, without its controls, then fades */
+.chat-dock.peek{background:transparent;border-color:transparent;box-shadow:none;pointer-events:none;animation:peekfade 6.5s ease forwards}
+.chat-dock.peek .chat-quick,.chat-dock.peek .chat-form{display:none}
+.chat-dock.peek .chat-line:not(:nth-last-child(-n+3)){display:none}
+.chat-dock.peek .chat-log{max-height:none;overflow:hidden;text-shadow:0 1px 4px #0b1a22,0 0 2px #0b1a22}
+@keyframes peekfade{0%,80%{opacity:1}100%{opacity:0}}
+/* Key hints fade once players have had time to read them */
+.key-help{transition:opacity .8s ease}
+.key-help.faded{opacity:0;pointer-events:none}
+@media (prefers-reduced-motion:reduce){.chat-dock.peek{animation:none}}

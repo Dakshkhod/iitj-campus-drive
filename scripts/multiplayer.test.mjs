@@ -3,7 +3,10 @@ import { once } from 'node:events';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMultiplayer } from './multiplayer.mjs';
-import { decodePackets, encodeConnect, encodePublish, encodeSubscribe, parsePublishBody } from '../dist/js/relay.js';
+import {
+  connectRoomRelay, decodePackets, encodeConnect, encodePublish, encodeSubscribe, parsePublishBody, RecentIds
+} from '../dist/js/relay.js';
+import { PoseTrack, peerColor } from '../dist/js/multiplayer.js';
 
 test('exchanges live poses across two clients, keeps rooms separate, and announces departures', async () => {
   const network = createMultiplayer(() => 'http://192.168.1.23:4173');
@@ -88,6 +91,16 @@ test('exchanges live poses across two clients, keeps rooms separate, and announc
     const hiAtB = await fromB(evt => evt.kind === 'highfive' && evt.fromId === a.id, 'interaction');
     assert.equal(hiAtB.targetId, b.id);
 
+    // Timing fields pass through so clients can interpolate; a pose that changes is broadcast promptly.
+    const timed = { ...walking, x: 30, vx: 1.2, vz: -.4, steer: 0, seq: 41, t: 123456, y: .5 };
+    assert.equal((await post('pose', { session: a.session, pose: timed })).status, 204);
+    const timedView = await fromB(players => players.find(player => player.id === a.id)?.pose?.seq === 41);
+    assert.deepEqual(timedView.find(player => player.id === a.id).pose, timed);
+    assert.equal((await post('pose', { session: a.session, pose: { ...timed, seq: 'x' } })).status, 400);
+    assert.equal((await post('interact', { session: a.session, targetId: 'all', kind: 'ping', label: '12.0,-40.5,Library' })).status, 204);
+    const pingAtB = await fromB(evt => evt.kind === 'ping' && evt.fromId === a.id, 'interaction');
+    assert.equal(pingAtB.label, '12.0,-40.5,Library');
+
     for (const seat of ['cycle', 'pillion', 'car']) {
       assert.equal((await post('pose', {
         session: a.session,
@@ -129,4 +142,104 @@ test('encodes and decodes MQTT WebSocket relay packets across fragmented chunks'
   const parsed = parsePublishBody(seen[0].flags, seen[0].body);
   assert.equal(parsed.topic, 'iitj-campus-drive/v1/rooms/CAMPUS');
   assert.deepEqual(JSON.parse(parsed.text), message);
+});
+test('replays remote poses smoothly behind real time and extrapolates through late packets', () => {
+  // A brand-new peer with a single buffered pose renders at that pose rather than failing.
+  const fresh = new PoseTrack();
+  fresh.push({ x: 3, z: 4, yaw: 0, seq: 1, t: 50 }, 1000);
+  assert.deepEqual([fresh.update(1001, .016).x, fresh.update(1002, .016).z], [3, 4]);
+
+  const track = new PoseTrack();
+  // A peer whose clock is 5 s ahead, moving east at 4 m/s, sending every 66 ms with ~40 ms latency.
+  const clockSkew = 5000;
+  let now = 1000;
+  for (let i = 0; i < 20; i++) {
+    const sendT = i * 66;
+    now = sendT - clockSkew + 40 + (i % 3) * 6;
+    track.push({ x: sendT / 1000 * 4, z: 0, yaw: Math.PI / 2, speed: 4, vx: 4, vz: 0, seq: i, t: sendT }, now);
+  }
+  assert.ok(track.delay >= 45 && track.delay < 200, 'delay adapts to the send rate: ' + track.delay);
+  // Positions sampled every frame advance monotonically and at the true speed.
+  let previous = null;
+  const speeds = [];
+  for (let frame = 0; frame < 30; frame++) {
+    const at = now + frame * 16;
+    const pose = track.update(at, .016);
+    if (previous) {
+      assert.ok(pose.x >= previous.x - 1e-6, 'never moves backwards');
+      speeds.push((pose.x - previous.x) / .016);
+    }
+    previous = pose;
+  }
+  const average = speeds.reduce((a, b) => a + b, 0) / speeds.length;
+  assert.ok(Math.abs(average - 4) < .6, 'average replay speed ' + average);
+  // Duplicate or stale sequence numbers are ignored (LAN snapshots repeat poses).
+  assert.equal(track.push({ x: 0, z: 0, seq: 5, t: 330 }, now), false);
+  // A large jump (fast travel) snaps instead of sliding across the map.
+  track.push({ x: 500, z: 500, yaw: 0, seq: 50, t: 20 * 66 + 66 }, now + 70);
+  const jumped = track.update(now + 400, .016);
+  assert.ok(Math.hypot(jumped.x - 500, jumped.z - 500) < 2);
+  assert.equal(peerColor('web-abc'), peerColor('web-abc'), 'a player keeps the same colour on every screen');
+});
+
+test('joins every relay at once, delivers each message once, and survives a blocked relay', async () => {
+  const hubs = new Map();
+  class FakeSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.bufferedAmount = 0;
+      setTimeout(() => {
+        if (url.includes('blocked')) { this.onerror?.(); this.onclose?.(); return; }
+        this.readyState = 1;
+        this.onopen?.();
+      }, url.includes('slow') ? 25 : 5);
+    }
+    reply(bytes) { setTimeout(() => this.readyState === 1 && this.onmessage?.({ data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) }), 1); }
+    send(bytes) {
+      decodePackets(bytes, ({ type, flags, body }) => {
+        if (type === 0x10) this.reply(new Uint8Array([0x20, 2, 0, 0]));
+        else if (type === 0x80) {
+          if (!hubs.has(this.url)) hubs.set(this.url, new Set());
+          hubs.get(this.url).add(this);
+          this.reply(new Uint8Array([0x90, 3, body[0], body[1], 0]));
+        } else if (type === 0x30) {
+          const { topic, text } = parsePublishBody(flags, body);
+          for (const socket of hubs.get(this.url) || []) socket.reply(encodePublish(topic, text));
+        }
+      });
+    }
+    close() {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      hubs.get(this.url)?.delete(this);
+      setTimeout(() => this.onclose?.(), 1);
+    }
+  }
+  const brokers = ['wss://fast', 'wss://slow', 'wss://blocked'];
+  const options = { WebSocket: FakeSocket, timeoutMs: 400 };
+  const heardByB = [];
+  let linksB = 0;
+  const a = await connectRoomRelay('ROOM', 'a', { onMessage: () => {} }, brokers, options);
+  const b = await connectRoomRelay('ROOM', 'b', { onMessage: m => heardByB.push(m), onLinks: n => { linksB = n; } }, brokers, options);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(a.links, 2);
+  assert.equal(linksB, 2);
+  a.send({ type: 'chat', text: 'hi' });
+  a.send({ type: 'pose', seq: 1 });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.deepEqual(heardByB.map(m => m.type), ['chat', 'pose'], 'each message once, though two relays carried it');
+  // Losing one relay keeps the room alive on the other.
+  for (const socket of hubs.get('wss://fast')) socket.close();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  a.send({ type: 'chat', text: 'still here' });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(heardByB.at(-1).text, 'still here');
+  a.close();
+  b.close();
+  const recent = new RecentIds(2);
+  assert.equal(recent.seen('x'), false);
+  assert.equal(recent.seen('x'), true);
+  recent.seen('y'); recent.seen('z');
+  assert.equal(recent.seen('x'), false, 'old ids roll out of the window');
 });

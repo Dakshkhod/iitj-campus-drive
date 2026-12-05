@@ -22,9 +22,21 @@ Open **http://127.0.0.1:4173/** in a WebGL-capable browser. Pass another port as
 | 1 / 2 / 3 / 4 | Return to foot travel or find a cycle, scooter, or car |
 | C / T | Camera / time of day |
 | M / G / H | Campus map / multiplayer / controls |
+| F | Interact with a nearby player (greet, selfie, chai, race, tag, ride along) |
+| Q / Y | Emotes / room chat |
 | R | Recover to a nearby road or restart the active trial |
 
 Free roam starts on foot next to a parked car. More vehicles are parked outside lecture halls, hostels, and departments. The game keeps a vehicle where you leave it during the session. The chase camera follows the vehicle and settles behind it after you stop looking around. Use the map or travel buttons to find a ride. Student groups walk between real campus destinations, gather near tapris, play around the grounds, and take evening walks. Press T to cycle through lighting, including Night. Touch devices show on-screen steering, acceleration, reverse and brake controls. Collect the eight Campus Passport stamps, enter either checkpoint time trial, or use the campus map to set a waypoint or fast travel. Stamps, distance and personal bests are saved in the current browser.
+
+## Campus map
+
+Press **M** for the full map. Drag to pan, scroll or pinch to zoom (or use **+**/**−**, **WASD**), and click anything to select it: a landmark, any building or spot on the ground, a player or a ping. Double-click (or **Enter**) sets a waypoint with a route; **Fast travel** jumps there. Right-click or long-press pings the spot to everyone in your room. Select a player to **Track** them with a live route or **Go to** them. The minimap is a radar that turns with your camera, zooms out with speed and keeps off-screen players and waypoints pinned to its edge.
+
+## Play together online
+
+Open **Multiplayer** (G), pick a name and a room code, and share the invite link. Everyone in the room appears on the minimap and full map with their name and colour, along with their distance and ping in the room list. Online rooms connect through three public relays at once. Players on different networks share whichever relays they can both reach, and each message takes the fastest route. Remote players are replayed from timestamped positions with a small, self-adjusting buffer, so they move smoothly even on jittery mobile connections. A player who switches tabs stays visible and is shown as away.
+
+Near another player, press **F** to wave, high-five, fist-bump, hug, namaste, take a selfie together (the camera swings round and saves a photo), share chai, dance, start a race, play a two-minute game of tag, or hop on their cycle, scooty or car.
 
 ## Play together on Wi-Fi
 

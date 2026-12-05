@@ -984,6 +984,16 @@ function person(pose = 'walk', rawProfile = {}) {
     snackPlate.visible = false;
     forearm.add(snackPlate);
     props.snack = snackPlate;
+
+    const phone = new T.Group();
+    block(phone, material(0x1b2330, .32, .35), 0, 0, 0, .072, .142, .009);
+    block(phone, material(0x7fd8ff, .2, .05), 0, .004, -.0052, .062, .12, .002);
+    block(phone, material(0x0b0f14, .3, .2), .018, .056, .0052, .012, .012, .004, rod);
+    phone.position.set(.004, -.245, -.03);
+    phone.rotation.x = -.2;
+    phone.visible = false;
+    forearm.add(phone);
+    props.selfie = phone;
   }
   compact(model);
   return { node: model, spine, legs, arms, base, props, lids, blinkSeed: Math.random() * 9 };
@@ -1004,19 +1014,23 @@ export function blink(actor) {
 export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0, side = 1) {
   blink(actor);
   const moving = motion > .06;
+  // 0 at a walk, 1 at a full sprint: longer strides, forward lean, bent arms and more bounce.
+  const run = moving ? clamp((motion - 3.7) / 2.3, 0, 1) : 0;
   const sway = Math.sin(beat * 1.7 + phase) * .026;
-  actor.spine.rotation.set(0, sway * .65, moving ? Math.cos(phase) * .036 : sway);
+  const twist = moving ? Math.sin(phase) * (.045 + run * .05) : 0;
+  actor.spine.rotation.set(moving ? -.03 - run * .13 : 0, sway * .65 + twist, moving ? Math.cos(phase) * (.036 - run * .012) : sway);
   actor.spine.position.y = actor.base + (moving ? 0 : Math.sin(beat * 2.3) * .009);
-  actor.node.position.y = moving ? Math.abs(Math.cos(phase)) * .035 : 0;
+  actor.node.position.y = moving ? Math.abs(Math.cos(phase)) * (.035 + run * .05) : 0;
   for (const [i, { leg, knee }] of actor.legs.entries()) {
-    const swing = moving ? Math.sin(phase + i * Math.PI) * Math.min(.67, motion * .38) : 0;
+    const swing = moving ? Math.sin(phase + i * Math.PI) * Math.min(.67 + run * .26, motion * .38) : 0;
     leg.rotation.set(swing, 0, 0);
-    // Negative X rotation bends a downward shin backward at the knee.
-    knee.rotation.set(moving ? -Math.max(.04, -swing * .65) : -.035, 0, 0);
+    // Negative X rotation bends a downward shin backward at the knee; a runner tucks the trailing heel.
+    const tuck = run * Math.max(0, -Math.sin(phase + i * Math.PI + .7)) * 1.05;
+    knee.rotation.set(moving ? -Math.max(.04, -swing * .65) - tuck - run * .12 : -.035, 0, 0);
     const arm = actor.arms[i];
-    arm.rotation.set(-swing * .62, 0, (i ? 1 : -1) * (moving ? .12 : .10));
+    arm.rotation.set(-swing * (.62 + run * .3), 0, (i ? 1 : -1) * (moving ? .12 + run * .05 : .10));
     // Positive X rotation bends a downward forearm forward at the elbow.
-    arm.userData.forearm.rotation.x = moving ? .24 : .14;
+    arm.userData.forearm.rotation.x = moving ? .24 + run * 1.05 : .14;
   }
   const hand = actor.arms[side > 0 ? 0 : 1];
   if (actor.props) {
@@ -1064,6 +1078,50 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     for (const [i, arm] of actor.arms.entries()) {
       arm.rotation.set(.35, 0, (i ? 1 : -1) * (2.55 + Math.sin(beat * 9) * .24));
       arm.userData.forearm.rotation.x = .28;
+    }
+  }
+  if (gesture === 'namaste') {
+    // One slow bow, then hold palms together at the chest.
+    const bow = Math.sin(Math.min(1, beat / 1.4) * Math.PI);
+    actor.spine.rotation.x = -.04 - bow * .22;
+    for (const [i, arm] of actor.arms.entries()) {
+      arm.rotation.set(.42, 0, (i ? -1 : 1) * .66);
+      arm.userData.forearm.rotation.x = 1.95;
+    }
+  }
+  if (gesture === 'clap') {
+    const open = .5 + .5 * Math.sin(beat * 12.5);
+    actor.node.position.y = Math.abs(Math.sin(beat * 6.25)) * .025;
+    for (const [i, arm] of actor.arms.entries()) {
+      arm.rotation.set(1.0, 0, (i ? -1 : 1) * (.62 - open * .26));
+      arm.userData.forearm.rotation.x = .7;
+    }
+  }
+  if (gesture === 'fistbump') {
+    const punch = Math.pow(Math.max(0, Math.sin(Math.min(beat, 1.2) * Math.PI / 1.2)), .7);
+    const bumpArm = actor.arms[1];
+    actor.spine.rotation.x = -.05 - punch * .06;
+    bumpArm.rotation.set(.9 + punch * .55, 0, -.06);
+    bumpArm.userData.forearm.rotation.x = .9 - punch * .72;
+  }
+  if (gesture === 'selfie') {
+    const phoneArm = actor.arms[0];
+    const peace = actor.arms[1];
+    actor.spine.rotation.z = .07;
+    actor.spine.rotation.y = .1;
+    actor.node.position.y = Math.abs(Math.sin(beat * 2.2)) * .015;
+    phoneArm.rotation.set(2.05, 0, -.42);
+    phoneArm.userData.forearm.rotation.x = .38;
+    peace.rotation.set(.34, 0, .58 + Math.sin(beat * 3) * .03);
+    peace.userData.forearm.rotation.x = 2.05;
+  }
+  if (gesture === 'laugh') {
+    const shake = Math.sin(beat * 17) * .5 + .5;
+    actor.spine.rotation.x = .09 + shake * .05;
+    actor.spine.position.y += shake * .012;
+    for (const [i, arm] of actor.arms.entries()) {
+      arm.rotation.set(.42, 0, (i ? -1 : 1) * .2);
+      arm.userData.forearm.rotation.x = 1.32;
     }
   }
   if (gesture === 'pair') hand.rotation.z = side * .19;
@@ -1247,6 +1305,31 @@ function disposeAsset(asset) {
   for (const mat of asset.owned || []) mat.dispose();
 }
 
+// Snapshot of the joints an animation pose writes, so a new pose can fade in from the old one.
+function captureRig(actor) {
+  const values = [actor.node.position.y, actor.spine.position.y, actor.spine.rotation.x, actor.spine.rotation.y, actor.spine.rotation.z];
+  for (const { leg, knee } of actor.legs) values.push(leg.rotation.x, leg.rotation.y, leg.rotation.z, leg.position.y, knee.rotation.x, knee.rotation.z);
+  for (const arm of actor.arms) values.push(arm.rotation.x, arm.rotation.y, arm.rotation.z, arm.userData.forearm.rotation.x);
+  return values;
+}
+
+function blendRig(actor, from, k) {
+  let i = 0;
+  const mix = (target, key) => { target[key] = from[i] + (target[key] - from[i]) * k; i++; };
+  mix(actor.node.position, 'y');
+  mix(actor.spine.position, 'y');
+  mix(actor.spine.rotation, 'x');
+  mix(actor.spine.rotation, 'y');
+  mix(actor.spine.rotation, 'z');
+  for (const { leg, knee } of actor.legs) {
+    mix(leg.rotation, 'x'); mix(leg.rotation, 'y'); mix(leg.rotation, 'z'); mix(leg.position, 'y');
+    mix(knee.rotation, 'x'); mix(knee.rotation, 'z');
+  }
+  for (const arm of actor.arms) {
+    mix(arm.rotation, 'x'); mix(arm.rotation, 'y'); mix(arm.rotation, 'z'); mix(arm.userData.forearm.rotation, 'x');
+  }
+}
+
 export class Player {
   constructor(scene, spawn, profile = {}) {
     this.root = new T.Group();
@@ -1267,6 +1350,10 @@ export class Player {
     this.emote = 'none';
     this.emoteBeat = 0;
     this.gesture = null;
+    this.poseKey = '';
+    this.blendFrom = null;
+    this.blendT = 0;
+    this.animDt = 1 / 60;
     this.elevation = 0;
     this.roll = 0;
     this.travel = 0;
@@ -1305,7 +1392,7 @@ export class Player {
     this.speed = this.steer = this.slip = this.roll = this.yawRate = 0;
     if (mode !== 'walk') {
       this.elevation = 0;
-      if (['tea', 'coffee', 'snack', 'sit', 'wave', 'dance', 'cheer', 'hug', 'highfive'].includes(this.emote)) this.emote = 'none';
+      if (this.emote !== 'none') this.emote = 'none';
     }
     this.color = color;
     for (const [id, { node }] of Object.entries(this.assets)) node.visible = id === mode;
@@ -1325,6 +1412,7 @@ export class Player {
   }
 
   update(dt, input, campus) {
+    this.animDt = dt;
     const config = modes[this.mode];
     const motion = Number(!!input.forward) - Number(!!input.back);
     const steer = Number(!!input.right) - Number(!!input.left);
@@ -1466,29 +1554,51 @@ export class Player {
     blink(asset.rider || asset.driver);
     if (this.mode === 'walk') {
       const pose = this.gesture || (this.emote !== 'none' ? this.emote : 'idle');
-      animateStudent(asset, this.stride, moved ? Math.abs(this.speed) : 0, pose, this.emoteBeat);
+      const motion = moved ? Math.abs(this.speed) : 0;
+      const key = pose + (motion > .06 ? (motion > 4.4 ? ':run' : ':walk') : ':still');
+      if (key !== this.poseKey) {
+        // Cross-fade between poses (start/stop walking, emotes, sitting) instead of snapping.
+        if (this.poseKey) this.blendFrom = captureRig(asset);
+        this.blendT = 0;
+        this.poseKey = key;
+      }
+      animateStudent(asset, this.stride, motion, pose, this.emoteBeat);
+      if (this.blendFrom) {
+        this.blendT += Math.min(this.animDt || .016, .05);
+        const u = Math.min(1, this.blendT / (key.endsWith(':still') && pose === 'idle' ? .3 : .22));
+        blendRig(asset, this.blendFrom, u * u * (3 - 2 * u));
+        if (u >= 1) this.blendFrom = null;
+      }
     }
   }
 
   followPose(pose, dt) {
     if (pose.profile) this.setProfile(pose.profile);
-    const oldX = this.x, oldZ = this.z;
     if (pose.mode !== this.mode || pose.color !== this.color) this.setMode(pose.mode, pose.color);
-    this.emote = pose.emote || 'none';
-    this.emoteBeat += dt;
-    const travel = Math.hypot(pose.x - oldX, pose.z - oldZ);
-    const alpha = travel > 50 || this.gesture ? 1 : 1 - Math.exp(-dt * 13);
-    this.x += (pose.x - oldX) * alpha;
-    this.z += (pose.z - oldZ) * alpha;
-    this.elevation += ((pose.y || 0) - this.elevation) * alpha;
-    this.yaw += turnTo(this.yaw, pose.yaw) * alpha;
-    this.speed = pose.speed;
-    if (travel < 50) {
-      this.phase += travel * alpha * Math.sign(this.speed);
-      if (this.mode === 'walk' && travel * alpha > .008) this.stride += dt * (4.2 + Math.abs(this.speed) * 1.15);
+    const nextEmote = pose.emote || 'none';
+    if (nextEmote !== this.emote) {
+      this.emote = nextEmote;
+      this.emoteBeat = 0;
     }
+    this.emoteBeat += dt;
+    this.animDt = dt;
+    const travel = Math.hypot(pose.x - this.x, pose.z - this.z);
+    const teleport = travel > 20;
+    // Poses arrive already interpolated by the network track, so follow them exactly.
+    this.x = pose.x;
+    this.z = pose.z;
+    this.elevation += ((pose.y || 0) - this.elevation) * (teleport ? 1 : 1 - Math.exp(-dt * 14));
+    if (this.gesture || teleport) this.yaw = pose.yaw;
+    else this.yaw += turnTo(this.yaw, pose.yaw) * (1 - Math.exp(-dt * 20));
+    const velocity = Number.isFinite(pose.vx) ? Math.hypot(pose.vx, pose.vz) : travel / Math.max(dt, .001);
+    this.speed = Math.abs(pose.speed || 0) > .05 ? pose.speed : this.mode === 'walk' ? velocity : 0;
+    const step = teleport ? 0 : travel;
+    this.phase += step * (this.speed < 0 ? -1 : 1);
+    const moving = this.mode === 'walk' ? velocity > .15 && Math.abs(this.speed) > .1 : step > .001;
+    if (this.mode === 'walk' && moving) this.stride += dt * (4.2 + Math.abs(this.speed) * 1.15);
+    this.steer = (this.steer || 0) + ((pose.steer || 0) - (this.steer || 0)) * (1 - Math.exp(-dt * 12));
     if (!this.gesture) this.roll = 0;
-    this.sync(0, travel * alpha > .008, null);
+    this.sync(this.mode === 'walk' ? 0 : this.steer, moving ? Math.max(step, .01) : 0, null);
   }
 
   destroy() {
