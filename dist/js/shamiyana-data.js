@@ -2,44 +2,27 @@ import { project } from './geo.js';
 
 export const SHAMIYANA_CENTER = project([73.1141839, 26.4767383]);
 
+// Real 8 food & beverage containers mapped in Shamiyana (matching the Isthara directory pylon).
+// Note: OSM polygon 1412504068 on the West berm is the 5 colourful concrete pipe seating pods, not a stall.
 export const STORE_CATALOG = [
   {
     id: '1412504066',
     slug: 'tealogy',
-    name: 'Tealogy',
-    subtitle: 'Yaar Mera Kulhad · Chai & Cafe',
+    name: 'Tealogy · Just Coffee',
+    subtitle: 'Kulhad Chai, Espresso & Cold Coffee',
     hours: '9:00 AM – 11:00 PM',
-    openToward: [-50, -451],
+    openToward: [-51, -450],
     theme: {
-      wall: 0x2068a6, trim: 0xd98a36, accent: 0xf4b64c, awning: 0x164a78, counter: 0xd99b56,
-      signBg: '#123e68', signFg: '#ffe18b', apron: 0xc97324, secondaryWindow: true
+      wall: 0x1b5e96, trim: 0xf4b64c, accent: 0x7ad5ff, awning: 0x13426b, counter: 0xd99b56,
+      signBg: '#103960', signFg: '#ffe18b', apron: 0xc97324, justCoffeeSign: true
     },
     items: [
       { id: 'kulhad-chai', name: 'Kulhad Masala Chai', category: 'Tea', price: 20, prop: 'tea', note: 'Spiced kettle chai served piping hot in clay kulhad' },
       { id: 'adrak-chai', name: 'Adrak Elaichi Tea', category: 'Tea', price: 25, prop: 'tea', note: 'Fresh crushed ginger & cardamom brew' },
-      { id: 'paan-chai', name: 'Rose & Paan Chai', category: 'Tea', price: 30, prop: 'tea', note: 'Signature Tealogy flavoured kulhad tea' },
-      { id: 'tealogy-cold-coffee', name: 'Kulhad Cold Coffee', category: 'Coffee', price: 60, prop: 'coffee', note: 'Creamy blended coffee chilled over ice' },
-      { id: 'campa-energy', name: 'Campa Energy & Ice Tea', category: 'Refreshment', price: 25, prop: 'coffee', note: 'Chilled lemon ice tea or Campa boost' },
-      { id: 'bun-maska', name: 'Toasted Bun Maska', category: 'Food', price: 35, prop: 'snack', note: 'Soft butter-toasted bun made for dipping in chai' }
-    ]
-  },
-  {
-    id: '1412504068',
-    slug: 'just-coffee',
-    name: 'Just Coffee',
-    subtitle: 'Espresso Bar & Pagoda Lounge',
-    hours: '9:00 AM – 11:00 PM',
-    openToward: [-58, -453],
-    theme: {
-      wall: 0x1e4c8f, trim: 0xf0ebe0, accent: 0x7ad5ff, awning: 0x143361, counter: 0x8f5b3a,
-      signBg: '#0f284d', signFg: '#fff7e6', apron: 0x2c303a, pagodaFront: true
-    },
-    items: [
-      { id: 'hot-cappuccino', name: 'Hot Cappuccino', category: 'Coffee', price: 50, prop: 'coffee', note: 'Fresh espresso shot topped with steamed foam' },
+      { id: 'hot-cappuccino', name: 'Just Coffee Cappuccino', category: 'Coffee', price: 50, prop: 'coffee', note: 'Fresh espresso shot topped with steamed foam' },
       { id: 'hazelnut-cold-coffee', name: 'Hazelnut Cold Coffee', category: 'Coffee', price: 85, prop: 'coffee', note: 'Roasted hazelnut iced latte shake' },
-      { id: 'iced-americano', name: 'Iced Americano', category: 'Coffee', price: 60, prop: 'coffee', note: 'Double-shot black coffee over crystal ice' },
-      { id: 'brownie-shake', name: 'Fudge Brownie Shake', category: 'Refreshment', price: 95, prop: 'coffee', note: 'Rich chocolate thick shake with brownie crumble' },
-      { id: 'mint-lemonade', name: 'Fresh Lime Soda', category: 'Refreshment', price: 45, prop: 'coffee', note: 'Sparkling mint & sweet-salted campus cooler' }
+      { id: 'brownie-shake', name: 'Fudge Brownie Shake', category: 'Refreshment', price: 95, prop: 'coffee', note: 'Rich chocolate thick shake from Just Coffee' },
+      { id: 'bun-maska', name: 'Toasted Bun Maska', category: 'Food', price: 35, prop: 'snack', note: 'Soft butter-toasted bun made for dipping in chai' }
     ]
   },
   {
@@ -51,8 +34,9 @@ export const STORE_CATALOG = [
     openToward: [-49, -464],
     theme: {
       wall: 0x0b63a8, trim: 0xd62436, accent: 0xffffff, awning: 0x0b4b80, counter: 0xd9e0e6,
-      signBg: '#064785', signFg: '#ffffff', apron: 0x0c5999, banner: 'CLASSIC COLD COFFEE ₹99 · SIP. CHILL. REPEAT.',
-      muralWall: 'IT HAPPENS ONLY WITH PIZZA'
+      signBg: '#064785', signFg: '#ffffff', apron: 0x0c5999,
+      frontMural: 'IT HAPPENS ONLY WITH PIZZA',
+      frontBanner: 'CLASSIC COLD COFFEE ₹99'
     },
     items: [
       { id: 'dominos-cold-coffee', name: 'Classic Cold Coffee', category: 'Coffee', price: 99, prop: 'coffee', note: 'Signature chilled Domino\'s cold coffee (₹99)' },
@@ -68,10 +52,10 @@ export const STORE_CATALOG = [
     name: 'Prasadanam',
     subtitle: 'South Indian Kitchen & Filter Kaapi',
     hours: '9:00 AM – 11:00 PM',
-    openToward: [-37, -458],
+    openToward: [-38, -458],
     theme: {
-      wall: 0x8e2426, trim: 0x2a699e, accent: 0xf6c953, awning: 0x6b181b, counter: 0xc8cdd2,
-      signBg: '#6c1618', signFg: '#ffe48a', apron: 0x9b5a25, secondaryWindow: true
+      wall: 0x7d2123, trim: 0x2a699e, accent: 0xf6c953, awning: 0x5c1517, counter: 0xc8cdd2,
+      signBg: '#6c1618', signFg: '#ffe48a', apron: 0x9b5a25, lanterns: true
     },
     items: [
       { id: 'filter-coffee', name: 'South Indian Filter Coffee', category: 'Coffee', price: 35, prop: 'coffee', note: 'Frothy brass-davara Chickmagalur filter kaapi' },
@@ -85,7 +69,7 @@ export const STORE_CATALOG = [
     id: '1412504065',
     slug: 'amritsari-kulcha',
     name: 'Amritsari Kulcha',
-    subtitle: 'Tandoor Dining · Rooftop Deck',
+    subtitle: 'Tandoor Dining · East-Stair Rooftop Deck',
     hours: '9:00 AM – 11:00 PM',
     openToward: [-49, -459],
     hasRooftop: true,
@@ -107,10 +91,10 @@ export const STORE_CATALOG = [
     name: 'Baap of Rolls',
     subtitle: 'Kathi Rolls & Coolers',
     hours: '9:00 AM – 11:00 PM',
-    openToward: [-46, -460],
+    openToward: [-45, -460],
     theme: {
-      wall: 0x262930, trim: 0xf2b536, accent: 0xf26430, awning: 0x3b404c, counter: 0xd8b16a,
-      signBg: '#f2b536', signFg: '#191c22', apron: 0xc24927
+      wall: 0x7d2123, trim: 0xf2b536, accent: 0xf26430, awning: 0x5c1517, counter: 0xd8b16a,
+      signBg: '#f2b536', signFg: '#191c22', apron: 0xc24927, lanterns: true
     },
     items: [
       { id: 'iced-peach-tea', name: 'Iced Peach Lemon Tea', category: 'Tea', price: 55, prop: 'coffee', note: 'Chilled brewed black tea with peach syrup' },
@@ -126,9 +110,9 @@ export const STORE_CATALOG = [
     name: 'Zorko',
     subtitle: 'Brand of Food Lovers · Maggi & Burgers',
     hours: '9:00 AM – 11:00 PM',
-    openToward: [-33, -455],
+    openToward: [-44, -456],
     theme: {
-      wall: 0xd96126, trim: 0x22262e, accent: 0xffd056, awning: 0xb14b19, counter: 0xcfd6dc,
+      wall: 0x7d2123, trim: 0xff8a45, accent: 0xffd056, awning: 0x5c1517, counter: 0xcfd6dc,
       signBg: '#1c2026', signFg: '#ff8a45', apron: 0x262b33
     },
     items: [
@@ -145,9 +129,9 @@ export const STORE_CATALOG = [
     name: 'Patiyala Chicken 2.0',
     subtitle: 'North Indian Grill, Biryani & Chai',
     hours: '9:00 AM – 11:00 PM',
-    openToward: [-34, -448],
+    openToward: [-45, -450],
     theme: {
-      wall: 0xb52b2a, trim: 0xf4c430, accent: 0xffffff, awning: 0x8e1e1d, counter: 0xd7c09a,
+      wall: 0x8c2222, trim: 0xf4c430, accent: 0xffffff, awning: 0x6b1818, counter: 0xd7c09a,
       signBg: '#f4c430', signFg: '#2a120c', apron: 0x992020, verticalTowerSign: true
     },
     items: [
@@ -179,14 +163,18 @@ export const STORE_CATALOG = [
   }
 ];
 
-export const SHAMIYANA_STORE_IDS = new Set(STORE_CATALOG.map(store => store.id));
+export const SHAMIYANA_STORE_IDS = new Set([
+  ...STORE_CATALOG.map(store => store.id),
+  '1412504068' // Concrete pipe seating berm adjacent to Domino's (no enclosed building stall here)
+]);
 
+// 5 round colourful concrete culvert-pipe seating containers SW/adjacent to Domino's: Cyan, Yellow, Cyan, Red, Cyan
 const POD_COLORS = [
   { name: 'Cyan Berm Pod', paint: 0x26a6a8 },
   { name: 'Sunny Yellow Pod', paint: 0xedb832 },
+  { name: 'Cyan Berm Pod 2', paint: 0x26a6a8 },
   { name: 'Crimson Red Pod', paint: 0xd43d3d },
-  { name: 'Meadow Green Pod', paint: 0x4ca654 },
-  { name: 'Cobalt Blue Pod', paint: 0x2b6ec7 }
+  { name: 'Teal Berm Pod', paint: 0x289ea8 }
 ];
 
 function orientedFrame(pts, openToward) {
@@ -207,7 +195,7 @@ function orientedFrame(pts, openToward) {
     const toTargetX = openToward[0] - cx, toTargetZ = openToward[1] - cz;
     const tLen = Math.hypot(toTargetX, toTargetZ) || 1;
     const score = (nx * toTargetX + nz * toTargetZ) / tLen;
-    candidates.push({ nx, nz, score, edgeAngle: Math.atan2(ez, ex) });
+    candidates.push({ nx, nz, score });
   }
   candidates.sort((a, b) => b.score - a.score);
   const best = candidates[0];
@@ -230,12 +218,12 @@ function orientedFrame(pts, openToward) {
 }
 
 function buildPodLayout() {
-  // Lined neatly along the NW lawn overlooking Domino's & the central paver courtyard.
-  const start = [-66.9, -466.5], end = [-61.5, -459.4];
+  // Extending SSW along the west grass berm directly adjacent to Domino's SW short end -> polygon 1412504068.
+  const start = [-69.2, -455.2], end = [-64.8, -466.0];
   const dx = end[0] - start[0], dz = end[1] - start[1];
   const span = Math.hypot(dx, dz) || 1;
   const tx = dx / span, tz = dz / span;
-  const nx = tz, nz = -tx; // Points ENE directly into the Domino's / central courtyard plaza
+  const nx = tz, nz = -tx; // Points ESE directly onto the brick walkway & open lawn toward Amritsari Kulcha
   const frontAngle = Math.atan2(nx, -nz);
   return POD_COLORS.map((meta, i) => {
     const along = i / (POD_COLORS.length - 1);
@@ -244,8 +232,8 @@ function buildPodLayout() {
     return {
       ...meta,
       cx, cz, tx, tz, nx, nz, frontAngle,
-      radius: 0.74, length: 2.05,
-      entry: [cx + nx * 1.15, cz + nz * 1.15]
+      radius: 0.78, length: 2.15,
+      entry: [cx + nx * 1.18, cz + nz * 1.18]
     };
   });
 }
@@ -262,16 +250,20 @@ export function createShamiyanaLayout(buildings) {
     if (!spec) continue;
     const frame = orientedFrame(building.rings[0], spec.openToward);
     const height = spec.id === '1412504065' ? 2.86 : spec.id === '1412504067' ? 2.95 : 2.68;
-    const bayDepth = Math.min(1.68, Math.max(1.20, frame.halfD * 0.72));
+    const bayDepth = Math.min(1.65, Math.max(1.22, frame.halfD * 0.72));
     const wallT = 0.24;
-    const bayOpeningHalf = Math.max(1.15, frame.halfW - wallT - 0.08);
+    const bayOpeningHalf = Math.max(1.10, frame.halfW - wallT - 0.08);
     const counterV = frame.halfD - bayDepth;
+    // Amritsari Kulcha's external steel staircase runs along the EAST short end (+halfW),
+    // climbing southward from the NE ground pad down to the SE rooftop landing.
     const stair = spec.hasRooftop ? {
-      sideV: -frame.halfD - 0.78,
-      halfWidth: 0.72,
-      startU: -4.15,
-      endU: 3.15,
-      landingEndU: 5.15,
+      sideU: frame.halfW + 0.48,
+      halfWidth: 0.48,
+      startV: frame.halfD + 0.35,
+      endV: -frame.halfD + 0.85,
+      landingEndV: -frame.halfD,
+      openMinV: -frame.halfD + 0.12,
+      openMaxV: -frame.halfD + 1.15,
       deckHeight: height
     } : null;
     stores.push({
@@ -311,13 +303,13 @@ export function createShamiyanaLayout(buildings) {
     if (!rooftopStore || x < bounds[0] || x > bounds[2] || z < bounds[1] || z > bounds[3]) return 0;
     const [u, v] = toLocal(rooftopStore, x, z);
     const { stair, halfW, halfD } = rooftopStore;
-    if (v >= stair.sideV - stair.halfWidth - 0.25 && v <= stair.sideV + stair.halfWidth + 0.35 &&
-      u >= stair.startU - 0.25 && u <= stair.landingEndU + 0.25) {
-      if (u <= stair.startU) return 0;
-      if (u >= stair.endU) return stair.deckHeight;
-      return ((u - stair.startU) / (stair.endU - stair.startU)) * stair.deckHeight;
+    if (u >= stair.sideU - stair.halfWidth - 0.24 && u <= stair.sideU + stair.halfWidth + 0.24 &&
+      v <= stair.startV + 0.28 && v >= stair.landingEndV - 0.24) {
+      if (v >= stair.startV) return 0;
+      if (v <= stair.endV) return stair.deckHeight;
+      return ((stair.startV - v) / (stair.startV - stair.endV)) * stair.deckHeight;
     }
-    if (currentY >= 1.85 && Math.abs(u) <= halfW + 0.25 && Math.abs(v) <= halfD + 0.25) {
+    if (currentY >= 1.85 && Math.abs(u) <= halfW + 0.28 && Math.abs(v) <= halfD + 0.28) {
       return stair.deckHeight;
     }
     return 0;
@@ -328,28 +320,26 @@ export function createShamiyanaLayout(buildings) {
     if (rooftopStore && currentY >= 2.15) {
       const [u, v] = toLocal(rooftopStore, x, z);
       const { halfW, halfD, stair } = rooftopStore;
-      // On rooftop deck + top landing: allow walking across rooftop and through the south-east stair opening.
+      // On rooftop deck + SE East-stair top landing: walk freely and keep inside guardrails.
       const onDeck = Math.abs(u) <= halfW - radius - 0.14 && Math.abs(v) <= halfD - radius - 0.14;
-      const inTopLanding = u >= stair.endU - 0.2 && u <= stair.landingEndU - radius &&
-        v >= stair.sideV - stair.halfWidth + radius && v <= -halfD + 0.65;
-      const descendingStair = u >= stair.startU && u <= stair.landingEndU - radius &&
-        v >= stair.sideV - stair.halfWidth + radius && v <= stair.sideV + stair.halfWidth - radius;
-      return !(onDeck || inTopLanding || descendingStair);
+      const inTopLanding = u >= halfW - 0.70 && u <= stair.sideU + stair.halfWidth - radius &&
+        v >= stair.landingEndV + radius * 0.5 && v <= stair.endV + 0.35;
+      const onStairs = u >= stair.sideU - stair.halfWidth + radius * 0.6 && u <= stair.sideU + stair.halfWidth - radius * 0.6 &&
+        v <= stair.startV && v >= stair.landingEndV + radius * 0.5;
+      return !(onDeck || inTopLanding || onStairs);
     }
 
     for (const store of stores) {
       const [u, v] = toLocal(store, x, z);
       const { halfW, halfD, wallT, counterV, stair } = store;
-      if (Math.abs(u) > halfW + radius + 1.5 || Math.abs(v) > halfD + radius + 1.8) continue;
-      // Solid back kitchen + service counter desk (rear half up to counterV)
+      if (Math.abs(u) > halfW + radius + 1.4 || Math.abs(v) > halfD + radius + 1.4) continue;
       if (pointBlockedRect(u, v, -halfW, halfW, -halfD, counterV, radius)) return true;
-      // Left and right container side wings (leaving center front customer bay open!)
       if (pointBlockedRect(u, v, -halfW, -halfW + wallT, counterV, halfD, radius)) return true;
       if (pointBlockedRect(u, v, halfW - wallT, halfW, counterV, halfD, radius)) return true;
-      // External stair side rails keep walkers from walking underneath elevated stair span
-      if (stair && u >= stair.startU + 1.15 && u <= stair.landingEndU &&
-        v >= stair.sideV - stair.halfWidth - 0.12 && v <= stair.sideV + stair.halfWidth + 0.12) {
-        const stepH = ((Math.min(u, stair.endU) - stair.startU) / (stair.endU - stair.startU)) * stair.deckHeight;
+      // Block walking underneath the tall Southern half of the East staircase from ground level
+      if (stair && u >= stair.sideU - stair.halfWidth - 0.08 && u <= stair.sideU + stair.halfWidth + 0.08 &&
+        v <= stair.startV - 1.4 && v >= stair.landingEndV) {
+        const stepH = ((stair.startV - Math.max(v, stair.endV)) / (stair.startV - stair.endV)) * stair.deckHeight;
         if (stepH > 1.35 && currentY < 1.2) return true;
       }
     }
@@ -365,12 +355,15 @@ export function createShamiyanaLayout(buildings) {
       if (insideLength && Math.abs(u) >= pod.radius - radius && Math.abs(u) <= pod.radius + 0.25 + radius) return true;
     }
 
-    // Isthara directory pylon near parking approach (-31.3, -469.5)
+    // Isthara directory pylon near parking entrance (-31.3, -469.5)
     if (Math.hypot(x - (-31.3), z - (-469.5)) < 0.48 + radius) return true;
+    // Curved sandstone SW stage backdrop (-66.8, -437.8)
+    const stageDist = Math.hypot(x - (-66.8), z - (-437.8));
+    if (stageDist >= 3.2 - radius && stageDist <= 3.7 + radius && x < -65.2) return true;
     return false;
   }
 
-  function nearestStore(x, z, maxDistance = 3.9, currentY = 0) {
+  function nearestStore(x, z, maxDistance = 4.2, currentY = 0) {
     if (currentY > 1.8) {
       if (rooftopStore && Math.hypot(x - rooftopStore.center[0], z - rooftopStore.center[1]) < 8.5) {
         return { store: rooftopStore, distance: 1.0, rooftop: true };

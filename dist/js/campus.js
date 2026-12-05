@@ -37,7 +37,7 @@ export class Campus {
   constructor(map, supplement = {}) {
     const knownPlaces = new Set(map.places.map(place => String(place.id)));
     this.places = map.places.concat((supplement.places || []).filter(place => !knownPlaces.has(String(place.id))))
-      .map(place => String(place.id) === '1412504068' ? { ...place, name: 'Just Coffee' } : place);
+      .map(place => String(place.id) === '1412504066' ? { ...place, name: 'Tealogy · Just Coffee' } : place);
     this.entrances = map.entrances;
     const university = map.areas.filter(feature => ['603118968', '603118969'].includes(String(feature.properties.osm_id)));
     this.boundaries = projectPolygons(university);

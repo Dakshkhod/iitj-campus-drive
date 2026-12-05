@@ -203,7 +203,7 @@ async function start() {
   const list = [...campus.destinations];
   const placeKeys = new Set(list.map(place => place.id));
   for (const place of campus.places) {
-    if (placeKeys.has(place.id) || /^(?:[WE]\s*-?\s*\d+|Indian Institute of Technology Jodhpur|Parking)$/i.test(place.name)) continue;
+    if (placeKeys.has(place.id) || /^(?:[WE]\s*-?\s*\d+|Building\s+\d+|Indian Institute of Technology Jodhpur|Parking)$/i.test(place.name)) continue;
     const [x, z] = project([place.lng, place.lat]);
     if (!campus.inside(x, z)) continue;
     const entry = { ...place, x, z };

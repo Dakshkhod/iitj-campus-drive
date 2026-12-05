@@ -261,9 +261,10 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
   assert.ok(world.scene.getObjectByName('Shamiyana Diner'));
 });
 
-test('makes all 9 Shamiyana stores, pipe pods, and rooftop accessible with curated menus', () => {
+test('makes all 8 Shamiyana stores, pipe pods, and East-stair rooftop accessible with curated menus', () => {
   const layout = campus.shamiyana;
-  assert.ok(layout && layout.stores.length === 9);
+  assert.ok(layout && layout.stores.length === 8);
+  assert.equal(layout.stores.some(s => s.id === '1412504068'), false, 'West berm 1412504068 must have pods, not a stall');
   for (const store of layout.stores) {
     assert.ok(store.items.length >= 5, store.name);
     for (const item of store.items) {
@@ -272,7 +273,7 @@ test('makes all 9 Shamiyana stores, pipe pods, and rooftop accessible with curat
     const [bx, bz] = store.insideBayPoint;
     assert.equal(campus.blocked(bx, bz, .32, 0), false, store.name + ' bay should be walkable');
     assert.equal(campus.blocked(store.center[0], store.center[1], .28, 0), true, store.name + ' kitchen core should block');
-    const hit = layout.nearestStore(bx, bz, 3.9, 0);
+    const hit = layout.nearestStore(bx, bz, 4.2, 0);
     assert.equal(hit?.store.id, store.id, store.name + ' counter prompt match');
   }
   assert.equal(layout.pods.length, 5);
@@ -280,17 +281,17 @@ test('makes all 9 Shamiyana stores, pipe pods, and rooftop accessible with curat
     assert.equal(campus.blocked(pod.cx, pod.cz, .28, 0), false, pod.name + ' interior should be walkable');
   }
 
-  // Test Amritsari Kulcha rooftop staircase climbing and parapet containment
+  // Test Amritsari Kulcha East-end exterior staircase climbing (NE -> South -> SE landing -> Rooftop)
   const kulcha = layout.stores.find(s => s.hasRooftop);
   assert.ok(kulcha);
-  const stairMidU = (kulcha.stair.startU + kulcha.stair.endU) / 2;
-  const midX = kulcha.center[0] + kulcha.t[0] * stairMidU + kulcha.n[0] * kulcha.stair.sideV;
-  const midZ = kulcha.center[1] + kulcha.t[1] * stairMidU + kulcha.n[1] * kulcha.stair.sideV;
+  const stairMidV = (kulcha.stair.startV + kulcha.stair.endV) / 2;
+  const midX = kulcha.center[0] + kulcha.t[0] * kulcha.stair.sideU + kulcha.n[0] * stairMidV;
+  const midZ = kulcha.center[1] + kulcha.t[1] * kulcha.stair.sideU + kulcha.n[1] * stairMidV;
   const midY = campus.elevation(midX, midZ, 0);
   assert.ok(midY > 1.0 && midY < 2.5);
-  const topU = kulcha.stair.endU + .4;
-  const topX = kulcha.center[0] + kulcha.t[0] * topU + kulcha.n[0] * kulcha.stair.sideV;
-  const topZ = kulcha.center[1] + kulcha.t[1] * topU + kulcha.n[1] * kulcha.stair.sideV;
+  const topV = kulcha.stair.endV - .3;
+  const topX = kulcha.center[0] + kulcha.t[0] * kulcha.stair.sideU + kulcha.n[0] * topV;
+  const topZ = kulcha.center[1] + kulcha.t[1] * kulcha.stair.sideU + kulcha.n[1] * topV;
   const topY = campus.elevation(topX, topZ, midY);
   assert.equal(topY, kulcha.height);
   assert.equal(campus.blocked(topX, topZ, .32, topY), false);
