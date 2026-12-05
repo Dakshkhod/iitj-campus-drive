@@ -2,8 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#141918">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="description" content="Explore IIT Jodhpur in 3D on foot, by bicycle, on a scooter, or by car.">
   <title>IITJ Campus Drive</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -46,6 +49,8 @@
     <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol>
     <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="m16 3 5 5-5 5M4 20l17-12M16 21l5-5-5-5M4 4l5 5"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="i-run" viewBox="0 0 24 24"><circle cx="15" cy="4.5" r="2"/><path d="m5 21 4-6 3 2 1 4m-6-9 3-4 4 1 2 4 3 1M9 8l-3 1-1 3"/></symbol>
     <symbol id="i-cup" viewBox="0 0 24 24"><path d="M5 9h11v6a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5V9Zm11 1h2a2 2 0 0 1 0 4h-2M8 4v2m4-2v2"/></symbol>
   </svg>
   <main id="game">
@@ -69,11 +74,15 @@
         <div class="more-wrap">
           <button id="more" class="tool" aria-label="More options" aria-haspopup="true" aria-expanded="false" title="More"><svg><use href="#i-more"/></svg></button>
           <div id="more-menu" class="more-menu glass" role="menu" hidden>
+            <button id="m-passport" class="touch-only" role="menuitem"><svg><use href="#i-book"/></svg><span>Passport</span></button>
+            <button id="m-circuit" class="touch-only" role="menuitem"><svg><use href="#i-flag"/></svg><span>Time trials</span></button>
             <button id="camera" role="menuitem" aria-label="Change camera"><svg><use href="#i-camera"/></svg><span>Camera</span><kbd>C</kbd></button>
             <button id="light" role="menuitem" aria-label="Change time of day"><svg><use href="#i-sun"/></svg><span>Time of day</span><kbd>T</kbd></button>
             <button id="sound" role="menuitem" aria-label="Enable game audio" aria-pressed="false"><svg><use href="#i-mute"/></svg><span>Sound</span></button>
             <button id="customize" role="menuitem" aria-label="Customize character"><svg><use href="#i-user"/></svg><span>Character</span><kbd>P</kbd></button>
-            <button id="help" role="menuitem" aria-label="Show game controls"><svg><use href="#i-help"/></svg><span>Controls</span><kbd>H</kbd></button>
+            <button id="help" role="menuitem" aria-label="Show game controls"><svg><use href="#i-help"/></svg><span>Controls &amp; settings</span><kbd>H</kbd></button>
+            <button id="m-recover" class="touch-only" role="menuitem"><svg><use href="#i-recover"/></svg><span>Back to road</span></button>
+            <button id="m-fullscreen" class="touch-only" role="menuitem" hidden><svg><use href="#i-expand"/></svg><span>Full screen</span></button>
           </div>
         </div>
       </nav>
@@ -132,10 +141,15 @@
     </figure>
     <div id="flash" class="flash" aria-hidden="true"></div>
 
-    <div class="touch-controls" aria-label="Touch driving controls">
-      <div><button data-hold="left" aria-label="Steer left"><svg><use href="#i-left"/></svg></button><button data-hold="right" aria-label="Steer right"><svg><use href="#i-right"/></svg></button></div>
-      <button class="touch-brake" data-hold="brake" aria-label="Brake">Brake</button>
-      <div><button data-hold="back" aria-label="Reverse"><svg><use href="#i-down"/></svg></button><button data-hold="forward" aria-label="Move forward"><svg><use href="#i-up"/></svg></button></div>
+    <div id="stick-zone" class="stick-zone" aria-hidden="true">
+      <div id="stick" class="stick"><div id="stick-knob" class="stick-knob"></div></div>
+    </div>
+    <div class="touch-pad" aria-label="Touch controls">
+      <button type="button" id="t-cam" class="t-btn t-cam" aria-label="Change camera"><svg><use href="#i-camera"/></svg></button>
+      <button type="button" class="t-btn t-drift car-only" data-hold="brake" aria-label="Handbrake for tight turns"><span>Drift</span></button>
+      <button type="button" class="t-btn t-brake vehicle-only" data-hold="back" aria-label="Brake, then reverse"><svg><use href="#i-down"/></svg><span>Brake</span></button>
+      <button type="button" class="t-btn t-gas vehicle-only" data-hold="forward" aria-label="Accelerate"><svg><use href="#i-up"/></svg><span>Gas</span></button>
+      <button type="button" id="t-sprint" class="t-btn t-sprint walk-only" aria-pressed="false" aria-label="Run"><svg><use href="#i-run"/></svg><span>Run</span></button>
     </div>
 
     <footer class="hud">
@@ -250,7 +264,8 @@
         <p id="store-order-status" class="store-order-status" role="status"></p>
       </section>
       <section id="help-panel" class="panel-body" hidden>
-        <dl class="controls-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Tighter turn in the car</dt><dd>Hold <kbd>Space</kbd> while steering</dd></div><div><dt>Look around (360°)</dt><dd>Click the scene, then move the mouse · drag on touch</dd></div><div><dt>Zoom / recentre camera / free cursor</dt><dd>Mouse wheel / <kbd>V</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Get in or out near a vehicle</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Order refreshments at Shamiyana</dt><dd><kbd>E</kbd> at counter or <kbd>B</kbd> in plaza</dd></div><div><dt>Emotes / Talk in room</dt><dd><kbd>Q</kbd> / <kbd>Y</kbd></dd></div><div><dt>Interact with nearby player (greet, selfie, chai, race, tag, ride)</dt><dd><kbd>F</kbd></dd></div><div><dt>Map: pan / zoom / select / waypoint / ping</dt><dd>Drag or <kbd>WASD</kbd> / scroll or <kbd>+</kbd><kbd>−</kbd> / click / double-click or <kbd>Enter</kbd> / right-click or <kbd>P</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer / style</dt><dd><kbd>M</kbd> / <kbd>G</kbd> / <kbd>P</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
+        <dl class="controls-list touch-help"><div><dt>Move</dt><dd>Drag anywhere on the left side</dd></div><div><dt>Look around</dt><dd>Drag on the right side</dd></div><div><dt>Zoom the camera</dt><dd>Pinch with two fingers</dd></div><div><dt>Run</dt><dd>Tap <b>Run</b>; it stops when you let go</dd></div><div><dt>Drive</dt><dd>Joystick steers · <b>Gas</b> / <b>Brake</b> (hold Brake to reverse)</dd></div><div><dt>Tighter turns in the car</dt><dd>Hold <b>Drift</b> while steering</dd></div><div><dt>Get in, order, interact</dt><dd>Tap the button that pops up</dd></div><div><dt>Walk / find a ride</dt><dd>Vehicle button under the map</dd></div><div><dt>Campus map</dt><dd>Tap the minimap</dd></div><div><dt>Passport, time trials, time of day</dt><dd>The ··· menu</dd></div></dl>
+        <dl class="controls-list key-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Tighter turn in the car</dt><dd>Hold <kbd>Space</kbd> while steering</dd></div><div><dt>Look around (360°)</dt><dd>Click the scene, then move the mouse · drag on touch</dd></div><div><dt>Zoom / recentre camera / free cursor</dt><dd>Mouse wheel / <kbd>V</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Get in or out near a vehicle</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Order refreshments at Shamiyana</dt><dd><kbd>E</kbd> at counter or <kbd>B</kbd> in plaza</dd></div><div><dt>Emotes / Talk in room</dt><dd><kbd>Q</kbd> / <kbd>Y</kbd></dd></div><div><dt>Interact with nearby player (greet, selfie, chai, race, tag, ride)</dt><dd><kbd>F</kbd></dd></div><div><dt>Map: pan / zoom / select / waypoint / ping</dt><dd>Drag or <kbd>WASD</kbd> / scroll or <kbd>+</kbd><kbd>−</kbd> / click / double-click or <kbd>Enter</kbd> / right-click or <kbd>P</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer / style</dt><dd><kbd>M</kbd> / <kbd>G</kbd> / <kbd>P</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
         <div class="look-settings">
           <label class="look-range"><span>Look sensitivity <output id="look-sensitivity-value">1.00×</output></span><input id="look-sensitivity" type="range" min="0.25" max="3" step="0.05" value="1"></label>
           <label class="look-range"><span>Steering sensitivity <output id="steer-sensitivity-value">1.00×</output></span><input id="steer-sensitivity" type="range" min="0.5" max="1.6" step="0.05" value="1"></label>

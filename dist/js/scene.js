@@ -515,9 +515,18 @@ export class World {
     this.scene.fog = new T.FogExp2(0xbaac9d, .00129);
     this.camera = new T.PerspectiveCamera(60, 1, .14, 4200);
     this.renderer = new T.WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, matchMedia('(pointer: coarse)').matches ? 1.45 : 1.75));
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    // Resolution adapts to the frame rate (see adapt()): phones start a little lower and climb if they keep up.
+    const dpr = devicePixelRatio || 1;
+    this.quality = {
+      max: Math.min(dpr, coarse ? 1.6 : 1.75), min: Math.min(dpr, coarse ? .7 : .9),
+      ceiling: Infinity, sum: 0, frames: 0, calm: 0, patience: 0
+    };
+    this.pixelRatio = Math.min(this.quality.max, coarse ? 1.2 : this.quality.max);
+    this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = T.PCFSoftShadowMap;
+    // Soft shadows take several extra texture reads per pixel; plain PCF looks nearly the same on a small screen.
+    this.renderer.shadowMap.type = coarse ? T.PCFShadowMap : T.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.outputEncoding = T.sRGBEncoding;
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -525,7 +534,6 @@ export class World {
     this.sky = buildSky(this.scene);
     this.sun = new T.DirectionalLight(0xffffff, 1.5);
     this.sun.castShadow = true;
-    const coarse = matchMedia('(pointer: coarse)').matches;
     this.sun.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
     const camera = this.sun.shadow.camera;
     Object.assign(camera, { left: -54, right: 54, top: 54, bottom: -54, near: 10, far: 240 });
@@ -584,6 +592,37 @@ export class World {
     this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
+  }
+
+  // Dynamic resolution. Called with each played frame's duration (ms). Drops resolution quickly when the
+  // frame rate sags, and only tries a higher one again after several smooth seconds, never above a level
+  // that already proved too slow, so it settles instead of oscillating.
+  adapt(ms) {
+    const q = this.quality;
+    q.sum += Math.min(ms, 100);
+    q.frames++;
+    if (q.sum < 1500) return;
+    const average = q.sum / q.frames;
+    q.sum = q.frames = 0;
+    let next = this.pixelRatio;
+    if (average > 25 && this.pixelRatio > q.min + .01) {
+      q.ceiling = this.pixelRatio;
+      q.calm = q.patience = 0;
+      next = Math.max(q.min, this.pixelRatio * (average > 40 ? .75 : .86));
+    } else if (average < 18.5 && this.pixelRatio < Math.min(q.max, q.ceiling - .08)) {
+      if (++q.calm < 3) return;
+      q.calm = 0;
+      next = Math.min(q.max, q.ceiling - .08, this.pixelRatio * 1.12);
+    } else {
+      // Smooth for a long while at the cap: a busy moment may have set it, so let it rise a little.
+      if (average < 18.5 && q.ceiling < Infinity && ++q.patience > 12) { q.ceiling += .1; q.patience = 0; }
+      q.calm = 0;
+      return;
+    }
+    if (Math.abs(next - this.pixelRatio) < .02) return;
+    this.pixelRatio = next;
+    this.renderer.setPixelRatio(next);
+    this.resize();
   }
 
   setLight(index) {

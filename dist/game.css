@@ -124,7 +124,6 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 .mini-tag{position:absolute;bottom:5px;left:6px;padding:4px 6px;border-radius:5px;background:#232922dc;display:flex;align-items:center;gap:5px;font-size:.68rem;color:#eae5d1}
 .mini-tag svg{width:13px;height:13px}
 .coordinates{justify-content:flex-end}
-.touch-controls{display:none}
 .panel{border:1px solid #4f7182;padding:0;background:#152c3a;color:#fff7e8;border-radius:17px;width:min(760px,calc(100% - 26px));max-height:calc(100dvh - 25px);box-shadow:0 24px 90px #11170ed6}
 .panel::backdrop{background:#0d110fb9;backdrop-filter:blur(5px)}
 .panel-head{display:flex;align-items:center;justify-content:space-between;padding:18px 20px;border-bottom:1px solid var(--line)}
@@ -172,7 +171,6 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 .controls-list dd{margin:0;color:#ddd5bc;text-align:right}
 .credits a,#lan-setup a{color:var(--yellow)}
 #help-recover{margin-bottom:12px}
-.touch-brake{font:650 .65rem Inter,sans-serif}
 .creator-screen{position:absolute;inset:0;z-index:6;display:flex;align-items:center;padding:24px;pointer-events:none;background:linear-gradient(90deg,rgba(9,20,28,.82),rgba(9,20,28,.16) 58%,transparent)}
 .creator-card{pointer-events:auto;width:min(420px,100%);max-height:calc(100dvh - 48px);overflow:auto;border-radius:18px;padding:20px;display:grid;gap:12px}
 .creator-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
@@ -224,10 +222,7 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 @media(max-width:1050px){.key-help{gap:6px}.key-help span:nth-child(2){display:none}.compass{width:170px}.topbar{inset-inline:16px}.mission{left:16px}.hud{inset-inline:16px}}
 @media(max-width:760px){.brand-mark{width:41px;height:41px}.brand-mark svg{width:28px;height:28px}.brand h1{font-size:1.12rem}.brand p{font-size:.61rem;margin-top:3px}.topbar{inset:12px 12px auto;grid-template-columns:auto 1fr auto;gap:5px}.toolbar{gap:2px;padding:3px}.tool{min-width:31px;min-height:33px;padding:5px}.tool svg{width:17px;height:17px}.map-tool{padding:5px 7px}.map-tool span,.map-tool kbd{display:none}.compass{justify-self:center;width:min(19vw,145px)}.mission{top:65px;left:12px;width:222px;padding:10px;border-radius:12px}.mission h2{font-size:1rem}.mission p{font-size:.81rem;margin:7px 0 9px}.mission-icon{width:30px;height:30px}.mission-icon svg{width:17px;height:17px}.mission-actions{margin-top:8px}.mission-foot{font-size:.65rem}.hud{inset:auto 12px 9px;gap:6px}.garage{min-width:0}.mode-list{gap:2px;padding:3px}.mode-list button{gap:4px;padding:4px 6px;min-height:37px;font-size:.73rem}.mode-list button svg{width:16px;height:16px}.mode-list kbd,.coordinates,.key-help{display:none}.speed{width:91px;padding:8px}.speed-row strong{font-size:1.7rem}.speed-row span,.speed-meta{font-size:.54rem}.minimap{width:103px;height:68px;border-radius:9px}.mini-tag{font-size:.56rem;padding:3px}.mini-tag svg{display:none}.mini-north{top:4px;right:4px;font-size:.56rem;padding:2px}.location{font-size:.56rem;margin-top:4px}}
 @media(max-width:455px){.compass{display:none}.topbar{grid-template-columns:1fr auto}.sound-tool{display:none}.mission{width:198px}.mission p{display:none}.mission-foot{margin-top:8px}.mission-actions{gap:4px}.text-button{font-size:.69rem}.text-button svg{width:12px;height:12px}.mode-list button{min-width:42px;flex-direction:column;gap:2px;padding-inline:2px}.speed{width:65px}.speed-row{gap:4px}.speed-row strong{font-size:1.43rem}.speed-row span,.speed-meta{font-size:.48rem}.minimap{width:66px}.mini-tag{font-size:.51rem}.map-options{flex-wrap:wrap}.select-wrap{flex-basis:100%}.panel-head,.panel-body{padding:12px}.stamp-grid{gap:5px}.stamp{padding:8px}}
-@media(pointer:coarse){.touch-controls{position:absolute;z-index:3;bottom:88px;left:12px;right:12px;display:flex;justify-content:space-between;pointer-events:none}.touch-controls>div{display:flex;gap:7px}.touch-controls button{pointer-events:auto;touch-action:none;display:grid;place-items:center;height:47px;width:47px;background:#252b25e5;border:1px solid #fff2c54d;border-radius:11px;color:#fff4d5}.touch-controls button:active{background:var(--yellow);color:var(--yellow-text)}.key-help{display:none}}
-@media(pointer:coarse){.ride-action{position:absolute;bottom:calc(100% + 55px);left:50%;transform:translateX(-50%);margin:0}.ride-action kbd{display:none}}
 @media(max-width:352px){.hud{inset-inline:6px;gap:4px}.mode-list button{min-width:39px;font-size:.65rem}.speed{width:59px}.minimap{width:57px}}
-@media(max-height:440px) and (pointer:coarse){.mission p,.mission-actions{display:none}.touch-controls{bottom:70px}.minimap{height:53px}.toast{bottom:120px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:0s!important}}
 /* Multiplayer peer actions, grouped */
 .peer-buttons{display:grid;gap:5px;justify-items:center}
@@ -327,3 +322,140 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 .key-help{transition:opacity .8s ease}
 .key-help.faded{opacity:0;pointer-events:none}
 @media (prefers-reduced-motion:reduce){.chat-dock.peek{animation:none}}
+/* ================= Touch devices: phones and tablets =================
+   html.touch is set from the pointer type, so a touchscreen laptop switches back on mouse use. */
+:root{--sat:env(safe-area-inset-top,0px);--sar:env(safe-area-inset-right,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--mini-w:clamp(118px,24vw,172px);--mini-h:calc(var(--mini-w)*.5625)}
+.stick-zone,.touch-pad,.touch-only,.touch-help{display:none}
+.touch body{overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.touch input,.touch select{-webkit-user-select:text;user-select:text}
+.touch .touch-only{display:flex}
+.touch .touch-help{display:grid}
+/* Desktop-only furniture */
+.touch kbd,.touch .brand,.touch .compass,.touch .coordinates,.touch .key-help,.touch .mini-tag,.touch #open-map,.touch .speed-meta,.touch .speed-meter,.touch .key-list{display:none!important}
+.touch .vignette{background:linear-gradient(0deg,rgba(7,17,27,.42),transparent 20%)}
+/* Top bar: just the tool buttons, top right */
+.touch .topbar{inset:calc(var(--sat) + 8px) calc(var(--sar) + 10px) auto auto;display:flex;justify-content:flex-end}
+.touch .toolbar{gap:3px;padding:4px;border-radius:15px}
+.touch .tool{min-width:44px;min-height:44px;padding:9px;border-radius:11px}
+.touch .tool svg{width:21px;height:21px}
+.touch .more-menu{min-width:220px;max-height:calc(100dvh - var(--sat) - 76px);overflow-y:auto;overscroll-behavior:contain}
+.touch .more-menu button{padding:12px;font-size:.93rem;min-height:46px}
+/* Minimap, place name and vehicle picker stack top left */
+.touch .minimap-area{position:fixed;top:calc(var(--sat) + 8px);left:calc(var(--sal) + 10px)}
+.touch .minimap{width:var(--mini-w);height:var(--mini-h);border-radius:14px}
+.touch .location{position:fixed;top:calc(var(--sat) + 12px + var(--mini-h));left:calc(var(--sal) + 12px);width:var(--mini-w);margin:0;justify-content:flex-start;font-size:.64rem;white-space:nowrap;overflow:hidden}
+.touch .location span{overflow:hidden;text-overflow:ellipsis}
+.touch .mode-list{position:fixed;top:calc(var(--sat) + 34px + var(--mini-h));left:calc(var(--sal) + 10px);display:flex;flex-wrap:wrap;gap:4px;padding:4px;border-radius:14px;max-width:calc(100vw - var(--sal) - var(--sar) - 20px);z-index:4}
+.touch .mode-list button{min-height:44px;min-width:44px;padding:6px 10px;font-size:.8rem}
+.touch .mode-list button svg{width:21px;height:21px}
+.touch .mode-list:not(.open) button[aria-pressed=false]{display:none}
+.touch .mode-list:not(.open) button span{display:none}
+.touch .mode-list:not(.open)::after{content:'';width:0;height:0;align-self:center;margin:0 4px 0 -2px;border:4px solid transparent;border-top:5px solid #eceadf;transform:translateY(2px)}
+/* Objective: a slim chip under the tool buttons, only while there is somewhere to go */
+.touch .mission{left:auto;right:calc(var(--sar) + 10px);top:calc(var(--sat) + 64px);width:auto;max-width:min(320px,calc(100vw - var(--mini-w) - var(--sal) - var(--sar) - 40px));display:flex;align-items:center;gap:10px;padding:6px 11px 6px 6px;border-radius:13px;z-index:2}
+.touch .mission.compact{display:none}
+.touch .mission p,.touch .mission .progress-line,.touch .mission .mission-actions,.touch .mission .eyebrow{display:none}
+.touch .mission-top{min-width:0;gap:8px}
+.touch .mission-top>div{min-width:0}
+.touch .mission-icon{width:30px;height:30px;flex:none}
+.touch .mission-icon svg{width:17px;height:17px}
+.touch .mission h2{margin:0;font-size:.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.touch .mission-foot{flex:none;display:grid;justify-items:end;gap:2px;font-size:.66rem}
+/* Messages float in the middle band, clear of the corners */
+.touch .toast{top:calc(var(--sat) + 22%);font-size:.9rem}
+.touch .emote-bar{top:calc(var(--sat) + 64px);right:calc(var(--sar) + 10px);display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-width:min(440px,calc(100vw - 20px))}
+.touch .emote-bar button{min-height:42px;padding:6px 4px;font-size:.8rem}
+.touch .chat-dock{top:calc(var(--sat) + 8px);bottom:auto;left:50%;right:auto;transform:translateX(-50%);width:min(340px,38vw)}
+.touch .chat-dock .chat-quick button{padding:6px 11px;font-size:.78rem}
+.touch .chat-form input{font-size:16px;padding:8px 10px}
+.touch .chat-form .action{min-height:40px}
+.touch .photo-card{left:calc(50% - min(120px,30vw));top:calc(var(--sat) + 64px);bottom:auto;width:min(240px,60vw)}
+/* Contextual actions (get in, order, interact) sit just above the right thumb */
+.touch .hud{inset:0;display:block}
+.touch .garage{position:fixed;right:calc(var(--sar) + 14px);bottom:calc(var(--sab) + 176px);display:flex;flex-direction:column;align-items:flex-end;gap:8px;min-width:0;max-width:min(380px,62vw);pointer-events:none}
+.touch .garage>*{pointer-events:auto}
+.touch .ride-action,.touch .store-action{margin:0;min-height:50px;padding:10px 18px;border-radius:999px;font-size:.92rem;max-width:100%;overflow:hidden;text-overflow:ellipsis;box-shadow:0 6px 18px #061b2b80}
+.touch .ride-action{background:var(--yellow);color:var(--yellow-text);border-color:var(--yellow)}
+.touch .ride-action svg{color:var(--yellow-text)}
+.touch .store-action span,.touch .ride-action span{overflow:hidden;text-overflow:ellipsis}
+.touch .peer-action{margin:0;max-height:calc(100dvh - var(--sat) - var(--sab) - 250px);overflow-y:auto;overscroll-behavior:contain}
+.touch .peer-action.compact .peer-buttons button{padding:10px 16px;font-size:.88rem}
+.touch .peer-buttons button{min-height:38px;padding:7px 12px;font-size:.82rem}
+.touch .peer-close{padding:6px!important}
+.touch .peer-close svg{width:19px;height:19px}
+/* Speed: a small chip at the bottom while driving */
+.touch .speed-area{position:fixed;left:50%;bottom:calc(var(--sab) + 12px);transform:translateX(-50%)}
+.touch .speed{width:auto;padding:6px 14px;border-radius:999px}
+.touch .speed-row{gap:5px}
+.touch .speed-row strong{font-size:1.45rem}
+.touch main[data-mode=walk] .speed-area{display:none}
+/* Virtual joystick: appears wherever the left thumb lands */
+.touch .stick-zone{display:block;position:absolute;z-index:2;left:0;bottom:0;width:min(46%,440px);height:62%;touch-action:none}
+.stick{position:absolute;left:calc(var(--sal) + 88px);top:calc(100% - var(--sab) - 88px);width:124px;height:124px;margin:-62px 0 0 -62px;border-radius:50%;background:radial-gradient(circle,#0e27361f 0 45%,#0e27366b 72%);border:2px solid #ffffff3d;opacity:.5;transition:opacity .25s;pointer-events:none}
+.stick.active{opacity:1;transition:none}
+.stick-knob{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#fffaf0,#e7dcc0);box-shadow:0 3px 12px #0007;will-change:transform}
+main:not([data-mode=walk]) .stick{border-radius:62px/40px;height:80px;margin-top:-40px}
+main:not([data-mode=walk]) .stick::before{content:'';position:absolute;left:14px;right:14px;top:50%;height:2px;background:#ffffff40}
+/* Right-thumb buttons */
+.touch .touch-pad{display:grid;position:absolute;z-index:3;right:calc(var(--sar) + 14px);bottom:calc(var(--sab) + 14px);grid-template-columns:auto auto;grid-template-areas:"drift cam" "brake main";gap:10px 12px;align-items:end;justify-items:center;touch-action:none}
+.t-btn{display:grid;place-items:center;align-content:center;gap:1px;border-radius:50%;background:#0e2736c9;border:2px solid #ffffff42;color:#fff8e6;font:800 .66rem Inter,sans-serif;letter-spacing:.06em;text-transform:uppercase;touch-action:none;box-shadow:0 5px 16px #00000050;transition:transform .08s,background .12s}
+.t-btn svg{width:24px;height:24px}
+.t-btn.held,.t-btn[aria-pressed=true]{background:var(--yellow);color:var(--yellow-text);border-color:var(--yellow);transform:scale(.94)}
+.t-cam{grid-area:cam;width:48px;height:48px}
+.t-cam svg{width:21px;height:21px}
+.t-sprint,.t-gas{grid-area:main;width:80px;height:80px}
+.t-gas{border-radius:24px;height:92px;width:74px;background:#1d4a3acc;border-color:#6debd08a}
+.t-gas.held{background:var(--mint);border-color:var(--mint);color:#0f2622}
+.t-brake{grid-area:brake;width:68px;height:76px;border-radius:22px;background:#4a2320cc;border-color:#ff9a8a80}
+.t-brake.held{background:#ff9a8a;border-color:#ff9a8a;color:#2a0d0a}
+.t-drift{grid-area:drift;width:54px;height:54px}
+main[data-mode=walk] .vehicle-only,main[data-mode=passenger] .vehicle-only,main:not([data-mode=walk]) .walk-only,main:not([data-mode=car]) .car-only{display:none!important}
+main[data-mode=passenger] .stick-zone{display:none!important}
+/* The character creator covers the HUD */
+.touch main.creating :is(.hud,.topbar,.touch-pad,.stick-zone,.mission,.emote-bar,.chat-dock){display:none!important}
+.touch .creator-card{gap:10px}
+.touch .creator-actions{position:sticky;bottom:0;margin:0 -2px;padding:8px 2px 2px;background:#0f202af7;box-shadow:0 -10px 14px #0f202acc}
+.touch .creator-actions button{min-height:48px}
+.touch .pill{min-height:38px;padding:8px 13px}
+.touch .swatch{width:30px;height:30px}
+.touch .select-wrap input,.touch .select-wrap select{font-size:16px;min-height:46px}
+/* Panels: near full screen, no expensive blur */
+.touch .panel{width:min(760px,calc(100% - 16px));max-height:calc(100dvh - var(--sat) - var(--sab) - 12px);overscroll-behavior:contain}
+.touch .panel.wide{width:calc(100% - 16px)}
+.touch .panel::backdrop{backdrop-filter:none;background:#0d110fd0}
+.touch .panel-head .tool{min-width:46px;min-height:46px}
+.touch .panel.wide #full-map{height:max(220px,calc(100dvh - var(--sat) - var(--sab) - 200px))}
+.touch .map-zoom{top:10px;gap:7px}
+.touch .map-zoom button{width:44px;height:44px;font-size:1.35rem}
+.touch .map-card-actions button{min-height:42px;padding:9px 13px;font-size:.84rem}
+.touch .stamp,.touch .course{padding:13px}
+.touch .text-button{min-height:42px}
+/* Phones held sideways: little height, so tighten everything vertical */
+@media(max-height:520px){
+  .touch{--mini-w:clamp(118px,20vw,160px)}
+  .touch .panel-head{padding:8px 12px}
+  .touch .panel-head h2{font-size:1.2rem}
+  .touch .panel-head .eyebrow{display:none}
+  .touch .panel-body{padding:10px 12px 12px}
+  .touch .panel.wide #full-map{height:calc(100dvh - var(--sat) - var(--sab) - 92px);min-height:200px}
+  .touch .map-body{padding-top:8px}
+  .touch .map-foot{display:none}
+  .touch .map-card{left:auto;right:8px;top:8px;bottom:8px;width:min(270px,42%);overflow-y:auto}
+  .touch .map-zoom{right:auto;left:8px}
+  .touch .store-items{max-height:none}
+  .touch .t-sprint{width:72px;height:72px}
+  .touch .t-gas{height:84px;width:70px}
+  .touch .t-brake{height:70px;width:64px}
+  .touch .garage{bottom:calc(var(--sab) + 160px)}
+  .creator-screen{align-items:stretch;padding:8px calc(var(--sal) + 8px);background:linear-gradient(90deg,rgba(9,20,28,.86),rgba(9,20,28,.2) 58%,transparent)}
+  .creator-card{width:min(400px,54vw);max-height:none;height:100%;padding:12px 14px;gap:8px}
+  .creator-sub{display:none}
+  .creator-head h2{font-size:1.2rem}
+}
+/* Phones held upright: the bottom band gets busy, so lift the speed chip and widen the joystick area */
+@media(orientation:portrait){
+  .touch .stick-zone{width:55%;height:48%}
+  .touch .speed-area{bottom:calc(var(--sab) + 200px);left:calc(var(--sal) + 12px);transform:none}
+  .touch .chat-dock{top:calc(var(--sat) + 116px);left:calc(var(--sal) + 10px);transform:none;width:calc(100% - var(--sal) - var(--sar) - 20px)}
+  .touch .emote-bar{grid-template-columns:repeat(4,1fr)}
+}

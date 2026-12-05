@@ -1414,10 +1414,13 @@ export class Player {
   update(dt, input, campus) {
     this.animDt = dt;
     const config = modes[this.mode];
-    const motion = Number(!!input.forward) - Number(!!input.back);
-    const steer = Number(!!input.right) - Number(!!input.left);
+    // A touch joystick supplies analog axes (-1…1); keys fall back to on/off.
+    const motion = Number.isFinite(input.motion) ? clamp(input.motion, -1, 1) : Number(!!input.forward) - Number(!!input.back);
+    const steer = Number.isFinite(input.steer) ? clamp(input.steer, -1, 1) : Number(!!input.right) - Number(!!input.left);
     const onFoot = this.mode === 'walk';
     const intent = onFoot ? Math.min(1, Math.hypot(motion, steer)) : motion;
+    // On foot, a part-way push walks slower; most of the stick's travel already reaches full pace.
+    const pace = onFoot ? Math.min(1, intent * 1.3) : 1;
     const surface = campus.surface(this.x, this.z).name;
     const size = Math.abs(this.speed);
     const hard = this.mode === 'car' || this.mode === 'scooter';
@@ -1427,7 +1430,7 @@ export class Player {
     const cornering = onFoot ? 1 : 1 - config.corner * Math.abs(this.steer) * Math.min(1, size / config.speed);
     const max = (input.boost ? config.boost : config.speed) * traction * cornering;
     const directionChange = !onFoot && intent * this.speed < -.34;
-    const target = input.brake || directionChange ? 0 : intent > 0 ? max : intent < 0 ? -config.reverse : 0;
+    const target = input.brake || directionChange ? 0 : intent > 0 ? max * pace : intent < 0 ? -config.reverse : 0;
     const power = Math.max(.24, 1 - size / Math.max(max, .1) * .70);
     const rate = input.brake || directionChange ? config.brake :
       intent ? Math.abs(target) < size ? config.drag + 2 : config.accel * (onFoot ? 1 : power) : config.drag;

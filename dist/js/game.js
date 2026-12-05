@@ -5,6 +5,16 @@ import { CampusMap } from './minimap.js';
 import { createBubbleSprite, cssColor, Multiplayer, peerColor, seatOffset } from './multiplayer.js';
 
 const $ = id => document.getElementById(id);
+// The touch layout (joystick, pedals, slim HUD) follows the pointer actually in use, so a
+// touchscreen laptop flips back to the keyboard layout as soon as the mouse is used.
+const rootClass = document.documentElement.classList;
+const isTouch = () => rootClass.contains('touch');
+rootClass.toggle('touch', matchMedia('(pointer: coarse)').matches ||
+  (navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches));
+addEventListener('pointerdown', event => {
+  if (event.pointerType === 'touch') rootClass.add('touch');
+  else if (event.pointerType === 'mouse') rootClass.remove('touch');
+}, true);
 const vectorIcon = name => '<svg aria-hidden="true"><use href="#i-' + name + '"/></svg>';
 const storageKey = 'iitj-campus-drive-v1';
 const profileKey = 'iitj-campus-drive-profile-v1';
@@ -180,6 +190,10 @@ async function start() {
   const panel = $('panel');
   const held = new Set();
   const touches = new Map();
+  // Left-thumb joystick: x right, y down, each -1…1 after the dead zone.
+  const stick = { id: null, x: 0, y: 0 };
+  let sprint = false;
+  const main = $('game');
   const view = {
     type: 'chase', orbit: 0, pitch: 0, targetOrbit: 0, targetPitch: 0, walkYaw: player.yaw, lastLook: -Infinity,
     zoom: 1, targetZoom: 1
@@ -281,7 +295,7 @@ async function start() {
       : passportGuidance ? 'CAMPUS PASSPORT' : 'OPEN WORLD';
     UI.title.textContent = target?.name || (passportGuidance ? 'Passport complete' : 'Free roam');
     UI.detail.textContent = trial ? 'Checkpoint ' + (trial.index + 1) + ' of ' + trial.course.checkpoints.length
-      : rideTarget ? 'Walk up to the vehicle and press Enter to get in.'
+      : rideTarget ? (isTouch() ? 'Walk up to the vehicle and tap Enter to get in.' : 'Walk up to the vehicle and press Enter to get in.')
       : waypoint ? 'Follow the marker or use the campus map.'
       : target?.description || 'Explore on foot or find a parked ride.';
     readObjectiveDistance();
@@ -360,7 +374,7 @@ async function start() {
     view.walkYaw = player.yaw;
     forceCamera = true;
     audio.chime();
-    say('Entered ' + portal.name + ' · Walk around or press E at door to exit');
+    say('Entered ' + portal.name + (isTouch() ? ' · Tap Exit at the door to leave' : ' · Walk around or press E at door to exit'));
   }
 
   function exitBuildingPortal() {
@@ -797,7 +811,7 @@ async function start() {
     } else if (!roomWelcomed) {
       roomWelcomed = true;
       $('chat-log').replaceChildren();
-      addChatLine('', 'Joined ' + session.room + '. Press Y to chat or F near players to interact!', true);
+      addChatLine('', 'Joined ' + session.room + (isTouch() ? '. Tap the chat icon to talk, or walk up to players to interact!' : '. Press Y to chat or F near players to interact!'), true);
     }
     $('active-room').hidden = !session;
     $('join-submit').disabled = status === 'joining';
@@ -916,7 +930,7 @@ async function start() {
     player.gesture = seat === 'pillion' ? 'pillion' : seat === 'cycle' ? 'cycle-pillion' : 'car-seat';
     view.ridingMode = mode;
     network.sendInteraction(peer.id, 'ride-request').catch(() => {});
-    say('Riding with ' + peer.name + '. Press F or Enter to hop off.');
+    say('Riding with ' + peer.name + (isTouch() ? '. Tap Hop off to get down.' : '. Press F or Enter to hop off.'));
     updatePeerPrompt();
   }
 
@@ -995,7 +1009,7 @@ async function start() {
     } else if (evt.kind === 'race-invite' && evt.targetId === me) {
       const dest = points.get(evt.label) || campus.destinations[0];
       pendingInvite = { kind: 'race', fromId: evt.fromId, fromName: evt.fromName, dest, expires: performance.now() + 18_000 };
-      say(evt.fromName + ' challenged you to race to ' + dest.name + '! Press F to accept.');
+      say(evt.fromName + ' challenged you to race to ' + dest.name + '!' + (isTouch() ? ' Tap Accept.' : ' Press F to accept.'));
       addChatLine('', evt.fromName + ' challenged you to race to ' + dest.name + '.', true);
     } else if (evt.kind === 'race-accept' && (evt.targetId === me || isMine)) {
       const dest = points.get(evt.label) || campus.destinations[0];
@@ -1013,7 +1027,7 @@ async function start() {
       if (!isMine) say(evt.fromName + ' won the race to ' + name + '!');
     } else if (evt.kind === 'tag-invite' && evt.targetId === me) {
       pendingInvite = { kind: 'tag', fromId: evt.fromId, fromName: evt.fromName, expires: performance.now() + 18_000 };
-      say(evt.fromName + ' wants to play tag! Press F to accept.');
+      say(evt.fromName + ' wants to play tag!' + (isTouch() ? ' Tap Play tag.' : ' Press F to accept.'));
       addChatLine('', evt.fromName + ' wants to play tag.', true);
     } else if (evt.kind === 'tag-accept' && (evt.targetId === me || isMine)) {
       // The inviter starts as IT.
@@ -1191,7 +1205,7 @@ async function start() {
       const btn = document.createElement('button');
       btn.type = 'button';
       if (action.primary) btn.className = 'primary';
-      btn.textContent = action.text;
+      btn.textContent = isTouch() ? action.text.replace(/ \(F\)$/, '') : action.text;
       if (action.hint) {
         const kbd = document.createElement('kbd');
         kbd.textContent = action.hint;
@@ -1320,7 +1334,9 @@ async function start() {
     };
     $('map-card-kind').textContent = current ? kinds[current.kind] : 'CAMPUS MAP';
     $('map-card-title').textContent = current ? current.name : 'Select a destination';
-    let meta = 'Drag to pan · scroll or pinch to zoom · click to select · double-click to set a waypoint · right-click or long-press to ping.';
+    let meta = isTouch()
+      ? 'Drag to pan · pinch to zoom · tap to select · double-tap for a waypoint · long-press to ping.'
+      : 'Drag to pan · scroll or pinch to zoom · click to select · double-click to set a waypoint · right-click or long-press to ping.';
     if (current) {
       const distance = Math.hypot(current.x - player.x, current.z - player.z);
       const parts = [current.kind === 'self' ? 'Your position' : displayDistance(distance) + ' away'];
@@ -1644,13 +1660,42 @@ async function start() {
   function inputState() {
     const active = new Set([...held].map(key => buttons.get(key)));
     for (const value of touches.values()) active.add(value);
-    return Object.fromEntries(['forward', 'back', 'left', 'right', 'brake', 'boost'].map(key => [key, active.has(key)]));
+    const state = Object.fromEntries(['forward', 'back', 'left', 'right', 'brake', 'boost'].map(key => [key, active.has(key)]));
+    if (sprint && player.mode === 'walk') state.boost = true;
+    let motion = Number(state.forward) - Number(state.back);
+    let steer = Number(state.right) - Number(state.left);
+    if (stick.id !== null) {
+      // On foot the stick walks in any direction; in a vehicle it only steers, and the pedals drive.
+      steer = clamp(steer + stick.x, -1, 1);
+      if (player.mode === 'walk') motion = clamp(motion - stick.y, -1, 1);
+    }
+    state.motion = motion;
+    state.steer = steer;
+    return state;
   }
 
   function resetInput() {
     held.clear();
     touches.clear();
     drag = null;
+    releaseStick();
+    for (const button of document.querySelectorAll('.t-btn.held')) button.classList.remove('held');
+  }
+
+  function setSprint(on) {
+    sprint = on;
+    $('t-sprint').setAttribute('aria-pressed', String(on));
+  }
+
+  function releaseStick() {
+    stick.id = null;
+    stick.x = stick.y = 0;
+    const base = $('stick');
+    base.classList.remove('active');
+    base.style.left = base.style.top = '';
+    $('stick-knob').style.transform = '';
+    // Running stops when the thumb comes off, like most mobile games.
+    if (sprint) setSprint(false);
   }
 
   const compassPoints = new Map([[0, 'N'], [45, 'NE'], [90, 'E'], [135, 'SE'], [180, 'S'], [225, 'SW'], [270, 'W'], [315, 'NW']]);
@@ -1675,6 +1720,11 @@ async function start() {
 
   function readout() {
     const activeMode = riding ? riding.mode : player.mode;
+    const hudMode = riding ? 'passenger' : player.mode;
+    if (main.dataset.mode !== hudMode) {
+      main.dataset.mode = hudMode;
+      if (hudMode !== 'walk') setSprint(false);
+    }
     UI.speed.textContent = Math.round(Math.abs(player.speed) * 3.6);
     UI.speedBar.style.width = Math.min(100, Math.abs(player.speed) / modes[activeMode].boost * 100) + '%';
     UI.surface.textContent = riding ? 'PASSENGER' : player.mode === 'walk' ? 'ON FOOT'
@@ -1773,12 +1823,12 @@ async function start() {
         }
       }
       const input = inputState();
-      const motionInput = Number(!!input.forward) - Number(!!input.back);
-      const steerInput = Number(!!input.right) - Number(!!input.left);
+      const motionInput = input.motion;
+      const steerInput = input.steer;
       const lookIdle = time - view.lastLook;
       if (view.type === 'chase') {
         if (player.mode === 'walk' && !riding) {
-          if (!drag && lookIdle > 450 && steerInput !== 0 && motionInput >= 0) {
+          if (!drag && lookIdle > 450 && Math.abs(steerInput) > .05 && motionInput >= 0) {
             view.walkYaw += steerInput * (motionInput > 0 ? .95 : .48) * dt;
           }
         } else if ((riding || Math.abs(player.speed) > 1.2) && !drag && lookIdle > 1400) {
@@ -1795,7 +1845,7 @@ async function start() {
       view.zoom += (view.targetZoom - view.zoom) * (forceCamera ? 1 : 1 - Math.exp(-dt * 12));
       input.walkHeading = view.walkYaw + view.orbit;
       input.steerSensitivity = look.steering;
-      if (pairMove && !riding) stepPairMove(dt, time, !!(motionInput || steerInput));
+      if (pairMove && !riding) stepPairMove(dt, time, Math.abs(motionInput) + Math.abs(steerInput) > .05);
       if (!riding) {
         const steps = Math.max(1, Math.ceil(dt / .023));
         for (let step = 0; step < steps; step++) player.update(dt / steps, input, campus);
@@ -1811,6 +1861,7 @@ async function start() {
       students.update(dt, player, world.night);
       wildlife.update(dt, player, time / 1000);
       world.draw(player, view, time / 1000, dt, forceCamera);
+      if (!forceCamera) world.adapt(elapsed * 1000);
       forceCamera = false;
       // Read the frame straight after rendering, while the drawing buffer still holds it.
       if (selfie && !selfie.captured && time >= selfie.shootAt) {
@@ -1827,7 +1878,7 @@ async function start() {
     updatePings(time);
     if (paused && !document.hidden) network.tick(time, dt, player, riding ? { hostId: riding.hostId, seat: riding.seat } : null);
     // The radar redraws at ~30 fps so it turns smoothly with the camera; the open full map at ~16 fps.
-    if (time - lastMini > 33) {
+    if (time - lastMini > (isTouch() ? 50 : 33)) {
       lastMini = time;
       const state = mapState();
       map.render($('mini'), state);
@@ -1998,6 +2049,7 @@ async function start() {
     toggleChat(false);
     peekChat();
   };
+  if (isTouch()) $('chat-input').placeholder = 'Say something…';
   for (const btn of document.querySelectorAll('#chat-quick [data-quick]')) {
     btn.onclick = () => network.sendChat(btn.dataset.quick).catch(() => {});
   }
@@ -2084,13 +2136,16 @@ async function start() {
     $('creator-close').hidden = initial;
     $('creator-start').textContent = initial ? 'Enter Campus' : 'Save Look';
     $('creator').hidden = false;
+    main.classList.add('creating');
     applyDraft();
-    setTimeout(() => $('creator-name').focus(), 40);
+    // On a phone, focusing the name would throw the keyboard over the character preview.
+    if (!isTouch()) setTimeout(() => $('creator-name').focus(), 40);
   }
 
   function closeCreator() {
     creatorOpen = false;
     $('creator').hidden = true;
+    main.classList.remove('creating');
     forceCamera = true;
     resetLook(true);
   }
@@ -2133,6 +2188,11 @@ async function start() {
     const wasFirst = firstStart;
     closeCreator();
     say('Welcome to IITJ, ' + chosenName + '!');
+    if (wasFirst && isTouch()) {
+      // Like an installed game: take the whole screen (this tap counts as the required user gesture).
+      if (canFullscreen && !inFullscreen()) setFullscreen(true);
+      if (innerHeight > innerWidth) setTimeout(() => say('Tip: turn your phone sideways for a wider view'), 3400);
+    }
     if (wasFirst && invitedRoom && $('room-code').value === invitedRoom) openPanel('online');
   };
   $('sound').onclick = async () => {
@@ -2144,21 +2204,130 @@ async function start() {
     } catch { say('Game audio is unavailable in this browser.'); }
   };
   $('ride-action').onclick = () => interactWithVehicle();
-  for (const button of document.querySelectorAll('[data-mode]')) button.onclick = () => chooseTransport(button.dataset.mode);
+  // On touch the vehicle picker shows only the current mode; a tap opens the full row.
+  const modeList = document.querySelector('.mode-list');
+  for (const button of document.querySelectorAll('[data-mode]')) {
+    button.onclick = () => {
+      if (isTouch() && !modeList.classList.contains('open')) { modeList.classList.add('open'); return; }
+      modeList.classList.remove('open');
+      chooseTransport(button.dataset.mode);
+    };
+  }
+  document.addEventListener('pointerdown', event => {
+    if (modeList.classList.contains('open') && !event.target.closest('.mode-list')) modeList.classList.remove('open');
+  });
   for (const button of document.querySelectorAll('[data-hold]')) {
     button.onpointerdown = event => {
-      button.setPointerCapture(event.pointerId);
+      try { button.setPointerCapture(event.pointerId); } catch {}
       touches.set(event.pointerId, button.dataset.hold);
+      button.classList.add('held');
+      navigator.vibrate?.(8);
       event.preventDefault();
     };
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-      button.addEventListener(type, event => touches.delete(event.pointerId));
+      button.addEventListener(type, event => {
+        touches.delete(event.pointerId);
+        if (![...touches.values()].includes(button.dataset.hold)) button.classList.remove('held');
+      });
     }
   }
+  $('t-cam').onclick = camera;
+  $('t-sprint').onclick = () => setSprint(!sprint);
+
+  // Floating joystick: the base jumps to wherever the thumb lands in the left-hand zone.
+  const stickZone = $('stick-zone'), stickBase = $('stick'), stickKnob = $('stick-knob');
+  const STICK_RADIUS = 52, DEAD_ZONE = .14;
+  let stickOrigin = null;
+  stickZone.addEventListener('pointerdown', event => {
+    if (stick.id !== null || panel.open || creatorOpen) return;
+    event.preventDefault();
+    try { stickZone.setPointerCapture(event.pointerId); } catch {}
+    const rect = stickZone.getBoundingClientRect();
+    // Keep the whole base on screen even when the thumb lands near an edge.
+    const x = clamp(event.clientX - rect.left, 64, rect.width - 20);
+    const y = clamp(event.clientY - rect.top, 20, rect.height - 64);
+    stickOrigin = { x: rect.left + x, y: rect.top + y };
+    stick.id = event.pointerId;
+    stickBase.style.left = x + 'px';
+    stickBase.style.top = y + 'px';
+    stickBase.classList.add('active');
+    moveStick(event);
+  });
+  function moveStick(event) {
+    let dx = event.clientX - stickOrigin.x, dy = event.clientY - stickOrigin.y;
+    if (player.mode !== 'walk') dy = 0;
+    const length = Math.hypot(dx, dy);
+    if (length > STICK_RADIUS) { dx *= STICK_RADIUS / length; dy *= STICK_RADIUS / length; }
+    stickKnob.style.transform = 'translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px)';
+    // Rescale past the dead zone so small, deliberate pushes still give fine control.
+    const amount = Math.min(1, length / STICK_RADIUS);
+    const live = amount < DEAD_ZONE ? 0 : (amount - DEAD_ZONE) / (1 - DEAD_ZONE);
+    const scale = length > 0 ? live / Math.min(length, STICK_RADIUS) : 0;
+    stick.x = dx * scale;
+    stick.y = dy * scale;
+  }
+  stickZone.addEventListener('pointermove', event => {
+    if (event.pointerId === stick.id) moveStick(event);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    stickZone.addEventListener(type, event => { if (event.pointerId === stick.id) releaseStick(); });
+  }
+  for (const element of [stickZone, document.querySelector('.touch-pad')]) {
+    element.addEventListener('contextmenu', event => event.preventDefault());
+  }
+
+  // A tap from a second finger (say, the right thumb while the left one steers) does not always
+  // produce a click, so fire it from pointerup for HUD buttons and ignore any duplicate click that follows.
+  const secondTaps = new Map();
+  let echo = null;
+  const hudButton = target => target.closest?.('button:not([data-hold]), a.action');
+  document.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'touch' || event.isPrimary) return;
+    const button = hudButton(event.target);
+    if (button && !button.closest('dialog')) secondTaps.set(event.pointerId, { button, x: event.clientX, y: event.clientY });
+  }, true);
+  document.addEventListener('pointerup', event => {
+    const tap = secondTaps.get(event.pointerId);
+    secondTaps.delete(event.pointerId);
+    if (!tap || hudButton(event.target) !== tap.button || tap.button.disabled) return;
+    if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 24) return;
+    tap.button.click();
+    echo = { button: tap.button, until: performance.now() + 500 };
+  }, true);
+  document.addEventListener('pointercancel', event => secondTaps.delete(event.pointerId), true);
+  document.addEventListener('click', event => {
+    if (!echo || performance.now() > echo.until || event.isTrusted === false) return;
+    if (hudButton(event.target) === echo.button) { echo = null; event.stopPropagation(); event.preventDefault(); }
+  }, true);
+
+  // Touch-only menu items standing in for the desktop objective card and key shortcuts.
+  $('m-passport').onclick = () => openPanel('passport');
+  $('m-circuit').onclick = () => openPanel('circuit');
+  $('m-recover').onclick = recover;
+  const fullscreenTarget = document.documentElement;
+  const canFullscreen = !!(fullscreenTarget.requestFullscreen || fullscreenTarget.webkitRequestFullscreen);
+  const inFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  function setFullscreen(on) {
+    try {
+      const request = on
+        ? (fullscreenTarget.requestFullscreen || fullscreenTarget.webkitRequestFullscreen).call(fullscreenTarget, { navigationUI: 'hide' })
+        : (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      request?.catch?.(() => {});
+    } catch {}
+  }
+  const syncFullscreenItem = () => {
+    $('m-fullscreen').querySelector('span').textContent = inFullscreen() ? 'Exit full screen' : 'Full screen';
+  };
+  $('m-fullscreen').hidden = !canFullscreen;
+  $('m-fullscreen').onclick = () => setFullscreen(!inFullscreen());
+  document.addEventListener('fullscreenchange', syncFullscreenItem);
+  document.addEventListener('webkitfullscreenchange', syncFullscreenItem);
   function pointerPosition(event) {
     return { id: event.pointerId, x: event.clientX, y: event.clientY };
   }
 
+  const fingers = new Map();
+  let pinch = null;
   const pitchRange = () => view.type === 'first' ? [-1.4, 1.4] : [-.32, 1.05];
   const lookLocked = () => document.pointerLockElement === canvas;
 
@@ -2213,8 +2382,9 @@ async function start() {
       capturePointer(event.pointerId);
       return;
     }
-    if (panel.open || drag) return;
+    if (panel.open) return;
     if (event.pointerType === 'mouse') {
+      if (drag) return;
       if (lookLocked()) return;
       if (event.button !== 0 && event.button !== 2) return;
       // Click captures the mouse for free 360° look; dragging works too if the browser refuses the lock.
@@ -2225,8 +2395,17 @@ async function start() {
       return;
     }
     if (event.button !== 0) return;
-    drag = pointerPosition(event);
+    fingers.set(event.pointerId, pointerPosition(event));
     capturePointer(event.pointerId);
+    if (fingers.size === 2) {
+      // Two fingers on the view: pinch to zoom instead of looking around.
+      const [a, b] = [...fingers.values()];
+      pinch = { distance: Math.hypot(a.x - b.x, a.y - b.y) };
+      drag = null;
+      return;
+    }
+    if (drag || pinch) return;
+    drag = pointerPosition(event);
   };
   canvas.onpointermove = event => {
     if (creatorOpen) {
@@ -2255,6 +2434,16 @@ async function start() {
       if (drag) drag = { ...drag, x: event.clientX, y: event.clientY };
       return;
     }
+    if (fingers.has(event.pointerId)) fingers.set(event.pointerId, pointerPosition(event));
+    if (pinch && fingers.size === 2) {
+      const [a, b] = [...fingers.values()];
+      const distance = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinch.distance > 20 && distance > 20 && view.type !== 'first') {
+        view.targetZoom = clamp(view.targetZoom * pinch.distance / distance, .55, 2.4);
+      }
+      pinch.distance = distance;
+      return;
+    }
     if (!drag || drag.id !== event.pointerId) return;
     const next = pointerPosition(event);
     const dx = clamp(next.x - drag.x, -120, 120), dy = clamp(next.y - drag.y, -120, 120);
@@ -2266,6 +2455,13 @@ async function start() {
   function endDrag(event) {
     if (creatorDrag?.id === event.pointerId) creatorDrag = null;
     if (drag?.id === event.pointerId) drag = null;
+    if (!fingers.delete(event.pointerId)) return;
+    if (fingers.size < 2) pinch = null;
+    // Lifting one finger of a pinch carries on as a look drag with the other.
+    if (fingers.size === 1 && !drag) {
+      const [[id, at]] = fingers;
+      drag = { id, x: at.x, y: at.y };
+    }
   }
   canvas.onpointerup = endDrag;
   canvas.onpointercancel = endDrag;
