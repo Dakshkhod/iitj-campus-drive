@@ -184,7 +184,10 @@ function flowerBed(rng) {
   return merge(parts, rng);
 }
 
-export function buildVegetation(scene, campus, extraSpots = []) {
+// lowPower (phones): detailed trees give way to simple ones sooner, far trees stop at the shorter
+// draw distance, and ground cover thins out closer in.
+export function buildVegetation(scene, campus, extraSpots = [], lowPower = false) {
+  const detailRange = lowPower ? 110 : 190, farRange = lowPower ? 560 : 1500, coverScale = lowPower ? .6 : 1;
   const rng = seeded(4421);
   const material = new T.MeshStandardMaterial({ vertexColors: true, roughness: .86 });
   const grassMaterial = new T.MeshStandardMaterial({ vertexColors: true, roughness: .95, side: T.DoubleSide });
@@ -250,7 +253,8 @@ export function buildVegetation(scene, campus, extraSpots = []) {
   }
 
   // Bin into cells; each cell gets one InstancedMesh per species variant (and a low-detail one for trees).
-  const CELL = 140;
+  // Bigger cells on phones: fewer, fuller instanced meshes, so fewer draw calls.
+  const CELL = lowPower ? 240 : 140;
   const cells = new Map();
   const dummy = new T.Object3D();
   const tint = new T.Color();
@@ -292,7 +296,7 @@ export function buildVegetation(scene, campus, extraSpots = []) {
         if (!items.length) continue;
         const mesh = make(spec.hi[v], items, spec.shadow);
         if (spec.lo) group.hi.push(mesh);
-        else group.ranged.push({ mesh, range: spec.range });
+        else group.ranged.push({ mesh, range: spec.range * coverScale });
       }
       if (spec.lo) group.lo.push(make(spec.lo, list, false));
     }
@@ -311,8 +315,8 @@ export function buildVegetation(scene, campus, extraSpots = []) {
         sphere.center.set(group.x, 4, group.z);
         const distance = Math.hypot(group.x - cx, group.z - cz);
         const inView = distance < CELL || frustum.intersectsSphere(sphere);
-        const near = inView && distance < 190;
-        const far = inView && !near && distance < 1500;
+        const near = inView && distance < detailRange;
+        const far = inView && !near && distance < farRange;
         for (const mesh of group.hi) mesh.visible = near;
         for (const mesh of group.lo) mesh.visible = far;
         for (const { mesh, range } of group.ranged) mesh.visible = inView && distance < range + CELL * .7;

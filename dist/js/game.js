@@ -2600,6 +2600,9 @@ async function start() {
   selectTarget();
   fleet.update(player);
   students.update(0, player, world.night);
+  // Compile every shader now, while the loading screen is up, instead of hitching mid-drive the first
+  // time a far-off building or material comes into view.
+  try { world.renderer.compile(world.scene, world.camera); } catch {}
   world.draw(player, view, 0, .016, true);
   readout();
   $('loading').hidden = true;

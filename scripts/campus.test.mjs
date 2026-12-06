@@ -273,11 +273,18 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
     world.enterBuilding(portal);
     assert.ok(world.interiors.activeGroup, portal.name + ' interior mounted');
     const ext = world.modelByBuilding.get(String(portal.id));
-    if (ext) assert.equal(ext.visible, false, portal.name + ' exterior hidden while inside');
+    // Buildings are drawn through a merged mesh per district; the original only shows while a
+    // neighbour is entered. Either way, what counts is whether the exterior is drawn.
+    const drawn = model => model.userData.mergedCell ? model.visible || model.userData.mergedCell.group.visible : model.visible;
+    if (ext) assert.equal(drawn(ext), false, portal.name + ' exterior hidden while inside');
+    if (ext?.userData.mergedCell) {
+      const others = ext.userData.mergedCell.members.filter(model => model !== ext);
+      assert.ok(others.every(model => model.visible), portal.name + ' neighbours stay visible while inside');
+    }
     campus.exitInterior();
     world.exitBuilding();
     assert.equal(world.interiors.activeGroup, null, portal.name + ' interior unmounted on exit');
-    if (ext) assert.equal(ext.visible, true, portal.name + ' exterior restored on exit');
+    if (ext) assert.equal(drawn(ext), true, portal.name + ' exterior restored on exit');
   }
 });
 

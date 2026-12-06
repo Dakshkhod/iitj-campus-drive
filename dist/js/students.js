@@ -1,3 +1,4 @@
+import { lowPower } from './quality.js';
 import { heading, turnTo } from './geo.js';
 import { animateStudent, makeStudent, randomProfile } from './player.js';
 import { parkCenter, placePoint, roadsidePosition, seededRandom, standClear } from './street.js';
@@ -192,13 +193,15 @@ export class Students {
     if (rescan) {
       this.night = night;
       this.lastSelection = time;
+      // Each student is a few dozen draw calls, so phones show fewer, closer groups.
+      const reach = (night ? 82 : 108) * (lowPower ? .65 : 1);
       const groups = this.groups.filter(group => !group.nightOnly || night).map(group => ({
         group, pose: this.poseGroup(group, time)
       }));
       const near = groups.map(({ group, pose }) => ({
         group, d: Math.hypot(pose.x - player.x, pose.z - player.z)
-      })).filter(({ d }) => d < (night ? 82 : 108)).sort((a, b) => a.d - b.d);
-      const limit = matchMedia('(pointer: coarse)').matches ? 16 : 26;
+      })).filter(({ d }) => d < reach).sort((a, b) => a.d - b.d);
+      const limit = lowPower ? 10 : 26;
       const old = new Set(this.active.flatMap(group => group.members));
       for (const group of this.active) if (group.ball) group.ball.visible = false;
       this.active = [];

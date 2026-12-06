@@ -6,7 +6,8 @@ import { buildShamiyana } from './shamiyana-3d.js';
 import { buildRoadside } from './roadside.js';
 import { makeTextures } from './textures.js';
 import { buildVegetation } from './vegetation.js';
-import { flattenByMaterial } from './merge.js';
+import { flattenByMaterial, mergeModelsByCell, splitDetail } from './merge.js';
+import { lowPower } from './quality.js';
 import { detailFacades, facadeMaterials, isBuildingModel } from './facades.js';
 import { buildBoundary } from './boundary.js';
 
@@ -446,6 +447,7 @@ function plainBuildings(campus, batches, replaced, texture) {
 function addModels(scene, data, binary, facades) {
   const materials = new Map();
   const byBuilding = new Map();
+  byBuilding.models = [];
   // Pure black parts of building models are door and entrance openings; render them as dark glazing.
   const entranceGlass = paint(0x26343e, { roughness: .22, metalness: .35 });
   for (const model of data) {
@@ -483,6 +485,7 @@ function addModels(scene, data, binary, facades) {
     }
     if (building) detailFacades(group, model.id, facades);
     scene.add(group);
+    byBuilding.models.push(group);
     for (const rid of model.replaces || []) byBuilding.set(String(rid), group);
   }
   return byBuilding;
@@ -508,6 +511,25 @@ function checkpoint() {
   return { node: marker, diamond, ring, aura };
 }
 
+// Static scenery the distance culler may hide: each object small enough to drop as a whole, found by
+// opening up campus-wide containers (up to two levels). Instanced meshes manage themselves.
+function collectCullables(objects) {
+  const list = [], box = new T.Box3(), sphere = new T.Sphere();
+  const visit = (object, depth) => {
+    if (object.isInstancedMesh || object.isLight || object.isCamera || !object.visible) return;
+    box.setFromObject(object);
+    if (box.isEmpty()) return;
+    box.getBoundingSphere(sphere);
+    if (sphere.radius <= 450) {
+      list.push({ object, x: sphere.center.x, z: sphere.center.z, radius: sphere.radius, near: true });
+      return;
+    }
+    if (depth < 2 && !object.isMesh) for (const child of object.children) visit(child, depth + 1);
+  };
+  for (const object of objects) visit(object, 0);
+  return list;
+}
+
 export class World {
   constructor(canvas, context, campus, models, binary) {
     this.campus = campus;
@@ -515,7 +537,7 @@ export class World {
     this.scene.fog = new T.FogExp2(0xbaac9d, .00129);
     this.camera = new T.PerspectiveCamera(60, 1, .14, 4200);
     this.renderer = new T.WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' });
-    const coarse = matchMedia('(pointer: coarse)').matches;
+    const coarse = lowPower;
     // Resolution adapts to the frame rate (see adapt()): phones start a little lower and climb if they keep up.
     const dpr = devicePixelRatio || 1;
     this.quality = {
@@ -542,9 +564,15 @@ export class World {
     this.sun.shadow.bias = -.0003;
     this.hemi = new T.HemisphereLight(0xf1f5ff, 0x9d7c56, 1.1);
     this.scene.add(this.sun, this.sun.target, this.hemi);
+    // Phones get a shorter draw distance hidden in a slightly denser desert haze (see cullByDistance()).
+    this.lowPower = coarse;
+    this.drawDistance = coarse ? 700 : 1300;
+    this.scene.fog.density = coarse ? .00235 : .00129;
+    const before = new Set(this.scene.children);
     const texture = groundTexture();
     const textures = makeTextures(Math.min(8, this.renderer.capabilities?.getMaxAnisotropy?.() || 4));
-    const batches = new Batches(this.scene);
+    // Bigger cells mean fewer, larger ground and road meshes: fewer draw calls for a phone.
+    const batches = new Batches(this.scene, coarse ? 420 : 220);
     this.ground = terrain(this.scene, campus, batches, textures);
     pavement(campus, batches, textures);
     this.roadside = buildRoadside(this.scene, campus, batches, textures);
@@ -557,14 +585,24 @@ export class World {
     batches.flush();
     this.facades = facadeMaterials();
     this.modelByBuilding = addModels(this.scene, models, binary, this.facades);
+    // Buildings near each other share a palette: one mesh per material per 250 m cell.
+    mergeModelsByCell(this.scene, this.modelByBuilding.models, 250);
     this.shamiyana = buildShamiyana(this.scene, campus, texture);
-    // The diner is built from ~1,100 small static parts; bake them into one mesh per material.
+    // The diner is built from ~1,100 small static parts; bake them into one mesh per material. Its small
+    // fittings (most of its 450k triangles) go in a separate layer that is only drawn up close.
+    const fittings = splitDetail(this.shamiyana.root, coarse ? 1.4 : .9);
     flattenByMaterial(this.shamiyana.root);
+    flattenByMaterial(fittings);
+    fittings.userData.cullDistance = coarse ? 150 : 340;
     this.openVenues = buildOpenVenues(this.scene, campus, texture);
     if (this.openVenues?.root) flattenByMaterial(this.openVenues.root);
     this.portals = buildPortalMarkers(this.scene, campus);
+    // 90 door markers in two materials: two draw calls instead of 90.
+    if (this.portals) flattenByMaterial(this.portals);
+    this.cullables = collectCullables(this.scene.children.filter(child => !before.has(child)));
+    this.cullAt = new T.Vector3(Infinity, 0, Infinity);
     this.interiors = new BuildingInteriorManager(this.scene, texture);
-    this.vegetation = buildVegetation(this.scene, campus, this.roadside.spots);
+    this.vegetation = buildVegetation(this.scene, campus, this.roadside.spots, coarse);
     this.marker = checkpoint();
     this.headlight = new T.SpotLight(0xffe4bd, 0, 65, .46, .54, 1.08);
     this.pool = new T.PointLight(0xffc28a, 0, 34, 1.24);
@@ -773,6 +811,7 @@ export class World {
       this.marker.aura.material.opacity = .13 + breath * .25;
     }
     this.camera.updateMatrixWorld();
+    this.cullByDistance();
     this.vegetation.update(this.camera);
     this.renderer.render(this.scene, this.camera);
   }
@@ -807,14 +846,41 @@ export class World {
       this.marker.diamond.rotation.y = time * 1.7;
     }
     this.camera.updateMatrixWorld();
+    this.cullByDistance();
     this.vegetation.update(this.camera);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  // Skip static scenery beyond the draw distance (the fog has swallowed it by then). Before this, a
+  // diner 900 m away was still drawn in full. Re-checked only after the camera moves a few metres.
+  cullByDistance() {
+    const { x, z } = this.camera.position;
+    if (Math.hypot(x - this.cullAt.x, z - this.cullAt.z) < 6) return;
+    this.cullAt.set(x, 0, z);
+    for (const item of this.cullables) {
+      const limit = item.object.userData.cullDistance || this.drawDistance;
+      const show = Math.hypot(item.x - x, item.z - z) - item.radius < limit;
+      if (item.near !== show) {
+        item.near = show;
+        item.object.visible = show && !item.object.userData.forceHidden;
+      }
+    }
   }
 
   enterBuilding(portal) {
     if (!portal) return;
     const ext = this.modelByBuilding?.get(String(portal.id));
-    if (ext) ext.visible = false;
+    if (ext) {
+      // A merged building can't be hidden on its own: swap its whole cell back to the separate
+      // originals for as long as the player is inside, leaving this one out.
+      const cell = ext.userData.mergedCell;
+      if (cell) {
+        cell.group.userData.forceHidden = true;
+        cell.group.visible = false;
+        for (const model of cell.members) model.visible = model !== ext;
+      } else ext.visible = false;
+      ext.userData.forceHidden = true;
+    }
     this.campus.enterInterior(portal);
     this.interiors?.enter(portal);
     this.chaseDistance = null;
@@ -824,7 +890,16 @@ export class World {
     const prev = this.interiors?.exit() || this.campus.activeInterior;
     if (prev) {
       const ext = this.modelByBuilding?.get(String(prev.id));
-      if (ext) ext.visible = true;
+      if (ext) {
+        ext.userData.forceHidden = false;
+        const cell = ext.userData.mergedCell;
+        if (cell) {
+          for (const model of cell.members) model.visible = false;
+          cell.group.userData.forceHidden = false;
+          cell.group.visible = true;
+          this.cullAt.set(Infinity, 0, Infinity);
+        } else ext.visible = true;
+      }
     }
     this.campus.exitInterior();
     this.chaseDistance = null;
