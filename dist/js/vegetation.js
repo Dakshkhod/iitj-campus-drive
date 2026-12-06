@@ -254,7 +254,7 @@ export function buildVegetation(scene, campus, extraSpots = [], lowPower = false
 
   // Bin into cells; each cell gets one InstancedMesh per species variant (and a low-detail one for trees).
   // Bigger cells on phones: fewer, fuller instanced meshes, so fewer draw calls.
-  const CELL = lowPower ? 240 : 140;
+  const CELL = lowPower ? 240 : 220;
   const cells = new Map();
   const dummy = new T.Object3D();
   const tint = new T.Color();

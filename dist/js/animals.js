@@ -32,8 +32,8 @@ function merge(parts) {
   for (const part of parts) {
     const source = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry;
     const tint = new T.Color(part.color);
-    position.push(...source.attributes.position.array);
-    normal.push(...source.attributes.normal.array);
+    for (const value of source.attributes.position.array) position.push(value);
+    for (const value of source.attributes.normal.array) normal.push(value);
     for (let i = 0; i < source.attributes.position.count; i++) color.push(tint.r, tint.g, tint.b);
   }
   const geometry = new T.BufferGeometry();

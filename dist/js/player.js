@@ -1,6 +1,12 @@
 import { clamp, turnTo } from './geo.js';
+import { lowPower } from './quality.js';
 
 const T = globalThis.THREE;
+
+// Copy a typed array onto a plain one. (push(...array) overflows the call stack on big meshes.)
+function append(target, source) {
+  for (let i = 0; i < source.length; i++) target.push(source[i]);
+}
 export const modes = {
   walk: { speed: 3.4, boost: 6.4, reverse: 2.2, accel: 13, brake: 16, drag: 12, radius: .32, name: 'On foot' },
   cycle: { speed: 11.4, boost: 14.8, reverse: 2.2, accel: 7.6, brake: 11.5, drag: 1.5, radius: .38, base: 1.24, steering: .57, grip: 8, wheel: .347, name: 'Cycle',
@@ -693,6 +699,12 @@ function addFaceAndHair(spine, face, hair, profile, cycling, seated) {
 const classMaterials = new Map();
 function classMaterial(source) {
   if (!source.isMeshStandardMaterial || source.transparent || source.map) return null;
+  if (lowPower) {
+    // Phones: one plain material per joint. Halves a character's draw calls and drops the cloth
+    // sheen, whose extra lighting math is costly per pixel and barely visible on a small screen.
+    if (!classMaterials.has('low')) classMaterials.set('low', new T.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: .75, metalness: 0 }));
+    return classMaterials.get('low');
+  }
   const physical = !!source.isMeshPhysicalMaterial;
   const rough = Math.round(source.roughness / .15) * .15, metal = Math.round(source.metalness / .2) * .2;
   const glow = source.emissiveIntensity > .03 && source.emissive.getHex() !== 0;
@@ -726,8 +738,8 @@ function compact(root) {
       for (const mesh of meshes) {
         mesh.updateMatrix();
         const geometry = (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()).applyMatrix4(mesh.matrix);
-        position.push(...geometry.attributes.position.array);
-        normal.push(...geometry.attributes.normal.array);
+        append(position, geometry.attributes.position.array);
+        append(normal, geometry.attributes.normal.array);
         const tint = mesh.material.color, shading = geometry.attributes.color;
         for (let i = 0; i < geometry.attributes.position.count; i++) {
           // A geometry's own colours (a hair fade, for one) scale the material's tint.
@@ -1275,7 +1287,56 @@ function applyVehicleColor(asset, color) {
 export function parkedVehicle(mode, color) {
   const asset = mode === 'car' ? makeCar(null) : mode === 'scooter' ? makeScooter(true) : makeCycle(true);
   applyVehicleColor(asset, color);
-  return asset.node;
+  return bakeStatic(asset.node);
+}
+
+// A parked vehicle never moves its parts, so all of them are baked into a few vertex-coloured meshes
+// (one per material family; glass, lamps and textured parts keep their own material). A car drops
+// from about 60 draw calls to under ten.
+function bakeStatic(root) {
+  root.updateMatrixWorld(true);
+  const buckets = new Map();
+  root.traverse(node => {
+    if (!node.isMesh || !node.visible) return;
+    const target = node.material.emissive?.getHex() ? node.material : classMaterial(node.material) || node.material;
+    if (!buckets.has(target)) buckets.set(target, []);
+    buckets.get(target).push(node);
+  });
+  const meshes = [];
+  for (const [target, list] of buckets) {
+    const position = [], normal = [], color = [], uv = [];
+    const withUv = !target.vertexColors && list.every(mesh => mesh.geometry.attributes.uv);
+    let shadow = false;
+    for (const mesh of list) {
+      const geometry = (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()).applyMatrix4(mesh.matrixWorld);
+      append(position, geometry.attributes.position.array);
+      append(normal, geometry.attributes.normal.array);
+      if (withUv) append(uv, geometry.attributes.uv.array);
+      if (target.vertexColors) {
+        const tint = mesh.material.color, shading = geometry.attributes.color;
+        for (let i = 0; i < geometry.attributes.position.count; i++) {
+          if (shading) color.push(tint.r * shading.getX(i), tint.g * shading.getY(i), tint.b * shading.getZ(i));
+          else color.push(tint.r, tint.g, tint.b);
+        }
+      }
+      geometry.dispose();
+      shadow ||= mesh.castShadow;
+    }
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3));
+    geometry.setAttribute('normal', new T.Float32BufferAttribute(normal, 3));
+    if (withUv) geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+    if (target.vertexColors) geometry.setAttribute('color', new T.Float32BufferAttribute(color, 3));
+    geometry.computeBoundingSphere();
+    const merged = new T.Mesh(geometry, target);
+    merged.castShadow = shadow;
+    merged.receiveShadow = true;
+    merged.matrixAutoUpdate = false;
+    meshes.push(merged);
+  }
+  for (const child of [...root.children]) root.remove(child);
+  for (const mesh of meshes) root.add(mesh);
+  return root;
 }
 
 function contactShadow() {

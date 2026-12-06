@@ -536,15 +536,16 @@ export class World {
     this.scene = new T.Scene();
     this.scene.fog = new T.FogExp2(0xbaac9d, .00129);
     this.camera = new T.PerspectiveCamera(60, 1, .14, 4200);
-    this.renderer = new T.WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' });
     const coarse = lowPower;
+    // Multisampling costs phones a lot of memory bandwidth; at their pixel density edges stay clean without it.
+    this.renderer = new T.WebGLRenderer({ canvas, context, antialias: !coarse, powerPreference: 'high-performance' });
     // Resolution adapts to the frame rate (see adapt()): phones start a little lower and climb if they keep up.
     const dpr = devicePixelRatio || 1;
     this.quality = {
-      max: Math.min(dpr, coarse ? 1.6 : 1.75), min: Math.min(dpr, coarse ? .7 : .9),
+      max: Math.min(dpr, coarse ? 1.5 : 1.75), min: Math.min(dpr, coarse ? .6 : .75),
       ceiling: Infinity, sum: 0, frames: 0, calm: 0, patience: 0
     };
-    this.pixelRatio = Math.min(this.quality.max, coarse ? 1.2 : this.quality.max);
+    this.pixelRatio = Math.min(this.quality.max, coarse ? 1.05 : this.quality.max);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.shadowMap.enabled = true;
     // Soft shadows take several extra texture reads per pixel; plain PCF looks nearly the same on a small screen.
@@ -572,7 +573,7 @@ export class World {
     const texture = groundTexture();
     const textures = makeTextures(Math.min(8, this.renderer.capabilities?.getMaxAnisotropy?.() || 4));
     // Bigger cells mean fewer, larger ground and road meshes: fewer draw calls for a phone.
-    const batches = new Batches(this.scene, coarse ? 420 : 220);
+    const batches = new Batches(this.scene, coarse ? 420 : 360);
     this.ground = terrain(this.scene, campus, batches, textures);
     pavement(campus, batches, textures);
     this.roadside = buildRoadside(this.scene, campus, batches, textures);
@@ -594,12 +595,20 @@ export class World {
     flattenByMaterial(this.shamiyana.root);
     flattenByMaterial(fittings);
     fittings.userData.cullDistance = coarse ? 150 : 340;
+    // From further away the diner is a speck in the haze, yet still ~100 draw calls.
+    this.shamiyana.root.userData.cullDistance = coarse ? 450 : 650;
     this.openVenues = buildOpenVenues(this.scene, campus, texture);
     if (this.openVenues?.root) flattenByMaterial(this.openVenues.root);
     this.portals = buildPortalMarkers(this.scene, campus);
     // 90 door markers in two materials: two draw calls instead of 90.
     if (this.portals) flattenByMaterial(this.portals);
-    this.cullables = collectCullables(this.scene.children.filter(child => !before.has(child)));
+    const statics = this.scene.children.filter(child => !before.has(child));
+    this.cullables = collectCullables(statics);
+    // The campus itself never moves: compute its matrices once instead of for ~5,000 objects every frame.
+    for (const root of statics) {
+      root.updateMatrixWorld(true);
+      root.traverse(node => { node.matrixAutoUpdate = false; });
+    }
     this.cullAt = new T.Vector3(Infinity, 0, Infinity);
     this.interiors = new BuildingInteriorManager(this.scene, texture);
     this.vegetation = buildVegetation(this.scene, campus, this.roadside.spots, coarse);
@@ -639,21 +648,22 @@ export class World {
     const q = this.quality;
     q.sum += Math.min(ms, 100);
     q.frames++;
-    if (q.sum < 1500) return;
+    if (q.sum < 1000) return;
     const average = q.sum / q.frames;
     q.sum = q.frames = 0;
     let next = this.pixelRatio;
-    if (average > 25 && this.pixelRatio > q.min + .01) {
+    // Aim for 60 fps: an average much above 16.7 ms means frames are being missed.
+    if (average > 19.5 && this.pixelRatio > q.min + .01) {
       q.ceiling = this.pixelRatio;
       q.calm = q.patience = 0;
-      next = Math.max(q.min, this.pixelRatio * (average > 40 ? .75 : .86));
-    } else if (average < 18.5 && this.pixelRatio < Math.min(q.max, q.ceiling - .08)) {
+      next = Math.max(q.min, this.pixelRatio * (average > 30 ? .75 : .87));
+    } else if (average < 17.6 && this.pixelRatio < Math.min(q.max, q.ceiling - .08)) {
       if (++q.calm < 3) return;
       q.calm = 0;
       next = Math.min(q.max, q.ceiling - .08, this.pixelRatio * 1.12);
     } else {
       // Smooth for a long while at the cap: a busy moment may have set it, so let it rise a little.
-      if (average < 18.5 && q.ceiling < Infinity && ++q.patience > 12) { q.ceiling += .1; q.patience = 0; }
+      if (average < 17.6 && q.ceiling < Infinity && ++q.patience > 12) { q.ceiling += .1; q.patience = 0; }
       q.calm = 0;
       return;
     }

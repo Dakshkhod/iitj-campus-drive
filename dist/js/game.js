@@ -1,3 +1,4 @@
+import { lowPower } from './quality.js';
 import { Wildlife } from './animals.js';
 import { Campus } from './campus.js';
 import { clamp, heading, project, turnTo, unproject } from './geo.js';
@@ -142,7 +143,8 @@ async function start() {
   // The palette uses sRGB hex values. Convert them before lighting the scene.
   globalThis.THREE.ColorManagement.legacyMode = false;
   const canvas = $('world');
-  const settings = { antialias: true, alpha: false, powerPreference: 'high-performance' };
+  // Phones skip multisampling (see World); the context is created here, so the choice is made here too.
+  const settings = { antialias: !lowPower, alpha: false, powerPreference: 'high-performance' };
   const context = canvas.getContext('webgl2', settings) || canvas.getContext('webgl', settings);
   if (!context) throw new Error(blockedMessage);
 
