@@ -52,6 +52,8 @@ const ball = twin(new T.SphereGeometry(1, 22, 16), () => new T.SphereGeometry(1,
 const rod = twin(new T.CylinderGeometry(1, 1, 1, 16), () => new T.CylinderGeometry(1, 1, 1, 7));
 const taper = twin(new T.CylinderGeometry(1, .80, 1, 18), () => new T.CylinderGeometry(1, .80, 1, 8));
 const flare = twin(new T.CylinderGeometry(.82, 1, 1, 18), () => new T.CylinderGeometry(.82, 1, 1, 8));
+// A skirt with rings down its length, so its hem can bend with the legs (see skirtWeights).
+const skirtShape = twin(new T.CylinderGeometry(.82, 1, 1, 28, 6, true), () => new T.CylinderGeometry(.82, 1, 1, 12, 3, true));
 const ring = twin(new T.TorusGeometry(1, .28, 10, 22), () => new T.TorusGeometry(1, .28, 5, 10));
 const lathe = (points, depth = 1, segments = 26) => {
   const make = count => {
@@ -727,7 +729,8 @@ function classMaterial(source) {
 // up front (no per-part clones or growing arrays), which keeps building a character to a few ms.
 //   color: 'tint' bakes each part's material colour (times the geometry's own colours, e.g. a hair
 //          fade) into vertex colours; 'copy' keeps the geometry's colours; null adds none.
-//   boneOf: when given, adds rigid skinning: every vertex follows its part's parent joint.
+//   boneOf: when given, adds skinning: every vertex follows its part's parent joint, or, for a part with
+//           userData.weights (a function of the vertex in the part's own space), a blend of joints.
 const partMatrix = new T.Matrix4(), partNormal = new T.Matrix3(), scratch = new T.Vector3();
 function mergeParts(parts, toRoot, color, withUv, boneOf, shapeOf = mesh => mesh.geometry) {
   let vertices = 0, indices = 0;
@@ -746,7 +749,7 @@ function mergeParts(parts, toRoot, color, withUv, boneOf, shapeOf = mesh => mesh
     const shades = geometry.attributes.color, coords = geometry.attributes.uv, tint = mesh.material.color;
     partMatrix.multiplyMatrices(toRoot, mesh.matrixWorld);
     partNormal.getNormalMatrix(partMatrix);
-    const bone = boneOf ? boneOf(mesh.parent) : 0;
+    const bone = boneOf ? boneOf(mesh.parent) : 0, weights = boneOf && mesh.userData.weights;
     for (let k = 0; k < source.count; k++) {
       const o = (v + k) * 3;
       scratch.fromBufferAttribute(source, k).applyMatrix4(partMatrix);
@@ -763,7 +766,13 @@ function mergeParts(parts, toRoot, color, withUv, boneOf, shapeOf = mesh => mesh
         colors[o] = shades.getX(k); colors[o + 1] = shades.getY(k); colors[o + 2] = shades.getZ(k);
       }
       if (uvs) { uvs[(v + k) * 2] = coords.getX(k); uvs[(v + k) * 2 + 1] = coords.getY(k); }
-      if (skinIndex) { skinIndex[(v + k) * 4] = bone; skinWeight[(v + k) * 4] = 1; }
+      if (weights) {
+        const blend = weights(source.getX(k), source.getY(k), source.getZ(k));
+        for (let j = 0; j < blend.length; j++) {
+          skinIndex[(v + k) * 4 + j] = boneOf(blend[j][0]);
+          skinWeight[(v + k) * 4 + j] = blend[j][1];
+        }
+      } else if (skinIndex) { skinIndex[(v + k) * 4] = bone; skinWeight[(v + k) * 4] = 1; }
     }
     if (geometry.index) for (let k = 0; k < geometry.index.count; k++) index[i++] = geometry.index.getX(k) + v;
     else for (let k = 0; k < source.count; k++) index[i++] = k + v;
@@ -905,6 +914,24 @@ function addShoe(knee, mat, girl) {
   for (const sign of [-1, 1]) block(knee, soleMat, sign * .052 * k, y - .004, z - .006, .006, .016 * h, .070 * k, ball);
 }
 
+// Skirt skinning: the waist stays on the hips, and further down the skirt follows the thighs more and
+// more, each side its own leg, so a striding thigh carries the hem forward instead of cutting through
+// it. Vertices are in the unit skirt shape: y from .5 (waist) to -.5 (hem), x from -1 (left) to 1.
+function skirtWeights(spine, left, right) {
+  return (x, y) => {
+    // The hips pivot a little below the waistband; from there down the skirt soon moves with the thigh,
+    // whose top rises as it swings forward.
+    const down = Math.min(1, Math.max(0, (.5 - y - .12) / .42));
+    const follow = .96 * down * down * (3 - 2 * down);
+    const s = Math.min(1, Math.max(0, (x + .2) / .4));
+    const toRight = s * s * (3 - 2 * s);
+    const blend = [[spine, 1 - follow]];
+    if (follow * (1 - toRight) > 0) blend.push([left, follow * (1 - toRight)]);
+    if (follow * toRight > 0) blend.push([right, follow * toRight]);
+    return blend;
+  };
+}
+
 function person(pose = 'walk', rawProfile = {}, lod = false) {
   const profile = normalizeProfile(rawProfile);
   const girl = profile.gender === 'girl';
@@ -935,8 +962,11 @@ function person(pose = 'walk', rawProfile = {}, lod = false) {
 
   // Pelvis, belt and skirt.
   block(spine, bottom, 0, .022, .008, hipW, .128, girl ? .104 : .094, flare);
+  let skirtMesh = null;
   if (skirt) {
-    block(spine, bottom, 0, -.06, .008, .172, .25, .136, flare);
+    skirtMesh = block(spine, bottom, 0, -.06, .008, .172, .25, .136, skirtShape);
+    // The open hem would show the inside of the far wall from low angles; a cap under the waist hides it.
+    block(spine, bottom, 0, .02, .008, .150, .006, .114, rod);
     block(spine, bottom, 0, .068, .008, .136, .024, .100, rod);
   } else if (outfit === 'jacket' || outfit === 'hoodie') {
     // Tees and kurtas are worn over the waistband, so only the shorter tops show the belt.
@@ -1043,7 +1073,12 @@ function person(pose = 'walk', rawProfile = {}, lod = false) {
     const thighR = girl ? .072 : bottomStyle === 'cargos' ? .088 : .082;
     const calfR = girl ? .052 : bottomStyle === 'cargos' ? .068 : .062;
     const leg = limbSegment(model, thighMat, legX, base + .02, .01, .44, thighR, skirt ? muscle : taper);
-    if (skirt) block(leg, bottom, 0, -.07, 0, thighR * 1.08, .14, thighR * 1.08, taper);
+    if (skirt) {
+      // Skirt cloth over the hip joint and the top of the thigh, down to the hem: wherever a striding
+      // thigh presses out past the skirt it shows the skirt draped over it, never bare skin.
+      block(leg, bottom, 0, 0, 0, thighR * 1.1, thighR * 1.02, thighR * 1.1, ball);
+      block(leg, bottom, 0, -.1, 0, thighR * 1.07, .2, thighR * 1.07, rod);
+    }
     if (shorts) {
       block(leg, bottom, 0, -.13, 0, thighR * 1.1, .26, thighR * 1.1, taper);
       block(leg, shade, 0, -.255, 0, thighR * .92, .012, thighR * .92, rod);
@@ -1054,6 +1089,7 @@ function person(pose = 'walk', rawProfile = {}, lod = false) {
     if (bottomStyle === 'palazzo' && !cycling) block(knee, bottom, 0, -.22, 0, calfR * 1.7, .42, calfR * 1.7, flare);
     addShoe(knee, shoeMat, girl);
     legs.push({ leg, knee });
+    if (skirtMesh && sign > 0) skirtMesh.userData.weights = skirtWeights(spine, legs[0].leg, leg);
 
     const armX = sign * shoulderW;
     const armR = girl ? .040 : .052;
