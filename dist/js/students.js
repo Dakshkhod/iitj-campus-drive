@@ -1,6 +1,5 @@
-import { lowPower } from './quality.js';
 import { heading, turnTo } from './geo.js';
-import { animateStudent, makeStudent, randomProfile } from './player.js';
+import { animateStudent, makeStudent, randomProfile, setDetail } from './player.js';
 import { parkCenter, placePoint, roadsidePosition, seededRandom, standClear } from './street.js';
 
 const T = globalThis.THREE;
@@ -181,6 +180,7 @@ export class Students {
       cup.rotation.x = Math.PI * .33;
       actor.arms[1].userData.forearm.add(cup);
     }
+    actor.node.visible = false;
     this.scene.add(actor.node);
     member.mesh = actor;
     return actor;
@@ -193,15 +193,19 @@ export class Students {
     if (rescan) {
       this.night = night;
       this.lastSelection = time;
-      // Each student is a few dozen draw calls, so phones show fewer, closer groups.
-      const reach = (night ? 82 : 108) * (lowPower ? .65 : 1);
+      const reach = night ? 82 : 108;
       const groups = this.groups.filter(group => !group.nightOnly || night).map(group => ({
         group, pose: this.poseGroup(group, time)
       }));
-      const near = groups.map(({ group, pose }) => ({
+      const ranked = groups.map(({ group, pose }) => ({
         group, d: Math.hypot(pose.x - player.x, pose.z - player.z)
-      })).filter(({ d }) => d < reach).sort((a, b) => a.d - b.d);
-      const limit = lowPower ? 10 : 26;
+      })).sort((a, b) => a.d - b.d);
+      // Students are built ahead of time, one per frame, from a little beyond the reach, so a group
+      // walking into view never stalls the game while several characters are put together at once.
+      this.pending = ranked.filter(({ d }) => d < reach + 45)
+        .flatMap(({ group }) => group.members.filter(member => !member.mesh).map(member => ({ member, behavior: group.behavior })));
+      const near = ranked.filter(({ group, d }) => d < reach && group.members.every(member => member.mesh));
+      const limit = 26;
       const old = new Set(this.active.flatMap(group => group.members));
       for (const group of this.active) if (group.ball) group.ball.visible = false;
       this.active = [];
@@ -217,6 +221,8 @@ export class Students {
       }
       for (const member of old) member.mesh.node.visible = false;
     }
+    const next = this.pending?.shift();
+    if (next && !next.member.mesh) this.ensureMesh(next.member, next.behavior);
     for (const group of this.active) {
       const pose = this.poseGroup(group, time);
       for (const member of group.members) this.poseMember(member, group, pose, player, dt);
@@ -274,6 +280,7 @@ export class Students {
     x = clear.x;
     z = clear.z;
     const distance = Math.hypot(x - player.x, z - player.z);
+    setDetail(actor, distance);
     if (distance < 2.7 && player.mode !== 'walk' && Math.abs(player.speed) > 1) {
       const push = Math.hypot(x - player.x, z - player.z) || 1;
       const away = standClear(this.campus, x + (x - player.x) / push * 1.6, z + (z - player.z) / push * 1.6, { x, z });

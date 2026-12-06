@@ -184,10 +184,8 @@ function flowerBed(rng) {
   return merge(parts, rng);
 }
 
-// lowPower (phones): detailed trees give way to simple ones sooner, far trees stop at the shorter
-// draw distance, and ground cover thins out closer in.
-export function buildVegetation(scene, campus, extraSpots = [], lowPower = false) {
-  const detailRange = lowPower ? 110 : 190, farRange = lowPower ? 560 : 1500, coverScale = lowPower ? .6 : 1;
+export function buildVegetation(scene, campus, extraSpots = []) {
+  const detailRange = 190, farRange = 1500, coverScale = 1;
   const rng = seeded(4421);
   const material = new T.MeshStandardMaterial({ vertexColors: true, roughness: .86 });
   const grassMaterial = new T.MeshStandardMaterial({ vertexColors: true, roughness: .95, side: T.DoubleSide });
@@ -253,11 +251,11 @@ export function buildVegetation(scene, campus, extraSpots = [], lowPower = false
   }
 
   // Bin into cells; each cell gets one InstancedMesh per species variant (and a low-detail one for trees).
-  // Bigger cells on phones: fewer, fuller instanced meshes, so fewer draw calls.
-  const CELL = lowPower ? 240 : 220;
+  const CELL = 220;
   const cells = new Map();
   const dummy = new T.Object3D();
   const tint = new T.Color();
+  const white = new T.Color(0xffffff);
   for (const [name, points] of Object.entries(placed)) {
     const spec = species[name];
     for (const [x, z] of points) {
@@ -268,42 +266,59 @@ export function buildVegetation(scene, campus, extraSpots = [], lowPower = false
     }
     spec.count = points.length;
   }
+  // One InstancedMesh per species variant for the whole campus (about 25 draw calls in all, instead of
+  // one per variant per cell). Each cell keeps its instances ready-made; when the set of cells in view
+  // changes, the visible cells' instances are copied into those meshes. Same trees, same ranges.
+  const kinds = new Map();
+  const kindFor = (key, geometry, mat, castShadow, role, range) => {
+    if (!kinds.has(key)) kinds.set(key, { geometry, mat, castShadow, role, range, capacity: 0, mesh: null });
+    return kinds.get(key);
+  };
   const groups = [];
   for (const cell of cells.values()) {
-    const group = { x: cell.x, z: cell.z, hi: [], lo: [], ranged: [] };
+    const group = { x: cell.x, z: cell.z, parts: [] };
     for (const [name, list] of Object.entries(cell.lists)) {
       const spec = species[name];
       const variants = spec.hi.length;
-      const make = (geometry, items, castShadow) => {
-        const mesh = new T.InstancedMesh(geometry, spec.material || material, items.length);
+      const pack = (kind, items) => {
+        const matrices = new Float32Array(items.length * 16), colors = new Float32Array(items.length * 3);
         items.forEach(([x, z, seed, size], i) => {
           const scale = name === 'grass' || name === 'dry' ? .8 + size * .7 : name === 'flowers' ? .9 + size * .4 : .75 + size * .55;
           dummy.position.set(x, 0, z);
           dummy.rotation.set(0, seed * Math.PI * 2, 0);
           dummy.scale.setScalar(scale);
           dummy.updateMatrix();
-          mesh.setMatrixAt(i, dummy.matrix);
-          mesh.setColorAt(i, tint.setHSL(.08 + seed * .06, .25, .45 + size * .12).lerp(new T.Color(0xffffff), .62));
+          dummy.matrix.toArray(matrices, i * 16);
+          tint.setHSL(.08 + seed * .06, .25, .45 + size * .12).lerp(white, .62).toArray(colors, i * 3);
         });
-        mesh.frustumCulled = false;
-        mesh.castShadow = castShadow;
-        mesh.receiveShadow = true;
-        scene.add(mesh);
-        return mesh;
+        kind.capacity += items.length;
+        group.parts.push({ kind, matrices, colors, count: items.length });
       };
       for (let v = 0; v < variants; v++) {
         const items = list.filter(([, , seed]) => Math.floor(seed * variants) === v);
         if (!items.length) continue;
-        const mesh = make(spec.hi[v], items, spec.shadow);
-        if (spec.lo) group.hi.push(mesh);
-        else group.ranged.push({ mesh, range: spec.range * coverScale });
+        pack(kindFor(name + ':' + v, spec.hi[v], spec.material || material, spec.shadow, spec.lo ? 'hi' : 'ranged', spec.range * coverScale), items);
       }
-      if (spec.lo) group.lo.push(make(spec.lo, list, false));
+      if (spec.lo) pack(kindFor(name + ':lo', spec.lo, spec.material || material, false, 'lo', 0), list);
     }
     groups.push(group);
   }
+  for (const kind of kinds.values()) {
+    const mesh = new T.InstancedMesh(kind.geometry, kind.mat, kind.capacity);
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(kind.capacity * 3), 3);
+    mesh.instanceColor.setUsage(T.DynamicDrawUsage);
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.castShadow = kind.castShadow;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    scene.add(mesh);
+    kind.mesh = mesh;
+  }
 
   const frustum = new T.Frustum(), matrix = new T.Matrix4(), sphere = new T.Sphere(new T.Vector3(), CELL * .75 + 12);
+  let shown = [], next = [];
   return {
     counts: Object.fromEntries(Object.entries(species).map(([name, spec]) => [name, spec.count])),
     // Show detailed trees near the camera, simple ones further out, and nothing outside the view.
@@ -311,15 +326,34 @@ export function buildVegetation(scene, campus, extraSpots = [], lowPower = false
       matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       frustum.setFromProjectionMatrix(matrix);
       const { x: cx, z: cz } = camera.position;
+      next.length = 0;
       for (const group of groups) {
         sphere.center.set(group.x, 4, group.z);
         const distance = Math.hypot(group.x - cx, group.z - cz);
-        const inView = distance < CELL || frustum.intersectsSphere(sphere);
-        const near = inView && distance < detailRange;
-        const far = inView && !near && distance < farRange;
-        for (const mesh of group.hi) mesh.visible = near;
-        for (const mesh of group.lo) mesh.visible = far;
-        for (const { mesh, range } of group.ranged) mesh.visible = inView && distance < range + CELL * .7;
+        if (!(distance < CELL || frustum.intersectsSphere(sphere))) continue;
+        const near = distance < detailRange, far = !near && distance < farRange;
+        for (const part of group.parts) {
+          const { role, range } = part.kind;
+          if (role === 'hi' ? near : role === 'lo' ? far : distance < range + CELL * .7) next.push(part);
+        }
+      }
+      // Usually nothing changed since the last frame: then there is nothing to do.
+      if (next.length === shown.length && next.every((part, i) => part === shown[i])) return;
+      [shown, next] = [next, shown];
+      for (const kind of kinds.values()) kind.mesh.count = 0;
+      for (const part of shown) {
+        const mesh = part.kind.mesh;
+        mesh.instanceMatrix.array.set(part.matrices, mesh.count * 16);
+        mesh.instanceColor.array.set(part.colors, mesh.count * 3);
+        mesh.count += part.count;
+      }
+      for (const kind of kinds.values()) {
+        const mesh = kind.mesh;
+        mesh.visible = mesh.count > 0;
+        // Upload only the filled part of each buffer.
+        mesh.instanceMatrix.updateRange.count = mesh.count * 16;
+        mesh.instanceColor.updateRange.count = mesh.count * 3;
+        mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true;
       }
     }
   };

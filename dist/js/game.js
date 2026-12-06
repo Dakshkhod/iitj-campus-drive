@@ -1,4 +1,3 @@
-import { lowPower } from './quality.js';
 import { Wildlife } from './animals.js';
 import { Campus } from './campus.js';
 import { clamp, heading, project, turnTo, unproject } from './geo.js';
@@ -143,8 +142,7 @@ async function start() {
   // The palette uses sRGB hex values. Convert them before lighting the scene.
   globalThis.THREE.ColorManagement.legacyMode = false;
   const canvas = $('world');
-  // Phones skip multisampling (see World); the context is created here, so the choice is made here too.
-  const settings = { antialias: !lowPower, alpha: false, powerPreference: 'high-performance' };
+  const settings = { antialias: true, alpha: false, powerPreference: 'high-performance' };
   const context = canvas.getContext('webgl2', settings) || canvas.getContext('webgl', settings);
   if (!context) throw new Error(blockedMessage);
 
@@ -177,7 +175,7 @@ async function start() {
   const students = new Students(world.scene, campus, home);
   const wildlife = new Wildlife(world.scene, campus);
   // Local development only: a handle for inspecting the running game from the console.
-  if (['127.0.0.1', 'localhost'].includes(location.hostname)) globalThis.__campusDebug = { player, wildlife, world, campus };
+  if (['127.0.0.1', 'localhost'].includes(location.hostname)) globalThis.__campusDebug = { player, wildlife, world, campus, students, fleet };
   player.obstacleAt = (x, z, radius) => !campus.activeInterior &&
     (fleet.collides(x, z, radius) || students.collides(x, z, radius) || world.roadside.collides(x, z, radius) || world.boundary.collides(x, z, radius));
   const map = new CampusMap(campus, $('mini'), $('full-map'));

@@ -186,7 +186,8 @@ test('adult student groups occupy campus routes and night-only pairs appear afte
   assert.ok(couple);
   students.update(.016, couple.point, false);
   assert.ok(!students.active.includes(couple));
-  students.update(.016, couple.point, true);
+  // Students are built one per frame ahead of time, so a group shows up within a few frames.
+  for (let frame = 0; frame < 20 && !students.active.includes(couple); frame++) students.update(.3, couple.point, true);
   assert.ok(students.active.includes(couple));
   assert.ok(couple.members.every(member => member.mesh?.node.visible));
   students.update(.016, couple.point, false);

@@ -537,19 +537,17 @@ export class World {
     this.scene.fog = new T.FogExp2(0xbaac9d, .00129);
     this.camera = new T.PerspectiveCamera(60, 1, .14, 4200);
     const coarse = lowPower;
-    // Multisampling costs phones a lot of memory bandwidth; at their pixel density edges stay clean without it.
-    this.renderer = new T.WebGLRenderer({ canvas, context, antialias: !coarse, powerPreference: 'high-performance' });
+    this.renderer = new T.WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' });
     // Resolution adapts to the frame rate (see adapt()): phones start a little lower and climb if they keep up.
     const dpr = devicePixelRatio || 1;
     this.quality = {
-      max: Math.min(dpr, coarse ? 1.5 : 1.75), min: Math.min(dpr, coarse ? .6 : .75),
+      max: Math.min(dpr, 1.75), min: Math.min(dpr, coarse ? .6 : .75),
       ceiling: Infinity, sum: 0, frames: 0, calm: 0, patience: 0
     };
-    this.pixelRatio = Math.min(this.quality.max, coarse ? 1.05 : this.quality.max);
+    this.pixelRatio = Math.min(this.quality.max, coarse ? 1.25 : this.quality.max);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.shadowMap.enabled = true;
-    // Soft shadows take several extra texture reads per pixel; plain PCF looks nearly the same on a small screen.
-    this.renderer.shadowMap.type = coarse ? T.PCFShadowMap : T.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = T.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.outputEncoding = T.sRGBEncoding;
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -557,7 +555,7 @@ export class World {
     this.sky = buildSky(this.scene);
     this.sun = new T.DirectionalLight(0xffffff, 1.5);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
+    this.sun.shadow.mapSize.set(2048, 2048);
     const camera = this.sun.shadow.camera;
     Object.assign(camera, { left: -54, right: 54, top: 54, bottom: -54, near: 10, far: 240 });
     camera.updateProjectionMatrix();
@@ -566,9 +564,7 @@ export class World {
     this.hemi = new T.HemisphereLight(0xf1f5ff, 0x9d7c56, 1.1);
     this.scene.add(this.sun, this.sun.target, this.hemi);
     // Phones get a shorter draw distance hidden in a slightly denser desert haze (see cullByDistance()).
-    this.lowPower = coarse;
-    this.drawDistance = coarse ? 700 : 1300;
-    this.scene.fog.density = coarse ? .00235 : .00129;
+    this.drawDistance = 1300;
     const before = new Set(this.scene.children);
     const texture = groundTexture();
     const textures = makeTextures(Math.min(8, this.renderer.capabilities?.getMaxAnisotropy?.() || 4));
@@ -591,12 +587,12 @@ export class World {
     this.shamiyana = buildShamiyana(this.scene, campus, texture);
     // The diner is built from ~1,100 small static parts; bake them into one mesh per material. Its small
     // fittings (most of its 450k triangles) go in a separate layer that is only drawn up close.
-    const fittings = splitDetail(this.shamiyana.root, coarse ? 1.4 : .9);
+    const fittings = splitDetail(this.shamiyana.root, .9);
     flattenByMaterial(this.shamiyana.root);
     flattenByMaterial(fittings);
-    fittings.userData.cullDistance = coarse ? 150 : 340;
+    fittings.userData.cullDistance = 340;
     // From further away the diner is a speck in the haze, yet still ~100 draw calls.
-    this.shamiyana.root.userData.cullDistance = coarse ? 450 : 650;
+    this.shamiyana.root.userData.cullDistance = 650;
     this.openVenues = buildOpenVenues(this.scene, campus, texture);
     if (this.openVenues?.root) flattenByMaterial(this.openVenues.root);
     this.portals = buildPortalMarkers(this.scene, campus);
@@ -611,7 +607,7 @@ export class World {
     }
     this.cullAt = new T.Vector3(Infinity, 0, Infinity);
     this.interiors = new BuildingInteriorManager(this.scene, texture);
-    this.vegetation = buildVegetation(this.scene, campus, this.roadside.spots, coarse);
+    this.vegetation = buildVegetation(this.scene, campus, this.roadside.spots);
     this.marker = checkpoint();
     this.headlight = new T.SpotLight(0xffe4bd, 0, 65, .46, .54, 1.08);
     this.pool = new T.PointLight(0xffc28a, 0, 34, 1.24);

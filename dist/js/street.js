@@ -1,6 +1,5 @@
 import { closestOnSegment, heading, pointInPolygon, project } from './geo.js';
 import { modes, parkedVehicle } from './player.js';
-import { lowPower } from './quality.js';
 
 const T = globalThis.THREE;
 const colors = [0xd25b4b, 0x50a7ae, 0xe0ab39, 0x58799e, 0xe4d5bc, 0x728554, 0x984f67, 0x343b46];
@@ -211,13 +210,13 @@ export class StreetFleet {
   }
 
   update(player) {
-    const visibleLimit = lowPower ? 80 : 115;
+    const visibleLimit = 115;
     const focus = this.vehicles.filter(ride => {
       if (ride === this.current) return false;
       ride.distance = Math.hypot(ride.x - player.x, ride.z - player.z);
       return ride.distance < visibleLimit;
     }).sort((a, b) => a.distance - b.distance);
-    const visible = new Set(focus.slice(0, lowPower ? 12 : 22));
+    const visible = new Set(focus.slice(0, 22));
     for (const ride of this.vehicles) {
       if (!visible.has(ride)) {
         if (ride.mesh) ride.mesh.visible = false;

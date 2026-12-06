@@ -1,12 +1,6 @@
 import { clamp, turnTo } from './geo.js';
-import { lowPower } from './quality.js';
 
 const T = globalThis.THREE;
-
-// Copy a typed array onto a plain one. (push(...array) overflows the call stack on big meshes.)
-function append(target, source) {
-  for (let i = 0; i < source.length; i++) target.push(source[i]);
-}
 export const modes = {
   walk: { speed: 3.4, boost: 6.4, reverse: 2.2, accel: 13, brake: 16, drag: 12, radius: .32, name: 'On foot' },
   cycle: { speed: 11.4, boost: 14.8, reverse: 2.2, accel: 7.6, brake: 11.5, drag: 1.5, radius: .38, base: 1.24, steering: .57, grip: 8, wheel: .347, name: 'Cycle',
@@ -42,17 +36,31 @@ const red = material(0xf04e4d, .48, .14);
 const shirt = material(0x4ed2b0);
 const pants = material(0x2e3b46);
 const skin = material(0xb98061);
+// Level of detail: a shape used for close-up characters can register a lighter twin (same form, fewer
+// segments). Students seen from further away are drawn with the twins; see rig() and setDetail().
+const lowRes = new Map();
+const twin = (geometry, make) => { lowRes.set(geometry, make); return geometry; };
+const lowOf = geometry => {
+  const entry = lowRes.get(geometry);
+  if (typeof entry !== 'function') return entry || null;
+  const made = entry();
+  lowRes.set(geometry, made);
+  return made;
+};
 const box = new T.BoxGeometry(1, 1, 1);
-const ball = new T.SphereGeometry(1, 22, 16);
-const rod = new T.CylinderGeometry(1, 1, 1, 16);
-const taper = new T.CylinderGeometry(1, .80, 1, 18);
-const flare = new T.CylinderGeometry(.82, 1, 1, 18);
-const ring = new T.TorusGeometry(1, .28, 10, 22);
+const ball = twin(new T.SphereGeometry(1, 22, 16), () => new T.SphereGeometry(1, 9, 7));
+const rod = twin(new T.CylinderGeometry(1, 1, 1, 16), () => new T.CylinderGeometry(1, 1, 1, 7));
+const taper = twin(new T.CylinderGeometry(1, .80, 1, 18), () => new T.CylinderGeometry(1, .80, 1, 8));
+const flare = twin(new T.CylinderGeometry(.82, 1, 1, 18), () => new T.CylinderGeometry(.82, 1, 1, 8));
+const ring = twin(new T.TorusGeometry(1, .28, 10, 22), () => new T.TorusGeometry(1, .28, 5, 10));
 const lathe = (points, depth = 1, segments = 26) => {
-  const geometry = new T.LatheGeometry(points.map(([r, y]) => new T.Vector2(r, y)), segments);
-  geometry.scale(1, 1, depth);
-  geometry.computeVertexNormals();
-  return geometry;
+  const make = count => {
+    const geometry = new T.LatheGeometry(points.map(([r, y]) => new T.Vector2(r, y)), count);
+    geometry.scale(1, 1, depth);
+    geometry.computeVertexNormals();
+    return geometry;
+  };
+  return twin(make(segments), () => make(Math.max(6, Math.round(segments / 2.6))));
 };
 // Limb with a muscle belly: full near the top, easing to a slimmer joint. Spans y -.5..+.5, radius ~1.
 const muscle = lathe([[.001, -.5], [.74, -.5], [.80, -.38], [.90, -.15], [.99, .12], [1, .3], [.93, .46], [.6, .5], [.001, .5]]);
@@ -365,10 +373,11 @@ function skullPoint(girl, x, y, z) {
 // Sculpted head shape: one smooth surface with a rounded cranium, soft cheekbones, a jaw that tapers to a
 // defined chin and a slightly flatter face. Unit-sphere vertices are reshaped, then scaled to metres.
 const headShapes = new Map();
-function headShape(girl, inflate = 0, line = null) {
-  const key = girl + ':' + inflate + ':' + (line ? line.join('|') : '');
+function headShape(girl, inflate = 0, line = null, detail = true) {
+  const key = girl + ':' + inflate + ':' + (line ? line.join('|') : '') + ':' + detail;
   if (headShapes.has(key)) return headShapes.get(key);
-  const geometry = new T.SphereGeometry(1, 44, 34);
+  const geometry = detail ? new T.SphereGeometry(1, 44, 34) : new T.SphereGeometry(1, 20, 15);
+  if (detail) twin(geometry, () => headShape(girl, inflate, line, false));
   const p = geometry.attributes.position;
   const unit = [];
   for (let i = 0; i < p.count; i++) {
@@ -694,17 +703,12 @@ function addFaceAndHair(spine, face, hair, profile, cycling, seated) {
   return lids;
 }
 
-// Characters are built from many small parts. Merging each joint's parts by material family into
-// vertex-coloured meshes keeps a crowd of students to a few hundred draw calls.
+// Characters are built from many small parts in many colours. Parts with plain materials share one
+// white vertex-coloured material per finish (roughness, metalness, sheen), their colour moving into the
+// vertices, so the whole crowd draws with a handful of materials.
 const classMaterials = new Map();
 function classMaterial(source) {
   if (!source.isMeshStandardMaterial || source.transparent || source.map) return null;
-  if (lowPower) {
-    // Phones: one plain material per joint. Halves a character's draw calls and drops the cloth
-    // sheen, whose extra lighting math is costly per pixel and barely visible on a small screen.
-    if (!classMaterials.has('low')) classMaterials.set('low', new T.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: .75, metalness: 0 }));
-    return classMaterials.get('low');
-  }
   const physical = !!source.isMeshPhysicalMaterial;
   const rough = Math.round(source.roughness / .15) * .15, metal = Math.round(source.metalness / .2) * .2;
   const glow = source.emissiveIntensity > .03 && source.emissive.getHex() !== 0;
@@ -719,49 +723,159 @@ function classMaterial(source) {
   return classMaterials.get(key);
 }
 
-function compact(root) {
-  const holders = [];
-  root.traverse(node => { if (!node.isMesh) holders.push(node); });
-  for (const holder of holders) {
-    const buckets = new Map();
-    for (const child of [...holder.children]) {
-      if (!child.isMesh || child.userData.keep) continue;
-      const shared = classMaterial(child.material);
-      const target = shared || child.material;
-      if (!buckets.has(target)) buckets.set(target, []);
-      buckets.get(target).push(child);
-    }
-    for (const [target, meshes] of buckets) {
-      if (meshes.length < 2 && !target.vertexColors) continue;
-      const position = [], normal = [], color = [];
-      let shadow = false;
-      for (const mesh of meshes) {
-        mesh.updateMatrix();
-        const geometry = (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()).applyMatrix4(mesh.matrix);
-        append(position, geometry.attributes.position.array);
-        append(normal, geometry.attributes.normal.array);
-        const tint = mesh.material.color, shading = geometry.attributes.color;
-        for (let i = 0; i < geometry.attributes.position.count; i++) {
-          // A geometry's own colours (a hair fade, for one) scale the material's tint.
-          if (shading) color.push(tint.r * shading.getX(i), tint.g * shading.getY(i), tint.b * shading.getZ(i));
-          else color.push(tint.r, tint.g, tint.b);
-        }
-        geometry.dispose();
-        shadow ||= mesh.castShadow;
-        holder.remove(mesh);
+// Merge meshes into one geometry in `root` space. Everything is written straight into typed arrays sized
+// up front (no per-part clones or growing arrays), which keeps building a character to a few ms.
+//   color: 'tint' bakes each part's material colour (times the geometry's own colours, e.g. a hair
+//          fade) into vertex colours; 'copy' keeps the geometry's colours; null adds none.
+//   boneOf: when given, adds rigid skinning: every vertex follows its part's parent joint.
+const partMatrix = new T.Matrix4(), partNormal = new T.Matrix3(), scratch = new T.Vector3();
+function mergeParts(parts, toRoot, color, withUv, boneOf, shapeOf = mesh => mesh.geometry) {
+  let vertices = 0, indices = 0;
+  for (const mesh of parts) {
+    const geometry = shapeOf(mesh);
+    vertices += geometry.attributes.position.count;
+    indices += geometry.index ? geometry.index.count : geometry.attributes.position.count;
+  }
+  const position = new Float32Array(vertices * 3), normal = new Float32Array(vertices * 3);
+  const colors = color ? new Float32Array(vertices * 3) : null, uvs = withUv ? new Float32Array(vertices * 2) : null;
+  const skinIndex = boneOf ? new Uint16Array(vertices * 4) : null, skinWeight = boneOf ? new Float32Array(vertices * 4) : null;
+  const index = vertices > 65535 ? new Uint32Array(indices) : new Uint16Array(indices);
+  let v = 0, i = 0;
+  for (const mesh of parts) {
+    const geometry = shapeOf(mesh), source = geometry.attributes.position, normals = geometry.attributes.normal;
+    const shades = geometry.attributes.color, coords = geometry.attributes.uv, tint = mesh.material.color;
+    partMatrix.multiplyMatrices(toRoot, mesh.matrixWorld);
+    partNormal.getNormalMatrix(partMatrix);
+    const bone = boneOf ? boneOf(mesh.parent) : 0;
+    for (let k = 0; k < source.count; k++) {
+      const o = (v + k) * 3;
+      scratch.fromBufferAttribute(source, k).applyMatrix4(partMatrix);
+      position[o] = scratch.x; position[o + 1] = scratch.y; position[o + 2] = scratch.z;
+      if (normals) {
+        scratch.fromBufferAttribute(normals, k).applyMatrix3(partNormal).normalize();
+        normal[o] = scratch.x; normal[o + 1] = scratch.y; normal[o + 2] = scratch.z;
       }
-      const geometry = new T.BufferGeometry();
-      geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3));
-      geometry.setAttribute('normal', new T.Float32BufferAttribute(normal, 3));
-      if (target.vertexColors) geometry.setAttribute('color', new T.Float32BufferAttribute(color, 3));
-      geometry.computeBoundingSphere();
-      const merged = new T.Mesh(geometry, target);
-      merged.castShadow = shadow;
-      merged.receiveShadow = true;
-      holder.add(merged);
+      if (color === 'tint') {
+        colors[o] = tint.r * (shades ? shades.getX(k) : 1);
+        colors[o + 1] = tint.g * (shades ? shades.getY(k) : 1);
+        colors[o + 2] = tint.b * (shades ? shades.getZ(k) : 1);
+      } else if (color === 'copy') {
+        colors[o] = shades.getX(k); colors[o + 1] = shades.getY(k); colors[o + 2] = shades.getZ(k);
+      }
+      if (uvs) { uvs[(v + k) * 2] = coords.getX(k); uvs[(v + k) * 2 + 1] = coords.getY(k); }
+      if (skinIndex) { skinIndex[(v + k) * 4] = bone; skinWeight[(v + k) * 4] = 1; }
     }
+    if (geometry.index) for (let k = 0; k < geometry.index.count; k++) index[i++] = geometry.index.getX(k) + v;
+    else for (let k = 0; k < source.count; k++) index[i++] = k + v;
+    v += source.count;
+  }
+  const merged = new T.BufferGeometry();
+  merged.setAttribute('position', new T.BufferAttribute(position, 3));
+  merged.setAttribute('normal', new T.BufferAttribute(normal, 3));
+  if (colors) merged.setAttribute('color', new T.BufferAttribute(colors, 3));
+  if (uvs) merged.setAttribute('uv', new T.BufferAttribute(uvs, 2));
+  if (skinIndex) {
+    merged.setAttribute('skinIndex', new T.BufferAttribute(skinIndex, 4));
+    merged.setAttribute('skinWeight', new T.BufferAttribute(skinWeight, 4));
+  }
+  merged.setIndex(new T.BufferAttribute(index, 1));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+// Group a model's meshes by the material they will be drawn with. With `classes`, plain materials fold
+// into shared vertex-coloured ones (see classMaterial), so a whole crowd shares a handful of materials.
+// Parts that are shown and hidden on their own (props, closed eyelids) are left out.
+function bucketParts(root, classes) {
+  const buckets = new Map();
+  const walk = node => {
+    for (const child of node.children) {
+      if (!child.visible || child.userData.keep || child.userData.rigged) continue;
+      if (child.isMesh && !child.isSkinnedMesh && !child.isInstancedMesh && !Array.isArray(child.material) && !child.children.length) {
+        const target = classes && !(classes === 'static' && child.material.emissive?.getHex())
+          ? classMaterial(child.material) || child.material : child.material;
+        if (!buckets.has(target)) buckets.set(target, []);
+        buckets.get(target).push(child);
+      }
+      walk(child);
+    }
+  };
+  walk(root);
+  return buckets;
+}
+
+function colorMode(target, parts) {
+  if (target !== parts[0].material || parts.some(part => part.material !== target)) return 'tint';
+  return target.vertexColors && parts.every(part => part.geometry.attributes.color) ? 'copy' : null;
+}
+
+// Rigid skinning: every moving joint of a character or vehicle becomes a bone, and all parts drawn with
+// the same material become ONE skinned mesh whose vertices each follow their own joint on the GPU. Poses
+// and animation code are untouched (they still rotate the same joint objects) and the picture is the
+// same, but a character drops from 15-30 draw calls to a handful, and a driven car from ~60 to a dozen.
+function rig(root, classes = false, lod = false) {
+  root.updateMatrixWorld(true);
+  const toRoot = new T.Matrix4().copy(root.matrixWorld).invert();
+  const bones = [], boneIndex = new Map();
+  const boneOf = node => {
+    if (!boneIndex.has(node)) { boneIndex.set(node, bones.length); bones.push(node); }
+    return boneIndex.get(node);
+  };
+  const merged = [], near = [], far = [];
+  const skinned = (geometry, target, parts) => {
+    // Limbs swing beyond the rest pose, so give the culling sphere some slack.
+    geometry.boundingSphere.radius += 1.2;
+    const mesh = new T.SkinnedMesh(geometry, target);
+    mesh.castShadow = parts.some(part => part.castShadow);
+    mesh.receiveShadow = true;
+    merged.push(mesh);
+    return mesh;
+  };
+  for (const [target, parts] of bucketParts(root, classes)) {
+    if (parts.length < 2 && target === parts[0].material) continue;
+    const color = colorMode(target, parts);
+    if (target.vertexColors && !color) continue;
+    const withUv = parts.every(part => part.geometry.attributes.uv);
+    if ((target.map || target.normalMap) && !withUv) continue;
+    const mesh = skinned(mergeParts(parts, toRoot, color, withUv, boneOf), target, parts);
+    if (lod && parts.some(part => lowOf(part.geometry))) {
+      // The same parts built from their lighter twins, following the same joints.
+      const shapeOf = part => lowOf(part.geometry) || part.geometry;
+      const lighter = skinned(mergeParts(parts, toRoot, color, withUv && parts.every(part => shapeOf(part).attributes.uv), boneOf, shapeOf), target, parts);
+      lighter.visible = false;
+      near.push(mesh);
+      far.push(lighter);
+    }
+    for (const part of parts) part.removeFromParent();
+  }
+  if (lod) root.userData.detail = { near, far, showingFar: false };
+  root.userData.rigged = true;
+  if (!merged.length) return root;
+  // Bones are the existing joint objects; their current world matrices define the rest pose.
+  const skeleton = new T.Skeleton(bones, bones.map(bone => new T.Matrix4().copy(bone.matrixWorld).invert()));
+  for (const mesh of merged) {
+    root.add(mesh);
+    mesh.updateMatrixWorld(true);
+    mesh.bind(skeleton, mesh.matrixWorld);
   }
   return root;
+}
+
+// Students switch to their lighter build beyond about 28 m, where the extra segments are smaller than a
+// pixel; close up they are exactly as detailed as before.
+export function setDetail(actor, distance) {
+  const detail = actor.node.userData.detail;
+  if (!detail) return;
+  const far = detail.showingFar ? distance > 25 : distance > 28;
+  if (far === detail.showingFar) return;
+  detail.showingFar = far;
+  for (const mesh of detail.near) mesh.visible = !far;
+  for (const mesh of detail.far) mesh.visible = far;
+}
+
+function rigAsset(asset) {
+  rig(asset.node);
+  return asset;
 }
 
 // A hand hanging from the wrist: palm, curled fingers and a thumb on the forward side.
@@ -791,7 +905,7 @@ function addShoe(knee, mat, girl) {
   for (const sign of [-1, 1]) block(knee, soleMat, sign * .052 * k, y - .004, z - .006, .006, .016 * h, .070 * k, ball);
 }
 
-function person(pose = 'walk', rawProfile = {}) {
+function person(pose = 'walk', rawProfile = {}, lod = false) {
   const profile = normalizeProfile(rawProfile);
   const girl = profile.gender === 'girl';
   const model = new T.Group();
@@ -1007,12 +1121,12 @@ function person(pose = 'walk', rawProfile = {}) {
     forearm.add(phone);
     props.selfie = phone;
   }
-  compact(model);
+  rig(model, true, lod);
   return { node: model, spine, legs, arms, base, props, lids, blinkSeed: Math.random() * 9 };
 }
 
 export function makeStudent(profile) {
-  return person('walk', profile);
+  return person('walk', profile, true);
 }
 
 // Natural blinking: a quick close every few seconds, offset per character.
@@ -1298,44 +1412,16 @@ export function parkedVehicle(mode, color) {
 // from about 60 draw calls to under ten.
 function bakeStatic(root) {
   root.updateMatrixWorld(true);
-  const buckets = new Map();
-  root.traverse(node => {
-    if (!node.isMesh || !node.visible) return;
-    const target = node.material.emissive?.getHex() ? node.material : classMaterial(node.material) || node.material;
-    if (!buckets.has(target)) buckets.set(target, []);
-    buckets.get(target).push(node);
-  });
+  const toRoot = new T.Matrix4().copy(root.matrixWorld).invert();
   const meshes = [];
-  for (const [target, list] of buckets) {
-    const position = [], normal = [], color = [], uv = [];
-    const withUv = !target.vertexColors && list.every(mesh => mesh.geometry.attributes.uv);
-    let shadow = false;
-    for (const mesh of list) {
-      const geometry = (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()).applyMatrix4(mesh.matrixWorld);
-      append(position, geometry.attributes.position.array);
-      append(normal, geometry.attributes.normal.array);
-      if (withUv) append(uv, geometry.attributes.uv.array);
-      if (target.vertexColors) {
-        const tint = mesh.material.color, shading = geometry.attributes.color;
-        for (let i = 0; i < geometry.attributes.position.count; i++) {
-          if (shading) color.push(tint.r * shading.getX(i), tint.g * shading.getY(i), tint.b * shading.getZ(i));
-          else color.push(tint.r, tint.g, tint.b);
-        }
-      }
-      geometry.dispose();
-      shadow ||= mesh.castShadow;
-    }
-    const geometry = new T.BufferGeometry();
-    geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3));
-    geometry.setAttribute('normal', new T.Float32BufferAttribute(normal, 3));
-    if (withUv) geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
-    if (target.vertexColors) geometry.setAttribute('color', new T.Float32BufferAttribute(color, 3));
-    geometry.computeBoundingSphere();
-    const merged = new T.Mesh(geometry, target);
-    merged.castShadow = shadow;
-    merged.receiveShadow = true;
-    merged.matrixAutoUpdate = false;
-    meshes.push(merged);
+  for (const [target, parts] of bucketParts(root, 'static')) {
+    const color = colorMode(target, parts);
+    const withUv = parts.every(part => part.geometry.attributes.uv);
+    const mesh = new T.Mesh(mergeParts(parts, toRoot, color, withUv, null), target);
+    mesh.castShadow = parts.some(part => part.castShadow);
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    meshes.push(mesh);
   }
   for (const child of [...root.children]) root.remove(child);
   for (const mesh of meshes) root.add(mesh);
@@ -1365,6 +1451,7 @@ function disposeAsset(asset) {
   asset.node.removeFromParent();
   asset.node.traverse(node => {
     if (node.geometry && !sharedGeos.includes(node.geometry)) node.geometry.dispose();
+    node.skeleton?.dispose();
   });
   for (const mat of asset.owned || []) mat.dispose();
 }
@@ -1401,9 +1488,9 @@ export class Player {
     this.profile = normalizeProfile(profile);
     this.profileKey = JSON.stringify(this.profile);
     this.assets = {
-      car: makeCar(this.profile),
-      cycle: makeCycle(false, this.profile),
-      scooter: makeScooter(false, this.profile),
+      car: rigAsset(makeCar(this.profile)),
+      cycle: rigAsset(makeCycle(false, this.profile)),
+      scooter: rigAsset(makeScooter(false, this.profile)),
       walk: person('walk', this.profile)
     };
     for (const asset of Object.values(this.assets)) this.root.add(asset.node);
@@ -1434,9 +1521,9 @@ export class Player {
     this.profileKey = key;
     for (const asset of Object.values(this.assets)) disposeAsset(asset);
     this.assets = {
-      car: makeCar(next),
-      cycle: makeCycle(false, next),
-      scooter: makeScooter(false, next),
+      car: rigAsset(makeCar(next)),
+      cycle: rigAsset(makeCycle(false, next)),
+      scooter: rigAsset(makeScooter(false, next)),
       walk: person('walk', next)
     };
     for (const [id, asset] of Object.entries(this.assets)) {
