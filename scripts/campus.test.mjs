@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { Campus } from '../dist/js/campus.js';
-import { project, unproject } from '../dist/js/geo.js';
+import { pointInPolygon, project, unproject } from '../dist/js/geo.js';
 
 const readData = name => readFileSync(new URL('../dist/data/' + name, import.meta.url));
 const details = JSON.parse(readData('campus-details.json'));
@@ -51,6 +51,7 @@ const { World } = await import('../dist/js/scene.js');
 const { StreetFleet } = await import('../dist/js/street.js');
 const { Students } = await import('../dist/js/students.js');
 const { Wildlife } = await import('../dist/js/animals.js');
+const { buildVegetation } = await import('../dist/js/vegetation.js');
 
 const find = id => campus.destinations.find(place => place.id === id);
 const home = campus.spawn({ x: -39, z: 449 }, 'car', 0);
@@ -67,6 +68,24 @@ test('preserves mapped coordinates and campus limits', () => {
   assert.equal(campus.inside(-5000, 0), false);
   assert.ok(campus.roads.some(road => road.type === 'cycleway' && road.cycle && !road.drive));
   assert.ok(campus.roads.some(road => road.type === 'footway' && road.foot && !road.drive));
+});
+
+test('keeps trees, shrubs and grass off sports pitches, courts, tracks and car parks', () => {
+  const vegetation = buildVegetation(new THREE.Scene(), campus);
+  const playing = [
+    ...campus.greens.filter(({ props }) => props.g === 'pitch'),
+    ...campus.areas.filter(({ props }) => props.category === 'sports' || ['pitch', 'track', 'parking'].includes(props.area_type))
+  ];
+  assert.ok(playing.length >= 25);
+  let planted = 0;
+  for (const [species, points] of Object.entries(vegetation.placed)) {
+    for (const [x, z] of points) {
+      planted++;
+      const field = playing.find(({ rings }) => pointInPolygon(x, z, rings));
+      assert.equal(field, undefined, species + ' planted on ' + (field?.props.name || field?.props.g));
+    }
+  }
+  assert.ok(planted > 1000);
 });
 
 test('keeps supplemental skatepark and crossing geometry on the campus map', () => {

@@ -1,7 +1,7 @@
 // Trees, shrubs, flowers and grass. Mapped OpenStreetMap trees keep their positions; avenue trees line
 // the footpaths; lawns get shrubs, flower beds and grass; open desert gets the khejri and scrub typical
 // of the Thar around Jodhpur. Everything is instanced per area cell and culled by distance and view.
-import { pointInPolygon, project } from './geo.js';
+import { closestOnSegment, pointInPolygon, project } from './geo.js';
 
 const T = globalThis.THREE;
 
@@ -203,8 +203,29 @@ export function buildVegetation(scene, campus, extraSpots = []) {
   };
 
   const placed = Object.fromEntries(Object.keys(species).map(name => [name, []]));
-  const free = (x, z, radius) => campus.surface(x, z).name === 'DESERT' && !campus.blocked(x, z, radius) && campus.inside(x, z);
-  const greens = [...campus.greens, ...campus.areas.filter(({ props }) => ['park', 'garden', 'grassland'].includes(props.area_type))];
+  // Playing surfaces and car parks stay clear: no trees, shrubs or grass tufts on a pitch, court, track,
+  // skatepark or parking lot, nor within a metre and a half of their edges.
+  const clearAreas = [
+    ...campus.greens.filter(({ props }) => props.g === 'pitch'),
+    ...campus.areas.filter(({ props }) => props.category === 'sports' || props.category === 'parking' ||
+      ['pitch', 'track', 'parking', 'bicycle_parking'].includes(props.area_type))
+  ].map(({ rings }) => {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const [x, z] of rings[0]) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+    return { rings, x0, z0, x1, z1 };
+  });
+  const CLEAR_MARGIN = 1.5;
+  const onPlayingArea = (x, z, radius) => clearAreas.some(({ rings, x0, z0, x1, z1 }) => {
+    const pad = radius + CLEAR_MARGIN;
+    if (x < x0 - pad || x > x1 + pad || z < z0 - pad || z > z1 + pad) return false;
+    if (pointInPolygon(x, z, rings)) return true;
+    return rings[0].some((a, i, ring) => closestOnSegment(x, z, a, ring[(i + 1) % ring.length]).d < pad);
+  });
+  const free = (x, z, radius) => campus.surface(x, z).name === 'DESERT' && !campus.blocked(x, z, radius) && campus.inside(x, z) &&
+    !onPlayingArea(x, z, radius);
+  // Lawns to plant: grass, parks and gardens, never the playing fields mapped as green.
+  const greens = [...campus.greens.filter(({ props }) => props.g !== 'pitch'),
+    ...campus.areas.filter(({ props }) => ['park', 'garden', 'grassland'].includes(props.area_type))];
   const inGreen = (x, z) => greens.some(({ rings }) => pointInPolygon(x, z, rings));
 
   // 1. Mapped trees and bushes keep their real positions; species follows the setting.
@@ -321,6 +342,8 @@ export function buildVegetation(scene, campus, extraSpots = []) {
   let shown = [], next = [];
   return {
     counts: Object.fromEntries(Object.entries(species).map(([name, spec]) => [name, spec.count])),
+    // Where everything was planted, by species (for tests and debugging).
+    placed,
     // Show detailed trees near the camera, simple ones further out, and nothing outside the view.
     update(camera) {
       matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
