@@ -397,6 +397,9 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 main:not([data-mode=walk]) .stick{border-radius:62px/40px;height:80px;margin-top:-40px}
 main:not([data-mode=walk]) .stick::before{content:'';position:absolute;left:14px;right:14px;top:50%;height:2px;background:#ffffff40}
 /* Right-thumb buttons */
+/* While the browser's full-screen notice covers the bottom of the screen, everything anchored there lifts. */
+html.fs-notice{--sab:calc(env(safe-area-inset-bottom,0px) + 118px)}
+.touch .touch-pad,.touch .speed-area,.touch .garage{transition:bottom .3s ease}
 .touch .touch-pad{display:grid;position:absolute;z-index:3;right:calc(var(--sar) + 14px);bottom:calc(var(--sab) + 14px);grid-template-columns:auto auto;grid-template-areas:"drift cam" "brake main";gap:10px 12px;align-items:end;justify-items:center;touch-action:none}
 .t-btn{display:grid;place-items:center;align-content:center;gap:1px;border-radius:50%;background:#0e2736c9;border:2px solid #ffffff42;color:#fff8e6;font:800 .66rem Inter,sans-serif;letter-spacing:.06em;text-transform:uppercase;touch-action:none;box-shadow:0 5px 16px #00000050;transition:transform .08s,background .12s}
 .t-btn svg{width:24px;height:24px}

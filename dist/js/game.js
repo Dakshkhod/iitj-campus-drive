@@ -2148,13 +2148,6 @@ async function start() {
     $('creator-close').hidden = initial;
     $('creator-start').textContent = initial ? 'Enter Campus' : 'Save Look';
     $('creator').hidden = false;
-    if (initial && isTouch()) {
-      // Like an installed game, take the whole screen on the first tap of the setup screen, so the
-      // browser's "swipe to exit full screen" notice has faded before the driving controls appear.
-      $('creator').addEventListener('click', () => {
-        if (canFullscreen && !inFullscreen()) setFullscreen(true);
-      }, { once: true });
-    }
     main.classList.add('creating');
     applyDraft();
     // On a phone, focusing the name would throw the keyboard over the character preview.
@@ -2341,8 +2334,15 @@ async function start() {
       request?.catch?.(() => {});
     } catch {}
   }
+  // Entering full screen makes the browser show its own "swipe to exit" notice along the bottom for a few
+  // seconds; a page cannot hide it. The game never goes full screen by itself, and when the player picks
+  // it the bottom controls lift clear of the notice until it has gone.
+  let noticeTimer = 0;
   const syncFullscreenItem = () => {
     $('m-fullscreen').querySelector('span').textContent = inFullscreen() ? 'Exit full screen' : 'Full screen';
+    clearTimeout(noticeTimer);
+    rootClass.toggle('fs-notice', inFullscreen() && isTouch());
+    if (inFullscreen()) noticeTimer = setTimeout(() => rootClass.remove('fs-notice'), 6000);
   };
   $('m-fullscreen').hidden = !canFullscreen;
   $('m-fullscreen').onclick = () => setFullscreen(!inFullscreen());

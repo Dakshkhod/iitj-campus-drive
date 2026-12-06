@@ -1,0 +1,11 @@
+{
+  "name": "IITJ Campus Drive",
+  "short_name": "Campus Drive",
+  "description": "Explore IIT Jodhpur in 3D on foot, by bicycle, on a scooter, or by car.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "background_color": "#141918",
+  "theme_color": "#141918",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
