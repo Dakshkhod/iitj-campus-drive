@@ -363,7 +363,7 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 .touch .mission-foot{flex:none;display:grid;justify-items:end;gap:2px;font-size:.66rem}
 /* Messages float in the middle band, clear of the corners */
 .touch .toast{top:calc(var(--sat) + 22%);font-size:.9rem}
-.touch .emote-bar{top:calc(var(--sat) + 64px);right:calc(var(--sar) + 10px);display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-width:min(440px,calc(100vw - 20px))}
+.touch .emote-bar{top:calc(var(--sat) + 64px);right:calc(var(--sar) + 10px);display:grid;grid-template-columns:repeat(4,1fr);gap:5px;max-width:min(440px,calc(100vw - 20px))}
 .touch .emote-bar button{min-height:42px;padding:6px 4px;font-size:.8rem}
 .touch .chat-dock{top:calc(var(--sat) + 8px);bottom:auto;left:50%;right:auto;transform:translateX(-50%);width:min(340px,38vw)}
 .touch .chat-dock .chat-quick button{padding:6px 11px;font-size:.78rem}

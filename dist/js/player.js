@@ -1093,12 +1093,15 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     }
   }
   if (gesture === 'namaste') {
-    // One slow bow, then hold palms together at the chest.
-    const bow = Math.sin(Math.min(1, beat / 1.4) * Math.PI);
-    actor.spine.rotation.x = -.04 - bow * .22;
+    // Palms pressed together just in front of the sternum, fingers up, elbows relaxed at the sides;
+    // a slow, gentle bow of the head and shoulders, then hold. The upper-arm twist (y) turns each
+    // forearm inward so the hands meet on the centre line instead of sinking into the chest.
+    const bow = Math.sin(Math.min(1, beat / 1.6) * Math.PI);
+    actor.spine.rotation.x = -.02 - bow * .16;
+    actor.spine.rotation.z = 0;
     for (const [i, arm] of actor.arms.entries()) {
-      arm.rotation.set(.42, 0, (i ? -1 : 1) * .66);
-      arm.userData.forearm.rotation.x = 1.95;
+      arm.rotation.set(.2, (i ? 1 : -1) * .68, (i ? -1 : 1) * .09);
+      arm.userData.forearm.rotation.x = 2.08;
     }
   }
   if (gesture === 'clap') {
