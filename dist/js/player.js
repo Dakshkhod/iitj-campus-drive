@@ -1587,6 +1587,7 @@ export class Player {
       intent ? Math.abs(target) < size ? config.drag + 2 : config.accel * (onFoot ? 1 : power) : config.drag;
     this.speed += clamp(target - this.speed, -rate * dt, rate * dt);
 
+    const yawBefore = this.yaw;
     if (onFoot) {
       if (intent) this.walkDirection = (input.walkHeading ?? this.yaw) + Math.atan2(steer, motion);
       this.yaw += turnTo(this.yaw, this.walkDirection) * (1 - Math.exp(-dt * 13));
@@ -1611,6 +1612,34 @@ export class Player {
       this.slip += (lateral - this.slip) * (1 - Math.exp(-dt * grip));
     }
 
+    // A car is checked at its centre and at two circles over its front and rear axles.
+    // `reach` shortens the end circles (1 = the full car); `skip` ignores an end (front, rear).
+    const endsClear = (x, z, yaw, reach = 1, skip = null) => {
+      if (this.mode !== 'car') return true;
+      const s = Math.sin(yaw), c = Math.cos(yaw), radius = .84 * reach;
+      for (const [k, sign] of [[0, 1], [1, -1]]) {
+        if (skip?.[k]) continue;
+        const tx = x + s * sign * 1.17, tz = z - c * sign * 1.17;
+        if (campus.blocked(tx, tz, radius, 0) || this.obstacleAt?.(tx, tz, radius)) return false;
+      }
+      return true;
+    };
+    // Turning in place is checked too: a nose or tail swung into a wall would leave the car wedged, unable
+    // to go either way. Such a turn simply doesn't happen.
+    // While working free of a wedge (below) the same goes for the smaller circles used then.
+    if (this.mode === 'car' && this.yaw !== yawBefore) {
+      const reach = this.pinned > 20 || !endsClear(this.x, this.z, yawBefore) ? .6 : 1;
+      if (endsClear(this.x, this.z, yawBefore, reach) && !endsClear(this.x, this.z, this.yaw, reach)) {
+        this.yaw = yawBefore;
+        this.yawRate = 0;
+      }
+    }
+    // If the car is wedged anyway (placed against a wall, or nose and tail touching two walls in a tight
+    // corner, so it can go neither way), its ends are checked with smaller circles until it is moving
+    // freely again: it can always drive or reverse out, and its bumpers sink no more than ~0.4 m into a wall.
+    const wedged = this.mode === 'car' && (!endsClear(this.x, this.z, this.yaw) || this.pinned > 20);
+    // An end already inside something (the car was put there) is left out until it is clear again.
+    const buried = wedged ? [0, 1].map(k => !endsClear(this.x, this.z, this.yaw, .6, [k === 1, k === 0])) : null;
     const direction = onFoot ? this.walkDirection : this.yaw;
     const sine = Math.sin(direction), cosine = Math.cos(direction);
     const dx = (sine * this.speed + cosine * this.slip) * dt;
@@ -1618,13 +1647,7 @@ export class Player {
     const canMove = (x, z) => {
       const nextY = onFoot && campus.elevation ? campus.elevation(x, z, this.elevation) : 0;
       if (!campus.inside(x, z) || campus.blocked(x, z, config.radius, nextY) || this.obstacleAt?.(x, z, config.radius)) return false;
-      if (this.mode !== 'car') return true;
-      for (const sign of [-1, 1]) {
-        const offset = sign * 1.17;
-        const tx = x + sine * offset, tz = z - cosine * offset;
-        if (campus.blocked(tx, tz, .84, 0) || this.obstacleAt?.(tx, tz, .84)) return false;
-      }
-      return true;
+      return endsClear(x, z, direction, wedged ? .6 : 1, buried);
     };
     let moved = 0;
     if (Math.abs(dx) + Math.abs(dz) > 0.0001) {
@@ -1646,6 +1669,8 @@ export class Player {
       }
       // Scraping along a wall costs speed steadily, whatever the frame rate, instead of stopping dead.
       if (!onFoot && moved < Math.hypot(dx, dz) * .85) this.speed *= Math.exp(-dt * 3);
+      // Count the frames the driver is pushing but the car barely moves (see `wedged` above).
+      this.pinned = intent && moved < Math.hypot(dx, dz) * .2 ? (this.pinned || 0) + 1 : 0;
       this.travel += moved;
     }
     this.elevation = onFoot && campus.elevation ? campus.elevation(this.x, this.z, this.elevation) : 0;

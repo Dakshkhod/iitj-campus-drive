@@ -142,6 +142,8 @@
     <div id="stick-zone" class="stick-zone" aria-hidden="true">
       <div id="stick" class="stick"><div id="stick-knob" class="stick-knob"></div></div>
     </div>
+    <!-- Appears when the vehicle is being driven but hasn't moved for a moment (wedged against something). -->
+    <button type="button" id="t-recover" class="t-recover" hidden><svg><use href="#i-recover"/></svg><span>Stuck? Recover</span></button>
     <div class="touch-pad" aria-label="Touch controls">
       <button type="button" id="t-cam" class="t-btn t-cam" aria-label="Change camera"><svg><use href="#i-camera"/></svg></button>
       <button type="button" class="t-btn t-drift car-only" data-hold="brake" aria-label="Handbrake for tight turns"><span>Drift</span></button>

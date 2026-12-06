@@ -1,6 +1,7 @@
 import { clamp, closestOnSegment, extent, Grid, heading, pointInPolygon, project } from './geo.js';
 import { createCampusInteriors, OPEN_VENUE_IDS } from './interiors-data.js';
 import { createShamiyanaLayout, SHAMIYANA_STORE_IDS } from './shamiyana-data.js';
+import { footprintBounds, footprintHits } from './footprint.js';
 
 const roadPaths = feature => feature.geometry.type === 'LineString' ? [feature.geometry.coordinates]
   : feature.geometry.type === 'MultiLineString' ? feature.geometry.coordinates : [];
@@ -40,7 +41,8 @@ function projectPolygons(features) {
 }
 
 export class Campus {
-  constructor(map, supplement = {}) {
+  // footprints: collision outlines sliced from the 3D building models (data/footprints.json).
+  constructor(map, supplement = {}, footprints = []) {
     const knownPlaces = new Set(map.places.map(place => String(place.id)));
     this.places = map.places.concat((supplement.places || []).filter(place => !knownPlaces.has(String(place.id))))
       .map(place => String(place.id) === '1412504066' ? { ...place, name: 'Tealogy · Just Coffee' } : place);
@@ -66,7 +68,7 @@ export class Campus {
     this.addRoads(roads);
     this.shamiyana = createShamiyanaLayout(this.buildings);
     this.activeInterior = null;
-    this.addObstacles();
+    this.addObstacles(footprints);
     this.interiors = createCampusInteriors(this);
     this.destinations = this.createDestinations();
   }
@@ -139,10 +141,20 @@ export class Campus {
     return clamp(2 * (gap - .6), Math.max(4.2, width * .8), width);
   }
 
-  addObstacles() {
+  addObstacles(footprints) {
+    // A building drawn as a hand-built 3D model collides as that model's own outline, not the map's
+    // outline, which can be quite different: otherwise the car drives into parts of the model and bumps
+    // into walls that aren't there.
+    const modelled = new Set();
+    for (const footprint of footprints) {
+      if (/^berm-/.test(footprint.id) || footprint.replaces.some(id => SHAMIYANA_STORE_IDS.has(id) || OPEN_VENUE_IDS.has(id))) continue;
+      for (const id of footprint.replaces) modelled.add(id);
+      const [left, top, right, bottom] = footprintBounds(footprint);
+      this.obstacles.add([left - 4, top - 4, right + 4, bottom + 4], { footprint, props: { model: footprint.id } });
+    }
     for (const item of [...this.buildings, ...this.berms]) {
       const id = String(item.props.osm_id);
-      if (SHAMIYANA_STORE_IDS.has(id) || OPEN_VENUE_IDS.has(id)) continue;
+      if (SHAMIYANA_STORE_IDS.has(id) || OPEN_VENUE_IDS.has(id) || modelled.has(id)) continue;
       const [left, top, right, bottom] = extent(item.rings[0]);
       this.obstacles.add([left - 4, top - 4, right + 4, bottom + 4], item);
     }
@@ -170,7 +182,11 @@ export class Campus {
     if (this.shamiyana?.blocked(x, z, radius, elevation)) return true;
     if (this.interiors?.isInsideOpenVenue(x, z)) return this.interiors.openVenueBlocked(x, z, radius);
     if (this.interiors?.openVenueBlocked(x, z, radius)) return true;
-    for (const { rings, props } of this.obstacles.at(x, z)) {
+    for (const { rings, props, footprint } of this.obstacles.at(x, z)) {
+      if (footprint) {
+        if (footprintHits(footprint, x, z, radius)) return true;
+        continue;
+      }
       // The mapped ribbons include their gate aprons. Let players pass on a
       // mapped road where it crosses an earthwork.
       if (props.berm_type && this.surface(x, z).name !== 'DESERT') continue;

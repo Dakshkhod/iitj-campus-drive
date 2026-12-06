@@ -397,6 +397,11 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 main:not([data-mode=walk]) .stick{border-radius:62px/40px;height:80px;margin-top:-40px}
 main:not([data-mode=walk]) .stick::before{content:'';position:absolute;left:14px;right:14px;top:50%;height:2px;background:#ffffff40}
 /* Right-thumb buttons */
+.t-recover{position:fixed;z-index:4;right:calc(var(--sar) + 14px);top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:7px;padding:10px 15px 10px 12px;border-radius:999px;border:2px solid #ffd46b;background:#2b2210e6;color:#fff3cf;font:800 .78rem Inter,sans-serif;box-shadow:0 6px 18px #00000060;animation:recover-in .25s ease-out}
+.t-recover[hidden]{display:none}
+.t-recover svg{width:18px;height:18px}
+@keyframes recover-in{from{opacity:0;transform:translate(16px,-50%)}to{opacity:1;transform:translateY(-50%)}}
+main.creating .t-recover{display:none}
 /* While the browser's full-screen notice covers the bottom of the screen, everything anchored there lifts. */
 html.fs-notice{--sab:calc(env(safe-area-inset-bottom,0px) + 118px)}
 .touch .touch-pad,.touch .speed-area,.touch .garage{transition:bottom .3s ease}

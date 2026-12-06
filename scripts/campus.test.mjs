@@ -7,7 +7,8 @@ import { pointInPolygon, project, unproject } from '../dist/js/geo.js';
 
 const readData = name => readFileSync(new URL('../dist/data/' + name, import.meta.url));
 const details = JSON.parse(readData('campus-details.json'));
-const campus = new Campus(JSON.parse(readData('campus.json')), details);
+const footprints = JSON.parse(readData('footprints.json'));
+const campus = new Campus(JSON.parse(readData('campus.json')), details, footprints);
 const models = JSON.parse(readData('models.json'));
 const data = readData('models.bin');
 const binary = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
@@ -52,6 +53,7 @@ const { StreetFleet } = await import('../dist/js/street.js');
 const { Students } = await import('../dist/js/students.js');
 const { Wildlife } = await import('../dist/js/animals.js');
 const { buildVegetation } = await import('../dist/js/vegetation.js');
+const { footprintBounds, footprintHits } = await import('../dist/js/footprint.js');
 
 const find = id => campus.destinations.find(place => place.id === id);
 const home = campus.spawn({ x: -39, z: 449 }, 'car', 0);
@@ -211,6 +213,53 @@ test('adult student groups occupy campus routes and night-only pairs appear afte
   assert.ok(couple.members.every(member => member.mesh?.node.visible));
   students.update(.016, couple.point, false);
   assert.ok(couple.members.every(member => !member.mesh.node.visible));
+});
+
+test('a car driven into a wall while steering never gets wedged and can always reverse out', () => {
+  // Hostel B1's long wall: approached at an angle and pushed with the wheel turned hard, the car used to
+  // swing its nose or tail into the wall and end up unable to move either way.
+  const ring = campus.buildings.find(({ props }) => props.name === 'Hostel B1').rings[0];
+  const [ax, az] = ring[4], [bx, bz] = ring[5];
+  const length = Math.hypot(bx - ax, bz - az);
+  let cases = 0;
+  for (const t of [.15, .5, .85]) for (const tilt of [-.5, .5]) for (const turn of [-1, 1]) {
+    const mx = ax + (bx - ax) * t, mz = az + (bz - az) * t;
+    let nx = -(bz - az) / length, nz = (bx - ax) / length;
+    if (campus.blocked(mx + nx * 3, mz + nz * 3, .5)) { nx = -nx; nz = -nz; }
+    const x = mx + nx * 8, z = mz + nz * 8, yaw = Math.atan2(-nx, nz) + tilt;
+    const player = new Player(new THREE.Scene(), { x, z, yaw });
+    player.setMode('car');
+    Object.assign(player, { x, z, yaw, speed: 0, steer: 0, yawRate: 0, slip: 0 });
+    for (let frame = 0; frame < 90; frame++) player.update(.016, { forward: true }, campus);
+    for (let frame = 0; frame < 200; frame++) player.update(.016, { forward: true, right: turn > 0, left: turn < 0 }, campus);
+    for (let frame = 0; frame < 60; frame++) player.update(.016, { brake: true }, campus);
+    const travelled = player.travel;
+    for (let frame = 0; frame < 180; frame++) player.update(.016, { back: true }, campus);
+    const backed = player.travel - travelled;
+    assert.ok(backed > 2, 'wedged at t ' + t + ' tilt ' + tilt + ' turn ' + turn + ' (reversed ' + backed.toFixed(2) + ' m)');
+    cases++;
+  }
+  assert.equal(cases, 12);
+});
+
+test('3D building models collide where they are drawn, not where the map outline says', () => {
+  let checked = 0, mismatched = 0;
+  for (const fp of footprints) {
+    if (/^berm-/.test(fp.id) || !fp.replaces.length) continue;
+    const [left, top, right, bottom] = footprintBounds(fp);
+    for (let z = top - 5; z < bottom + 5; z += 1.3) for (let x = left - 5; x < right + 5; x += 1.3) {
+      const solid = footprintHits(fp, x, z, .01);
+      // Another building, the roundabout or a berm may stand right next to this one; only count cells
+      // where the model alone decides.
+      const others = footprints.some(other => other !== fp && footprintHits(other, x, z, .01));
+      if (others) continue;
+      checked++;
+      if (campus.blocked(x, z, .01) !== solid) mismatched++;
+    }
+  }
+  assert.ok(checked > 10000);
+  // Map-only obstacles (berms, the roundabout, plain buildings) can overlap a model's margin slightly.
+  assert.ok(mismatched / checked < .01, mismatched + ' of ' + checked + ' sample points disagree with the models');
 });
 
 test('solid footprints stop the player and keep walkway access', () => {

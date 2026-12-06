@@ -147,10 +147,10 @@ async function start() {
   if (!context) throw new Error(blockedMessage);
 
   const [{ World, lighting }, { Player, modes, characterOptions, defaultProfile, normalizeProfile, randomProfile },
-    { StreetFleet, travelIcons }, { Students }, data, details, models, meshes] = await Promise.all([
+    { StreetFleet, travelIcons }, { Students }, data, details, models, meshes, footprints] = await Promise.all([
     import('./scene.js'), import('./player.js'), import('./street.js'), import('./students.js'),
     loadFile('data/campus.json'), loadFile('data/campus-details.json'),
-    loadFile('data/models.json'), loadFile('data/models.bin', 'arrayBuffer')
+    loadFile('data/models.json'), loadFile('data/models.bin', 'arrayBuffer'), loadFile('data/footprints.json')
   ]);
 
   function readSavedIdentity() {
@@ -167,7 +167,7 @@ async function start() {
   }
 
   let identity = readSavedIdentity();
-  const campus = new Campus(data, details);
+  const campus = new Campus(data, details, footprints);
   const home = campus.spawn({ x: -39, z: 449 }, 'car', 0);
   const world = new World(canvas, context, campus, models, meshes);
   const fleet = new StreetFleet(world.scene, campus, home);
@@ -695,6 +695,23 @@ async function start() {
     forceCamera = true;
     refreshRoute();
     say('Returned to the nearest accessible road');
+  }
+
+  // A vehicle that is being driven but hasn't got anywhere for a second and a half is probably wedged:
+  // offer a one-tap way back to the road. The button goes again as soon as the vehicle moves.
+  let stuckAt = null;
+  function watchStuck(time, pushing) {
+    const button = $('t-recover');
+    if (riding || campus.activeInterior || player.mode === 'walk') {
+      stuckAt = null;
+      button.hidden = true;
+      return;
+    }
+    if (!stuckAt || Math.hypot(player.x - stuckAt.x, player.z - stuckAt.z) > 1.5) {
+      stuckAt = { x: player.x, z: player.z, since: time };
+      button.hidden = true;
+    } else if (!pushing) stuckAt.since = time;
+    else if (time - stuckAt.since > 1500) button.hidden = false;
   }
 
   function camera() {
@@ -1863,6 +1880,7 @@ async function start() {
         for (let step = 0; step < steps; step++) player.update(dt / steps, input, campus);
       }
       if (player.hit) { audio.bump(player.hit); player.hit = 0; }
+      watchStuck(time, Math.abs(motionInput) > .3);
       checkVisits(Math.min(.5, elapsed));
       if (time - lastRoute > 700 && Math.hypot(player.x - lastRoutePosition.x, player.z - lastRoutePosition.z) > 15) {
         lastRoute = time;
@@ -2323,6 +2341,11 @@ async function start() {
   $('m-passport').onclick = () => openPanel('passport');
   $('m-circuit').onclick = () => openPanel('circuit');
   $('m-recover').onclick = recover;
+  $('t-recover').onclick = () => {
+    $('t-recover').hidden = true;
+    stuckAt = null;
+    recover();
+  };
   const fullscreenTarget = document.documentElement;
   const canFullscreen = !!(fullscreenTarget.requestFullscreen || fullscreenTarget.webkitRequestFullscreen);
   const inFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
