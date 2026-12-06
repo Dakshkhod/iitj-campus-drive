@@ -9,6 +9,27 @@ const T = globalThis.THREE;
 const HEIGHT = 2.4, THICK = .32, STEP = 1, PIER_EVERY = 4;
 const CLEAR = .9, CROSSING = Math.cos(35 * Math.PI / 180);
 
+// The wall is thousands of boxes (panels, piers and caps). Each is copied from one unindexed unit box,
+// sized, turned about the vertical and moved into place, instead of building and converting a fresh
+// BoxGeometry for every one, which made the wall one of the slowest parts of start-up.
+let unitBox = null;
+function box(width, height, depth, angle, x, y, z) {
+  unitBox ||= new T.BoxGeometry(1, 1, 1).toNonIndexed();
+  const source = unitBox.attributes.position.array, sourceNormal = unitBox.attributes.normal.array;
+  const position = new Float32Array(source.length), normal = new Float32Array(source.length);
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  for (let i = 0; i < source.length; i += 3) {
+    const px = source[i] * width, py = source[i + 1] * height, pz = source[i + 2] * depth;
+    position[i] = cos * px + sin * pz + x; position[i + 1] = py + y; position[i + 2] = -sin * px + cos * pz + z;
+    const nx = sourceNormal[i], nz = sourceNormal[i + 2];
+    normal[i] = cos * nx + sin * nz; normal[i + 1] = sourceNormal[i + 1]; normal[i + 2] = -sin * nx + cos * nz;
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new T.BufferAttribute(normal, 3));
+  return geometry;
+}
+
 export function buildBoundary(scene, campus, batches, texture) {
   const wallMaterial = new T.MeshStandardMaterial({ color: 0xd3a77b, roughness: .95, map: texture });
   const capMaterial = new T.MeshStandardMaterial({ color: 0xe9d9bd, roughness: .9 });
@@ -102,8 +123,8 @@ export function buildBoundary(scene, campus, batches, texture) {
       if (!sample.pier) continue;
       const gate = sample.pier === 'gate';
       const size = gate ? .75 : .46, tall = gate ? HEIGHT + .9 : HEIGHT + .25;
-      batches.add(new T.BoxGeometry(size, tall, size).translate(sample.px, tall / 2, sample.pz), pierMaterial, sample.px, sample.pz, true);
-      batches.add(new T.BoxGeometry(size + .12, .1, size + .12).translate(sample.px, tall + .05, sample.pz), capMaterial, sample.px, sample.pz);
+      batches.add(box(size, tall, size, 0, sample.px, tall / 2, sample.pz), pierMaterial, sample.px, sample.pz, true);
+      batches.add(box(size + .12, .1, size + .12, 0, sample.px, tall + .05, sample.pz), capMaterial, sample.px, sample.pz);
     }
   }
 
@@ -112,8 +133,8 @@ export function buildBoundary(scene, campus, batches, texture) {
     if (length < .05) continue;
     const angle = Math.atan2(-(b[1] - a[1]), b[0] - a[0]);
     const cx = (a[0] + b[0]) / 2, cz = (a[1] + b[1]) / 2;
-    batches.add(new T.BoxGeometry(length + .02, HEIGHT, THICK).rotateY(angle).translate(cx, HEIGHT / 2, cz), wallMaterial, cx, cz, true);
-    batches.add(new T.BoxGeometry(length + .02, .09, THICK + .12).rotateY(angle).translate(cx, HEIGHT + .045, cz), capMaterial, cx, cz);
+    batches.add(box(length + .02, HEIGHT, THICK, angle, cx, HEIGHT / 2, cz), wallMaterial, cx, cz, true);
+    batches.add(box(length + .02, .09, THICK + .12, angle, cx, HEIGHT + .045, cz), capMaterial, cx, cz);
   }
 
   // The wall is solid: a spatial hash keeps the collision test cheap.

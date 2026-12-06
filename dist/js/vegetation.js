@@ -14,32 +14,36 @@ function seeded(seed) {
 
 // Merge parts into one geometry with per-vertex colours. Each part: { geometry, color, jitter, normals }.
 function merge(parts, rng) {
-  const position = [], normal = [], color = [];
+  // Unindexed output, written straight into arrays sized up front.
+  let total = 0;
+  for (const { geometry } of parts) total += geometry.index ? geometry.index.count : geometry.attributes.position.count;
+  const position = new Float32Array(total * 3), normal = new Float32Array(total * 3), color = new Float32Array(total * 3);
+  let o = 0;
   for (const { geometry, color: base, jitter = 0, center } of parts) {
-    const source = geometry.index ? geometry.toNonIndexed() : geometry;
-    const pos = source.attributes.position, nor = source.attributes.normal;
+    const pos = geometry.attributes.position, nor = geometry.attributes.normal, index = geometry.index;
     const tint = new T.Color(base);
     const partShade = 1 + (rng() - .5) * jitter;
-    for (let i = 0; i < pos.count; i++) {
+    const count = index ? index.count : pos.count;
+    for (let k = 0; k < count; k++, o += 3) {
+      const i = index ? index.getX(k) : k;
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-      position.push(x, y, z);
+      position[o] = x; position[o + 1] = y; position[o + 2] = z;
       if (center) {
         // Foliage: normals point out from the clump centre (softly upward) for a rounded, leafy shade.
         const nx = x - center[0], ny = y - center[1] + .35, nz = z - center[2];
         const length = Math.hypot(nx, ny, nz) || 1;
-        normal.push(nx / length, ny / length, nz / length);
-      } else normal.push(nor.getX(i), nor.getY(i), nor.getZ(i));
+        normal[o] = nx / length; normal[o + 1] = ny / length; normal[o + 2] = nz / length;
+      } else { normal[o] = nor.getX(i); normal[o + 1] = nor.getY(i); normal[o + 2] = nor.getZ(i); }
       // Shade by position, not per vertex, so shared corners match and leaves stay smooth; tips catch more light.
       const shade = partShade * (1 + jitter * .35 * Math.sin(x * 7.1 + z * 5.3 + y * 3.7)) * (center ? .86 + .22 * Math.min(1, Math.max(0, (y - center[1]) * .8 + .5)) : 1);
-      color.push(tint.r * shade, tint.g * shade, tint.b * shade);
+      color[o] = tint.r * shade; color[o + 1] = tint.g * shade; color[o + 2] = tint.b * shade;
     }
-    if (source !== geometry) source.dispose();
     geometry.dispose();
   }
   const merged = new T.BufferGeometry();
-  merged.setAttribute('position', new T.Float32BufferAttribute(position, 3));
-  merged.setAttribute('normal', new T.Float32BufferAttribute(normal, 3));
-  merged.setAttribute('color', new T.Float32BufferAttribute(color, 3));
+  merged.setAttribute('position', new T.BufferAttribute(position, 3));
+  merged.setAttribute('normal', new T.BufferAttribute(normal, 3));
+  merged.setAttribute('color', new T.BufferAttribute(color, 3));
   merged.computeBoundingSphere();
   return merged;
 }

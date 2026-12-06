@@ -1523,13 +1523,10 @@ export class Player {
     this.shadow = contactShadow();
     this.profile = normalizeProfile(profile);
     this.profileKey = JSON.stringify(this.profile);
-    this.assets = {
-      car: rigAsset(makeCar(this.profile)),
-      cycle: rigAsset(makeCycle(false, this.profile)),
-      scooter: rigAsset(makeScooter(false, this.profile)),
-      walk: person('walk', this.profile)
-    };
-    for (const asset of Object.values(this.assets)) this.root.add(asset.node);
+    // Only the look in use is built straight away; the others follow in spare moments (prepare()) or
+    // when first needed. Building all four took a good part of the start-up on a phone.
+    this.assets = {};
+    this.profileAt = 0;
     this.root.add(this.shadow);
     scene.add(this.root);
     this.phase = 0;
@@ -1555,18 +1552,34 @@ export class Player {
     if (key === this.profileKey) return;
     this.profile = next;
     this.profileKey = key;
+    this.profileAt = performance.now();
     for (const asset of Object.values(this.assets)) disposeAsset(asset);
-    this.assets = {
-      car: rigAsset(makeCar(next)),
-      cycle: rigAsset(makeCycle(false, next)),
-      scooter: rigAsset(makeScooter(false, next)),
-      walk: person('walk', next)
-    };
-    for (const [id, asset] of Object.entries(this.assets)) {
-      asset.node.visible = id === this.mode;
+    this.assets = {};
+    applyVehicleColor(this.asset(this.mode), this.color);
+  }
+
+  // The avatar for a mode (walk, cycle, scooter, car), built now if it hasn't been yet.
+  asset(mode) {
+    if (!this.assets[mode]) {
+      const asset = mode === 'car' ? rigAsset(makeCar(this.profile))
+        : mode === 'cycle' ? rigAsset(makeCycle(false, this.profile))
+        : mode === 'scooter' ? rigAsset(makeScooter(false, this.profile))
+        : person('walk', this.profile);
+      asset.node.visible = mode === this.mode;
       this.root.add(asset.node);
+      this.assets[mode] = asset;
     }
-    applyVehicleColor(this.assets[this.mode], this.color);
+    return this.assets[mode];
+  }
+
+  // Build one avatar not yet made, so switching to it later is instant. Call when there is time to spare;
+  // waits a moment after a change of look, while the player may still be trying others. True if it built one.
+  prepare() {
+    if (performance.now() - this.profileAt < 1200) return false;
+    const missing = ['walk', 'car', 'cycle', 'scooter'].find(mode => !this.assets[mode]);
+    if (!missing) return false;
+    this.asset(missing);
+    return true;
   }
 
   setEmote(emote) {
@@ -1582,6 +1595,7 @@ export class Player {
       if (this.emote !== 'none') this.emote = 'none';
     }
     this.color = color;
+    this.asset(mode);
     for (const [id, { node }] of Object.entries(this.assets)) node.visible = id === mode;
     applyVehicleColor(this.assets[mode], color);
     this.shadow.scale.set(mode === 'car' ? 3.7 : 1.48, mode === 'car' ? 5.9 : mode === 'walk' ? 1.43 : 2.65, 1);

@@ -8,6 +8,8 @@
     "lan": "node scripts/serve.mjs --lan",
     "import-campus": "node scripts/import-campus.mjs",
     "footprints": "node scripts/footprints.mjs",
+    "facades": "node scripts/facades.mjs",
+    "pack-models": "node scripts/pack-models.mjs",
     "test": "node scripts/campus.test.mjs && node scripts/multiplayer.test.mjs"
   },
   "engines": { "node": ">=18" }

@@ -8,7 +8,7 @@ import { makeTextures } from './textures.js';
 import { buildVegetation } from './vegetation.js';
 import { flattenByMaterial, mergeModelsByCell, splitDetail } from './merge.js';
 import { lowPower } from './quality.js';
-import { detailFacades, facadeMaterials, isBuildingModel } from './facades.js';
+import { detailFacades, facadeMaterials, isBuildingModel, planFacades } from './facades.js';
 import { buildBoundary } from './boundary.js';
 
 const T = globalThis.THREE;
@@ -27,6 +27,12 @@ function random(seed) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
   };
+}
+
+// The procedural surface textures depend on nothing downloaded, so the game paints them while the
+// campus data is still on its way (see game.js) and hands them to World.
+export function prepareSurfaces() {
+  return { texture: groundTexture(), textures: makeTextures(8) };
 }
 
 function groundTexture() {
@@ -444,51 +450,69 @@ function plainBuildings(campus, batches, replaced, texture) {
   }
 }
 
-function addModels(scene, data, binary, facades) {
+// One imported model as a group of meshes at its place on the map (no facade detail yet).
+function modelGroup(model, binary, materials, entranceGlass) {
+  const group = new T.Group();
+  const [x, z] = project([model.lng, model.lat]);
+  group.position.set(x, .012, z);
+  group.name = model.name || model.id;
+  const building = isBuildingModel(model.id);
+  for (const mesh of model.meshes) {
+    const { style, count, wide, length } = mesh;
+    const key = style.join(':');
+    let material = materials.get(key);
+    if (building && !style[4] && new T.Color(style[0]).getHSL({}, T.SRGBColorSpace).l < .15) material = entranceGlass;
+    if (!material) {
+      const [color, roughness, metalness, side, emissive, emissiveIntensity] = style;
+      const finish = new T.Color(color);
+      const hsl = finish.getHSL({}, T.SRGBColorSpace);
+      if (hsl.s > .06 && hsl.l > .21 && hsl.l < .91) {
+        finish.setHSL(hsl.h, Math.min(.88, hsl.s * 1.19), hsl.l, T.SRGBColorSpace);
+      }
+      material = paint(finish, { roughness, metalness: metalness * .43, side, emissive, emissiveIntensity });
+      materials.set(key, material);
+    }
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(binary, mesh.position, count * 3), 3));
+    geometry.setAttribute('normal', new T.BufferAttribute(new Int8Array(binary, mesh.normal, count * 3), 3, true));
+    const index = wide ? new Uint32Array(binary, mesh.index, length) : new Uint16Array(binary, mesh.index, length);
+    geometry.setIndex(new T.BufferAttribute(index, 1));
+    geometry.computeBoundingSphere();
+    const object = new T.Mesh(geometry, material);
+    object.castShadow = true;
+    object.receiveShadow = true;
+    group.add(object);
+  }
+  return group;
+}
+
+// Pure black parts of building models are door and entrance openings; render them as dark glazing.
+const entranceGlassMaterial = () => paint(0x26343e, { roughness: .22, metalness: .35 });
+
+function addModels(scene, data, binary, facades, facadePlans) {
   const materials = new Map();
   const byBuilding = new Map();
   byBuilding.models = [];
-  // Pure black parts of building models are door and entrance openings; render them as dark glazing.
-  const entranceGlass = paint(0x26343e, { roughness: .22, metalness: .35 });
+  const entranceGlass = entranceGlassMaterial();
   for (const model of data) {
     if (model.id === 'shamiyana-3d') continue;
-    const group = new T.Group();
-    const [x, z] = project([model.lng, model.lat]);
-    group.position.set(x, .012, z);
-    group.name = model.name || model.id;
-    const building = isBuildingModel(model.id);
-    for (const mesh of model.meshes) {
-      const { style, count, wide, length } = mesh;
-      const key = style.join(':');
-      let material = materials.get(key);
-      if (building && !style[4] && new T.Color(style[0]).getHSL({}, T.SRGBColorSpace).l < .15) material = entranceGlass;
-      if (!material) {
-        const [color, roughness, metalness, side, emissive, emissiveIntensity] = style;
-        const finish = new T.Color(color);
-        const hsl = finish.getHSL({}, T.SRGBColorSpace);
-        if (hsl.s > .06 && hsl.l > .21 && hsl.l < .91) {
-          finish.setHSL(hsl.h, Math.min(.88, hsl.s * 1.19), hsl.l, T.SRGBColorSpace);
-        }
-        material = paint(finish, { roughness, metalness: metalness * .43, side, emissive, emissiveIntensity });
-        materials.set(key, material);
-      }
-      const geometry = new T.BufferGeometry();
-      geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(binary, mesh.position, count * 3), 3));
-      geometry.setAttribute('normal', new T.BufferAttribute(new Int8Array(binary, mesh.normal, count * 3), 3, true));
-      const index = wide ? new Uint32Array(binary, mesh.index, length) : new Uint16Array(binary, mesh.index, length);
-      geometry.setIndex(new T.BufferAttribute(index, 1));
-      geometry.computeBoundingSphere();
-      const object = new T.Mesh(geometry, material);
-      object.castShadow = true;
-      object.receiveShadow = true;
-      group.add(object);
-    }
-    if (building) detailFacades(group, model.id, facades);
+    const group = modelGroup(model, binary, materials, entranceGlass);
+    if (isBuildingModel(model.id)) detailFacades(group, model.id, facades, facadePlans);
     scene.add(group);
     byBuilding.models.push(group);
     for (const rid of model.replaces || []) byBuilding.set(String(rid), group);
   }
   return byBuilding;
+}
+
+// The facade plan of every model (see planFacades), for scripts/facades.mjs and the tests.
+export function planModelFacades(data, binary) {
+  const materials = new Map(), entranceGlass = entranceGlassMaterial(), plans = {};
+  for (const model of data) {
+    if (model.id === 'shamiyana-3d' || !isBuildingModel(model.id)) continue;
+    plans[model.id] = planFacades(modelGroup(model, binary, materials, entranceGlass), model.id);
+  }
+  return plans;
 }
 
 function checkpoint() {
@@ -531,7 +555,7 @@ function collectCullables(objects) {
 }
 
 export class World {
-  constructor(canvas, context, campus, models, binary) {
+  constructor(canvas, context, campus, models, binary, { facadePlans = null, surfaces = null } = {}) {
     this.campus = campus;
     this.scene = new T.Scene();
     this.scene.fog = new T.FogExp2(0xbaac9d, .00129);
@@ -566,8 +590,9 @@ export class World {
     // Phones get a shorter draw distance hidden in a slightly denser desert haze (see cullByDistance()).
     this.drawDistance = 1300;
     const before = new Set(this.scene.children);
-    const texture = groundTexture();
-    const textures = makeTextures(Math.min(8, this.renderer.capabilities?.getMaxAnisotropy?.() || 4));
+    const anisotropy = Math.min(8, this.renderer.capabilities?.getMaxAnisotropy?.() || 4);
+    const { texture, textures } = surfaces || prepareSurfaces();
+    for (const surface of Object.values(textures)) surface.anisotropy = anisotropy;
     // Bigger cells mean fewer, larger ground and road meshes: fewer draw calls for a phone.
     const batches = new Batches(this.scene, coarse ? 420 : 360);
     this.ground = terrain(this.scene, campus, batches, textures);
@@ -581,18 +606,9 @@ export class World {
     this.boundary = buildBoundary(this.scene, campus, batches, texture);
     batches.flush();
     this.facades = facadeMaterials();
-    this.modelByBuilding = addModels(this.scene, models, binary, this.facades);
+    this.modelByBuilding = addModels(this.scene, models, binary, this.facades, facadePlans);
     // Buildings near each other share a palette: one mesh per material per 250 m cell.
     mergeModelsByCell(this.scene, this.modelByBuilding.models, 250);
-    this.shamiyana = buildShamiyana(this.scene, campus, texture);
-    // The diner is built from ~1,100 small static parts; bake them into one mesh per material. Its small
-    // fittings (most of its 450k triangles) go in a separate layer that is only drawn up close.
-    const fittings = splitDetail(this.shamiyana.root, .9);
-    flattenByMaterial(this.shamiyana.root);
-    flattenByMaterial(fittings);
-    fittings.userData.cullDistance = 340;
-    // From further away the diner is a speck in the haze, yet still ~100 draw calls.
-    this.shamiyana.root.userData.cullDistance = 650;
     this.openVenues = buildOpenVenues(this.scene, campus, texture);
     if (this.openVenues?.root) flattenByMaterial(this.openVenues.root);
     this.portals = buildPortalMarkers(this.scene, campus);
@@ -606,6 +622,29 @@ export class World {
       root.traverse(node => { node.matrixAutoUpdate = false; });
     }
     this.cullAt = new T.Vector3(Infinity, 0, Infinity);
+    // Scenery too far from the start to be seen there is built just after the game opens, one piece a
+    // frame (finishBuilding()), so the opening screen comes up sooner.
+    let shamiyana = null;
+    this.deferred = [() => {
+      // In three steps, hidden until done: the diner's ~1,100 parts are drawn one by one until merged.
+      const before = new Set(this.scene.children);
+      this.shamiyana = buildShamiyana(this.scene, campus, texture);
+      // Its small fittings (most of its 450k triangles) go in a separate layer that is only drawn up close.
+      const fittings = splitDetail(this.shamiyana.root, .9);
+      shamiyana = { fittings, added: this.scene.children.filter(child => !before.has(child)) };
+      for (const root of shamiyana.added) root.visible = false;
+    }, () => {
+      // The diner is built from ~1,100 small static parts; bake them into one mesh per material.
+      flattenByMaterial(this.shamiyana.root);
+    }, () => {
+      flattenByMaterial(shamiyana.fittings);
+      shamiyana.fittings.userData.cullDistance = 340;
+      // From further away the diner is a speck in the haze, yet still ~100 draw calls.
+      this.shamiyana.root.userData.cullDistance = 650;
+      this.shamiyana.setNight?.(this.night);
+      for (const root of shamiyana.added) root.visible = true;
+      return shamiyana.added;
+    }];
     this.interiors = new BuildingInteriorManager(this.scene, texture);
     this.vegetation = buildVegetation(this.scene, campus, this.roadside.spots);
     this.marker = checkpoint();
@@ -624,6 +663,23 @@ export class World {
     this.baseFov = 60;
     this.setLight(0);
     this.resize();
+  }
+
+  // Build the next piece of deferred scenery (see this.deferred). Returns true while any is left.
+  finishBuilding() {
+    const task = this.deferred.shift();
+    if (!task) return false;
+    const added = task();
+    if (!added) return true;
+    this.cullables.push(...collectCullables(added));
+    for (const root of added) {
+      root.updateMatrixWorld(true);
+      root.traverse(node => { node.matrixAutoUpdate = false; });
+    }
+    // Cull the new pieces on the next frame, and compile their materials now rather than on first sight.
+    this.cullAt.set(Infinity, 0, Infinity);
+    try { this.renderer.compile(this.scene, this.camera); } catch {}
+    return this.deferred.length > 0;
   }
 
   resize() {

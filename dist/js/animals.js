@@ -28,18 +28,27 @@ function limb(color, from, to, r0, r1 = r0 * .7) {
 }
 function cone(color, from, to, r) { return limb(color, from, to, r, .002); }
 function merge(parts) {
-  const position = [], normal = [], color = [];
+  // Unindexed, coloured per part, written straight into arrays sized up front.
+  let total = 0;
+  for (const { geometry } of parts) total += geometry.index ? geometry.index.count : geometry.attributes.position.count;
+  const position = new Float32Array(total * 3), normal = new Float32Array(total * 3), color = new Float32Array(total * 3);
+  const tint = new T.Color();
+  let o = 0;
   for (const part of parts) {
-    const source = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry;
-    const tint = new T.Color(part.color);
-    for (const value of source.attributes.position.array) position.push(value);
-    for (const value of source.attributes.normal.array) normal.push(value);
-    for (let i = 0; i < source.attributes.position.count; i++) color.push(tint.r, tint.g, tint.b);
+    const index = part.geometry.index?.array, p = part.geometry.attributes.position.array, n = part.geometry.attributes.normal.array;
+    const count = index ? index.length : part.geometry.attributes.position.count;
+    tint.set(part.color);
+    for (let k = 0; k < count; k++, o += 3) {
+      const at = (index ? index[k] : k) * 3;
+      position[o] = p[at]; position[o + 1] = p[at + 1]; position[o + 2] = p[at + 2];
+      normal[o] = n[at]; normal[o + 1] = n[at + 1]; normal[o + 2] = n[at + 2];
+      color[o] = tint.r; color[o + 1] = tint.g; color[o + 2] = tint.b;
+    }
   }
   const geometry = new T.BufferGeometry();
-  geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3));
-  geometry.setAttribute('normal', new T.Float32BufferAttribute(normal, 3));
-  geometry.setAttribute('color', new T.Float32BufferAttribute(color, 3));
+  geometry.setAttribute('position', new T.BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new T.BufferAttribute(normal, 3));
+  geometry.setAttribute('color', new T.BufferAttribute(color, 3));
   geometry.computeBoundingSphere();
   return geometry;
 }

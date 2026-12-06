@@ -217,58 +217,89 @@ class Builder {
   }
 }
 
-export function detailFacades(group, id, materials) {
-  if (SKIP.test(id)) return 0;
+// Where a model's windows, bands and entrance go. Working this out means searching every triangle of
+// the model (a second or more for the whole campus on a phone), and the answer never changes, so it is
+// done offline (npm run facades → data/facades.json) and the game only lays out the boxes. Per face:
+// [nx, nz, d, u0, u1, y0, y1, r, g, b, floors, columns, slots], where slots has one letter per window
+// position, column by column: g glass, l lit at night, d entrance door, . nothing.
+export function planFacades(group, id) {
+  if (SKIP.test(id)) return [];
   const tris = triangles(group);
-  if (!tris.length) return 0;
+  if (!tris.length) return [];
   markDetail(tris);
   const faces = wallFaces(tris)
     // Faces with their own windows, jali, bands or louvres keep them. Doors, steps and planters stand on
     // the ground and do not count; the per-window test below still keeps windows clear of them.
     .filter(face => !occupied(tris, face, face.u0 + .4, face.u1 - .4, face.y0 + 1.2, face.y1 - .4, -.02, .6, true));
-  if (!faces.length) return 0;
+  if (!faces.length) return [];
 
   let seed = 0;
   for (const char of id) seed = Math.imul(seed ^ char.charCodeAt(0), 2654435761) >>> 0;
   const rng = seeded(seed);
-  const detail = new Builder(), glass = new Builder(), lit = new Builder();
   const entrance = faces.filter(face => face.y0 < .6 && face.width >= 8).sort((a, b) => b.width - a.width)[0];
-  let windows = 0;
-
+  const plan = [];
   for (const face of faces) {
-    const band = face.color.clone().multiplyScalar(.8);
     const floors = face.height < 5 ? 1 : Math.max(1, Math.round(face.height / 3.6));
     const storey = face.height / floors;
     const columns = Math.floor((face.width - .9) / 3.1);
     if (columns < 1) continue;
     const step = face.width / columns;
     const windowHeight = Math.min(1.7, storey * .46), windowWidth = Math.min(1.5, step * .48);
-    for (let floor = 1; floor < floors; floor++) {
-      detail.box(face, (face.u0 + face.u1) / 2, face.y0 + floor * storey, .035, face.width - .08, .2, .07, band);
-    }
     const door = face === entrance ? Math.floor(columns / 2) : -1;
+    let slots = '';
     for (let column = 0; column < columns; column++) {
       const u = face.u0 + step * (column + .5);
       for (let floor = 0; floor < floors; floor++) {
         const base = face.y0 + floor * storey;
         if (floor === 0 && column === door) {
           const height = Math.min(2.7, storey * .78), width = Math.min(2.4, step * .8);
-          if (occupied(tris, face, u - width / 2 - .3, u + width / 2 + .3, base, base + height + .6, .02, 1.6)) continue;
-          detail.box(face, u, base + height / 2 + .05, .03, width + .28, height + .14, .06, DOOR);
-          glass.box(face, u, base + height / 2, .05, width, height, .06);
-          detail.box(face, u, base + height + .55, .6, width + 1.2, .14, 1.2, SILL);
+          slots += occupied(tris, face, u - width / 2 - .3, u + width / 2 + .3, base, base + height + .6, .02, 1.6) ? '.' : 'd';
           continue;
         }
         const y = base + storey * (floor === 0 ? .55 : .52);
-        if (y + windowHeight / 2 > face.y1 - .25) continue;
-        if (occupied(tris, face, u - windowWidth / 2 - .2, u + windowWidth / 2 + .2,
-          y - windowHeight / 2 - .2, y + windowHeight / 2 + .5, .02, 1.2)) continue;
-        detail.box(face, u, y, .025, windowWidth + .2, windowHeight + .2, .05, FRAME);
-        (rng() < .32 ? lit : glass).box(face, u, y, .04, windowWidth, windowHeight, .05);
-        detail.box(face, u, y - windowHeight / 2 - .1, .09, windowWidth + .34, .08, .18, SILL);
-        // A thin concrete sunshade (chajja) over each window, as on most campus blocks.
-        detail.box(face, u, y + windowHeight / 2 + .2, .24, windowWidth + .5, .07, .48, SILL);
-        windows++;
+        if (y + windowHeight / 2 > face.y1 - .25 || occupied(tris, face, u - windowWidth / 2 - .2, u + windowWidth / 2 + .2,
+          y - windowHeight / 2 - .2, y + windowHeight / 2 + .5, .02, 1.2)) { slots += '.'; continue; }
+        slots += rng() < .32 ? 'l' : 'g';
+      }
+    }
+    const { r, g, b } = face.color;
+    plan.push([face.nx, face.nz, face.d, face.u0, face.u1, face.y0, face.y1, r, g, b, floors, columns, slots]);
+  }
+  return plan;
+}
+
+// Lay out the windows, floor bands and entrance of a plan (see planFacades) on the model.
+export function buildFacades(group, plan, materials) {
+  const detail = new Builder(), glass = new Builder(), lit = new Builder();
+  const band = new T.Color();
+  let windows = 0;
+  for (const [nx, nz, d, u0, u1, y0, y1, r, g, b, floors, columns, slots] of plan) {
+    const face = { nx, nz, d };
+    const width = u1 - u0, storey = (y1 - y0) / floors, step = width / columns;
+    const windowHeight = Math.min(1.7, storey * .46), windowWidth = Math.min(1.5, step * .48);
+    band.setRGB(r * .8, g * .8, b * .8);
+    for (let floor = 1; floor < floors; floor++) {
+      detail.box(face, (u0 + u1) / 2, y0 + floor * storey, .035, width - .08, .2, .07, band);
+    }
+    let slot = 0;
+    for (let column = 0; column < columns; column++) {
+      const u = u0 + step * (column + .5);
+      for (let floor = 0; floor < floors; floor++) {
+        const kind = slots[slot++], base = y0 + floor * storey;
+        if (kind === 'd') {
+          const height = Math.min(2.7, storey * .78), doorWidth = Math.min(2.4, step * .8);
+          detail.box(face, u, base + height / 2 + .05, .03, doorWidth + .28, height + .14, .06, DOOR);
+          glass.box(face, u, base + height / 2, .05, doorWidth, height, .06);
+          detail.box(face, u, base + height + .55, .6, doorWidth + 1.2, .14, 1.2, SILL);
+        } else if (kind === 'g' || kind === 'l') {
+          const y = base + storey * (floor === 0 ? .55 : .52);
+          detail.box(face, u, y, .025, windowWidth + .2, windowHeight + .2, .05, FRAME);
+          (kind === 'l' ? lit : glass).box(face, u, y, .04, windowWidth, windowHeight, .05);
+          detail.box(face, u, y - windowHeight / 2 - .1, .09, windowWidth + .34, .08, .18, SILL);
+          // A thin concrete sunshade (chajja) over each window, as on most campus blocks.
+          detail.box(face, u, y + windowHeight / 2 + .2, .24, windowWidth + .5, .07, .48, SILL);
+          windows++;
+        }
       }
     }
   }
@@ -280,4 +311,10 @@ export function detailFacades(group, id, materials) {
     }
   }
   return windows;
+}
+
+// Windows for a model: from the precomputed plan when there is one, otherwise worked out now.
+export function detailFacades(group, id, materials, plans = null) {
+  if (SKIP.test(id)) return 0;
+  return buildFacades(group, plans?.[id] || planFacades(group, id), materials);
 }

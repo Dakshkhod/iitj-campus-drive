@@ -13,6 +13,37 @@
   <!-- Added to the home screen, the game opens full screen with no browser notice. -->
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="game.css">
+  <!-- Fetch the whole game at once rather than discovering each file only when the one before it has loaded. -->
+  <link rel="preload" href="data/models-packed.bin" as="fetch" crossorigin>
+  <link rel="preload" href="data/campus.json" as="fetch" crossorigin>
+  <link rel="preload" href="data/models.json" as="fetch" crossorigin>
+  <link rel="preload" href="data/footprints.json" as="fetch" crossorigin>
+  <link rel="preload" href="data/facades.json" as="fetch" crossorigin>
+  <link rel="preload" href="data/campus-details.json" as="fetch" crossorigin>
+  <link rel="modulepreload" href="js/animals.js">
+  <link rel="modulepreload" href="js/boundary.js">
+  <link rel="modulepreload" href="js/campus.js">
+  <link rel="modulepreload" href="js/facades.js">
+  <link rel="modulepreload" href="js/footprint.js">
+  <link rel="modulepreload" href="js/geo.js">
+  <link rel="modulepreload" href="js/interiors-3d.js">
+  <link rel="modulepreload" href="js/interiors-data.js">
+  <link rel="modulepreload" href="js/merge.js">
+  <link rel="modulepreload" href="js/minimap.js">
+  <link rel="modulepreload" href="js/modelpack.js">
+  <link rel="modulepreload" href="js/multiplayer.js">
+  <link rel="modulepreload" href="js/player.js">
+  <link rel="modulepreload" href="js/protocol.js">
+  <link rel="modulepreload" href="js/quality.js">
+  <link rel="modulepreload" href="js/relay.js">
+  <link rel="modulepreload" href="js/roadside.js">
+  <link rel="modulepreload" href="js/scene.js">
+  <link rel="modulepreload" href="js/shamiyana-3d.js">
+  <link rel="modulepreload" href="js/shamiyana-data.js">
+  <link rel="modulepreload" href="js/street.js">
+  <link rel="modulepreload" href="js/students.js">
+  <link rel="modulepreload" href="js/textures.js">
+  <link rel="modulepreload" href="js/vegetation.js">
   <script defer src="vendor/three.min.js"></script>
   <script type="module" src="js/game.js"></script>
   <script src="js/insights.js"></script>

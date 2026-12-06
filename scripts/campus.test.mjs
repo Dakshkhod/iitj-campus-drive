@@ -48,7 +48,7 @@ globalThis.document = {
   })
 };
 const { Player, modes, defaultProfile, characterOptions } = await import('../dist/js/player.js');
-const { World } = await import('../dist/js/scene.js');
+const { World, planModelFacades } = await import('../dist/js/scene.js');
 const { StreetFleet } = await import('../dist/js/street.js');
 const { Students } = await import('../dist/js/students.js');
 const { Wildlife } = await import('../dist/js/animals.js');
@@ -273,6 +273,26 @@ test('solid footprints stop the player and keep walkway access', () => {
   assert.ok(Math.hypot(player.x - tree.x, player.z - tree.z) >= tree.radius + modes.walk.radius - .03);
 });
 
+test('the packed models the game downloads match the models', async () => {
+  // Stale after a model changes: run npm run pack-models.
+  const { packModels, unpackModels } = await import('../dist/js/modelpack.js');
+  const shipped = readData('models-packed.bin');
+  assert.ok(Buffer.from(packModels(models, binary)).equals(shipped));
+  const unpacked = unpackModels(models, shipped.buffer.slice(shipped.byteOffset, shipped.byteOffset + shipped.byteLength));
+  for (const mesh of models.flatMap(model => model.meshes)) {
+    const a = new Float32Array(binary, mesh.position, mesh.count * 3), b = new Float32Array(unpacked, mesh.position, mesh.count * 3);
+    for (let i = 0; i < a.length; i++) assert.ok(Math.abs(a[i] - b[i]) <= .0006);
+    assert.deepEqual(new Int8Array(unpacked, mesh.normal, mesh.count * 3), new Int8Array(binary, mesh.normal, mesh.count * 3));
+    const Index = mesh.wide ? Uint32Array : Uint16Array;
+    assert.deepEqual(new Index(unpacked, mesh.index, mesh.length), new Index(binary, mesh.index, mesh.length));
+  }
+});
+
+test('the shipped window layouts match the models', () => {
+  // Stale after a model changes: run npm run facades.
+  assert.deepEqual(planModelFacades(models, binary), JSON.parse(readData('facades.json')));
+});
+
 test('builds and updates the 3D scene with the shipped geometry', () => {
   for (const { meshes } of models) for (const mesh of meshes) {
     assert.ok(mesh.position + mesh.count * 12 <= binary.byteLength);
@@ -332,6 +352,9 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
   player.gesture = null;
   world.drawPreview(player, .3, 1);
   assert.ok(characterOptions.boyHair.includes('quiff') && characterOptions.girlHair.includes('waves'));
+  // The diner is far from the start, so it is built just after the game opens.
+  assert.ok(!world.scene.getObjectByName('Shamiyana Diner'));
+  while (world.finishBuilding());
   assert.ok(world.scene.getObjectByName('Shamiyana Diner'));
 
   // Entering a building portal swaps its opaque exterior model out and mounts the furnished interior across verified landmarks

@@ -2,6 +2,7 @@ import { Wildlife } from './animals.js';
 import { Campus } from './campus.js';
 import { clamp, heading, project, turnTo, unproject } from './geo.js';
 import { CampusMap } from './minimap.js';
+import { unpackModels } from './modelpack.js';
 import { createBubbleSprite, cssColor, Multiplayer, peerColor, seatOffset } from './multiplayer.js';
 import { parsePing } from './protocol.js';
 
@@ -146,12 +147,20 @@ async function start() {
   const context = canvas.getContext('webgl2', settings) || canvas.getContext('webgl', settings);
   if (!context) throw new Error(blockedMessage);
 
-  const [{ World, lighting }, { Player, modes, characterOptions, defaultProfile, normalizeProfile, randomProfile },
-    { StreetFleet, travelIcons }, { Students }, data, details, models, meshes, footprints] = await Promise.all([
-    import('./scene.js'), import('./player.js'), import('./street.js'), import('./students.js'),
+  const downloads = Promise.all([
+    import('./player.js'), import('./street.js'), import('./students.js'),
     loadFile('data/campus.json'), loadFile('data/campus-details.json'),
-    loadFile('data/models.json'), loadFile('data/models.bin', 'arrayBuffer'), loadFile('data/footprints.json')
+    loadFile('data/models.json'), loadFile('data/models-packed.bin', 'arrayBuffer'), loadFile('data/footprints.json'),
+    // Window layouts are precomputed (npm run facades); without them the game still works them out itself.
+    loadFile('data/facades.json').catch(() => null)
   ]);
+  downloads.catch(() => {});
+  // Paint the surface textures while the campus is still downloading, instead of after.
+  const { World, lighting, prepareSurfaces } = await import('./scene.js');
+  const surfaces = prepareSurfaces();
+  const [{ Player, modes, characterOptions, defaultProfile, normalizeProfile, randomProfile },
+    { StreetFleet, travelIcons }, { Students }, data, details, models, packed, footprints, facadePlans] = await downloads;
+  const meshes = unpackModels(models, packed);
 
   function readSavedIdentity() {
     try {
@@ -169,7 +178,7 @@ async function start() {
   let identity = readSavedIdentity();
   const campus = new Campus(data, details, footprints);
   const home = campus.spawn({ x: -39, z: 449 }, 'car', 0);
-  const world = new World(canvas, context, campus, models, meshes);
+  const world = new World(canvas, context, campus, models, meshes, { facadePlans, surfaces });
   const fleet = new StreetFleet(world.scene, campus, home);
   const player = new Player(world.scene, fleet.startOnFoot(home), identity.profile);
   const students = new Students(world.scene, campus, home);
@@ -239,6 +248,7 @@ async function start() {
   const pings = new Map();
   const T3 = globalThis.THREE;
   const TAG_SECONDS = 120;
+  let shownAt = Infinity;
   let previous = performance.now(), lastMap = 0, lastReadout = 0, lastSave = 0, lastRoute = 0;
   let lastRoutePosition = { x: Infinity, z: Infinity };
   let lastHeading = Infinity;
@@ -1813,6 +1823,8 @@ async function start() {
       selfBubble.removeFromParent();
       selfBubble = null;
     }
+    // Finish start-up work in spare frames: far-off scenery, then the avatars not in use yet.
+    if (time - shownAt > 400) { if (world.deferred.length) world.finishBuilding(); else player.prepare(); }
     if (creatorOpen) {
       player.emoteBeat += dt;
       player.sync(0, 0, false);
@@ -2642,6 +2654,7 @@ async function start() {
   readout();
   $('loading').hidden = true;
   openCreator(true);
+  shownAt = performance.now();
   requestAnimationFrame(frame);
 }
 

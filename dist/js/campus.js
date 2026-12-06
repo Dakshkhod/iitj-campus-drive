@@ -121,15 +121,30 @@ export class Campus {
   fitWidth(points, width, props, drive) {
     if (!drive || Number.parseFloat(props.width) > 0) return width;
     if (!this.footprints) {
-      this.footprints = this.buildings.map(({ rings }) => ({ ring: rings[0], rings, box: extent(rings[0]) }));
+      // Outlines filed by 32 m cell, each in every cell within 24 m (the widest road) of it, so a point
+      // only checks the buildings around it instead of every building on campus.
+      this.footprints = new Map();
+      for (const { rings } of this.buildings) {
+        const entry = { ring: rings[0], rings, box: extent(rings[0]) };
+        const [x0, z0, x1, z1] = entry.box;
+        for (let cx = Math.floor((x0 - 24) / 32); cx <= Math.floor((x1 + 24) / 32); cx++) {
+          for (let cz = Math.floor((z0 - 24) / 32); cz <= Math.floor((z1 + 24) / 32); cz++) {
+            const key = cx + ',' + cz;
+            if (!this.footprints.has(key)) this.footprints.set(key, []);
+            this.footprints.get(key).push(entry);
+          }
+        }
+      }
     }
+    const everything = width > 24 ? [...new Set([...this.footprints.values()].flat())] : null;
     let gap = Infinity;
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1], b = points[i], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const steps = Math.max(1, Math.ceil(length / 1.5));
       for (let step = 0; step <= steps; step++) {
         const x = a[0] + (b[0] - a[0]) * step / steps, z = a[1] + (b[1] - a[1]) * step / steps;
-        for (const { ring, rings, box } of this.footprints) {
+        const nearby = everything || this.footprints.get(Math.floor(x / 32) + ',' + Math.floor(z / 32)) || [];
+        for (const { ring, rings, box } of nearby) {
           if (x < box[0] - width || x > box[2] + width || z < box[1] - width || z > box[3] + width) continue;
           if (pointInPolygon(x, z, rings)) continue;
           let d = Infinity;
