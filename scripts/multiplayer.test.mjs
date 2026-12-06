@@ -6,7 +6,8 @@ import { createMultiplayer } from './multiplayer.mjs';
 import {
   connectRoomRelay, decodePackets, encodeConnect, encodePublish, encodeSubscribe, parsePublishBody, RecentIds
 } from '../dist/js/relay.js';
-import { PoseTrack, peerColor } from '../dist/js/multiplayer.js';
+import { Multiplayer, PoseTrack, peerColor } from '../dist/js/multiplayer.js';
+import { cleanText, parsePing, RateLimit, sanitizeChat, sanitizeInteraction, sanitizePose } from '../dist/js/protocol.js';
 
 test('exchanges live poses across two clients, keeps rooms separate, and announces departures', async () => {
   const network = createMultiplayer(() => 'http://192.168.1.23:4173');
@@ -204,8 +205,8 @@ test('joins every relay at once, delivers each message once, and survives a bloc
           hubs.get(this.url).add(this);
           this.reply(new Uint8Array([0x90, 3, body[0], body[1], 0]));
         } else if (type === 0x30) {
-          const { topic, text } = parsePublishBody(flags, body);
-          for (const socket of hubs.get(this.url) || []) socket.reply(encodePublish(topic, text));
+          const { topic, payload } = parsePublishBody(flags, body);
+          for (const socket of hubs.get(this.url) || []) socket.reply(encodePublish(topic, payload));
         }
       });
     }
@@ -220,26 +221,133 @@ test('joins every relay at once, delivers each message once, and survives a bloc
   const options = { WebSocket: FakeSocket, timeoutMs: 400 };
   const heardByB = [];
   let linksB = 0;
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const heardByStranger = [];
   const a = await connectRoomRelay('ROOM', 'a', { onMessage: () => {} }, brokers, options);
   const b = await connectRoomRelay('ROOM', 'b', { onMessage: m => heardByB.push(m), onLinks: n => { linksB = n; } }, brokers, options);
-  await new Promise(resolve => setTimeout(resolve, 80));
-  assert.equal(a.links, 2);
-  assert.equal(linksB, 2);
-  a.send({ type: 'chat', text: 'hi' });
-  a.send({ type: 'pose', seq: 1 });
-  await new Promise(resolve => setTimeout(resolve, 40));
-  assert.deepEqual(heardByB.map(m => m.type), ['chat', 'pose'], 'each message once, though two relays carried it');
-  // Losing one relay keeps the room alive on the other.
-  for (const socket of hubs.get('wss://fast')) socket.close();
-  await new Promise(resolve => setTimeout(resolve, 20));
-  a.send({ type: 'chat', text: 'still here' });
-  await new Promise(resolve => setTimeout(resolve, 40));
-  assert.equal(heardByB.at(-1).text, 'still here');
-  a.close();
-  b.close();
+  const stranger = await connectRoomRelay('ROOM2', 's', { onMessage: m => heardByStranger.push(m) }, brokers, options);
+  try {
+    await wait(80);
+    assert.equal(a.links, 2);
+    assert.equal(linksB, 2);
+    a.send({ type: 'chat', text: 'hi' });
+    a.send({ type: 'pose', seq: 1 });
+    await wait(40);
+    assert.deepEqual(heardByB.map(m => m.type), ['chat', 'pose'], 'each message once, though two relays carried it');
+    // Losing one relay keeps the room alive on the other.
+    for (const socket of hubs.get('wss://fast')) socket.close();
+    await wait(20);
+    a.send({ type: 'chat', text: 'still here' });
+    await wait(40);
+    assert.equal(heardByB.at(-1).text, 'still here');
+
+    // On the relay the room is an opaque topic carrying ciphertext.
+    const published = [];
+    const tap = new FakeSocket('wss://slow');
+    await wait(30);
+    tap.onmessage = ({ data }) => decodePackets(new Uint8Array(data), ({ type, flags, body }) => {
+      if (type === 0x30) published.push(parsePublishBody(flags, body));
+    });
+    tap.send(encodeSubscribe('#'));
+    await wait(10);
+    a.send({ type: 'chat', text: 'secret plan' });
+    await wait(40);
+    assert.ok(published.length > 0);
+    for (const packet of published) {
+      assert.match(packet.topic, /^iitj-campus-drive\/v2\/[0-9a-f]{32}$/);
+      assert.ok(!packet.topic.includes('ROOM') && !packet.text.includes('secret'));
+    }
+    // Plain or forged messages on the room's topic are dropped, and other rooms hear nothing.
+    const count = heardByB.length;
+    tap.send(encodePublish(published[0].topic, JSON.stringify({ type: 'chat', text: 'forged' })));
+    const tampered = published[0].payload.slice();
+    tampered[tampered.length - 1] ^= 1;
+    tap.send(encodePublish(published[0].topic, tampered));
+    await wait(40);
+    assert.equal(heardByB.length, count);
+    assert.equal(heardByStranger.length, 0);
+    tap.close();
+  } finally {
+    a.close();
+    b.close();
+    stranger.close();
+  }
   const recent = new RecentIds(2);
   assert.equal(recent.seen('x'), false);
   assert.equal(recent.seen('x'), true);
   recent.seen('y'); recent.seen('z');
   assert.equal(recent.seen('x'), false, 'old ids roll out of the window');
+});
+
+test('rejects hostile multiplayer data before it reaches the scene', async () => {
+  // Shared validation keeps only well-formed, in-range fields.
+  const pose = { x: 1, z: 2, yaw: 0, speed: 3, mode: 'walk', evil: '<img>' };
+  assert.deepEqual(sanitizePose(pose), { x: 1, z: 2, yaw: 0, speed: 3, mode: 'walk' });
+  assert.equal(sanitizePose({ ...pose, mode: 'tank' }), null);
+  assert.equal(sanitizePose({ ...pose, x: 1e300 }), null);
+  assert.equal(sanitizePose({ ...pose, riding: { hostId: '../../x', seat: 'car' } }), null);
+  assert.equal(cleanText(' Asha\u202e\u0000 is   here ', 18), 'Asha is here');
+  assert.equal(cleanText('👨\u200d👩\u200d👧', 18), '👨\u200d👩\u200d👧', 'emoji sequences survive');
+  assert.equal([...cleanText('😀'.repeat(40), 18)].length, 18);
+  assert.deepEqual(parsePing('12,-40.5,Library'), { x: 12, z: -40.5, name: 'Library' });
+  assert.equal(parsePing('1e9,0,Far away'), null);
+  assert.equal(parsePing(',,x'), null);
+  assert.equal(sanitizeChat({ id: 'm1', senderId: 'p1', text: '   ' }), null);
+  assert.equal(sanitizeInteraction({ id: 'i1', fromId: 'p1', kind: 'explode', targetId: 'all' }), null);
+  const bucket = new RateLimit(1, 2);
+  assert.deepEqual([bucket.take(1000), bucket.take(1000), bucket.take(1000), bucket.take(2100)], [true, true, false, true]);
+
+  // A room client ignores malformed peers, impersonated senders, floods and crowds.
+  const changes = [];
+  const chats = [];
+  const client = new Multiplayer(null, null, () => changes.push(1), { onChat: message => chats.push(message) });
+  client.session = { id: 'web-me', session: 'web-me', room: 'ROOM', name: 'Me' };
+  client.handleBusMessage({ type: 'hello', id: 'web-bad', name: 'Bad', pose: { ...pose, mode: 'tank' } });
+  assert.equal(client.busPeers.size, 0);
+  client.handleBusMessage({ type: 'hello', id: 'web-asha', name: 'Asha\u202e', profile: { gender: 'girl', top: 'red' } });
+  assert.equal(client.busPeers.get('web-asha').name, 'Asha');
+  assert.deepEqual(client.busPeers.get('web-asha').profile, { gender: 'girl' });
+  const chat = (senderId, text, n) => ({ type: 'chat', senderId, payload: { id: 'm' + n, senderId, senderName: 'Admin', text } });
+  client.handleBusMessage(chat('web-ghost', 'not in the room', 1));
+  client.handleBusMessage({ type: 'chat', senderId: 'web-ghost', payload: chat('web-asha', 'spoofed', 2).payload });
+  for (let n = 3; n < 20; n++) client.handleBusMessage(chat('web-asha', 'hi ' + n, n));
+  assert.equal(chats.length, 5, 'only a short burst of chat is shown');
+  assert.ok(chats.every(message => message.senderName === 'Asha'), 'names come from the room, not the message');
+  for (let n = 0; n < 40; n++) client.handleBusMessage({ type: 'hello', id: 'web-p' + n, name: 'P' + n });
+  assert.equal(client.busPeers.size, 15, 'a room never shows more than 16 players');
+  client.leave(false);
+});
+
+test('the LAN host refuses cross-site requests and paces chat', async () => {
+  const network = createMultiplayer();
+  const server = createServer(async (request, response) => {
+    const handled = await network.handle(request, response, new URL(request.url, 'http://localhost'));
+    if (!handled) response.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port + '/multiplayer/';
+  const post = (uri, data, headers = {}) => fetch(base + uri, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(data)
+  });
+  try {
+    assert.equal((await post('join', { room: 'CAMPUS', name: 'X' }, { Origin: 'https://evil.example' })).status, 403);
+    assert.equal((await post('join', { room: '#', name: 'X' })).status, 400);
+    const joined = await (await post('join', { room: 'campus', name: 'Ravi\u202e\u0007' })).json();
+    assert.equal(joined.name, 'Ravi');
+    assert.equal((await post('chat', { session: joined.session, text: 'x'.repeat(5000) })).status, 400, 'oversized bodies are refused');
+    const statuses = [];
+    for (let i = 0; i < 7; i++) statuses.push((await post('chat', { session: joined.session, text: 'hi ' + i })).status);
+    assert.deepEqual(statuses, [204, 204, 204, 204, 204, 429, 429]);
+    assert.equal((await post('pose', { session: joined.session, pose: { x: 0, z: 0, yaw: 0, speed: 0, mode: 'jet' } })).status, 400);
+    // One address cannot fill the server with sessions.
+    const more = [];
+    for (let i = 0; i < 9; i++) more.push((await post('join', { room: 'R' + i, name: 'N' })).status);
+    assert.ok(more.includes(429) || more.includes(409));
+  } finally {
+    network.close();
+    server.closeAllConnections?.();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => server.close(resolve));
+  }
 });

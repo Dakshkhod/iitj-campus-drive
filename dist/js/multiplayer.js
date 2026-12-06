@@ -1,4 +1,8 @@
 import { connectRoomRelay } from './relay.js';
+import {
+  cleanName, maxRoomSize, RateLimit, roomCode, sanitizeChat, sanitizeInteraction, sanitizePose, sanitizeProfile,
+  validId, validRoom
+} from './protocol.js';
 
 const T = globalThis.THREE;
 
@@ -282,6 +286,19 @@ export function seatOffset(hostPose, seat) {
   };
 }
 
+const parseEvent = event => {
+  try { return JSON.parse(event.data); } catch { return null; }
+};
+
+// A LAN snapshot entry with every field checked; null when the entry is unusable.
+function cleanPeer(raw) {
+  if (!raw || typeof raw !== 'object' || !validId(raw.id)) return null;
+  return {
+    id: raw.id, name: cleanName(raw.name), profile: sanitizeProfile(raw.profile),
+    pose: raw.pose ? sanitizePose(raw.pose) : null
+  };
+}
+
 const discreteKey = pose => [pose.mode, pose.color, pose.emote, pose.riding?.hostId || '', pose.riding?.seat || '', pose.away ? 1 : 0].join('|');
 
 export class Multiplayer {
@@ -316,6 +333,7 @@ export class Multiplayer {
     this.motion = { x: null, z: null, vx: 0, vz: 0 };
     this.badges = new Map();
     this.recentEvents = new Set();
+    this.limits = new Map();
     this.onVisibility = () => {
       this.forceSend = true;
       if (!document.hidden) this.sendNow();
@@ -360,8 +378,15 @@ export class Multiplayer {
     this.joinMeta = { room, name, profile };
     this.onChange();
     const attempt = ++this.joinAttempt;
-    const code = String(room || 'CAMPUS').trim().toUpperCase();
-    const cleanName = (name || 'Explorer').trim().slice(0, 18) || 'Explorer';
+    const code = roomCode(String(room || 'CAMPUS'));
+    if (!validRoom(code)) {
+      this.status = 'offline';
+      this.onChange('Use 2–16 characters for the room code. Letters, numbers and hyphens are accepted.');
+      return;
+    }
+    const playerName = cleanName(name);
+    const cleanProfile = sanitizeProfile(profile);
+    this.joinMeta = { room: code, name: playerName, profile: cleanProfile };
     if (transport === 'cloud') {
       const id = 'web-' + Math.random().toString(36).slice(2, 10);
       try {
@@ -384,11 +409,11 @@ export class Multiplayer {
         if (attempt !== this.joinAttempt) { relay.close(); return; }
         this.relay = relay;
         this.links = relay.links;
-        this.session = { id, session: id, room: code, name: cleanName, profile, inviteBase: null };
+        this.session = { id, session: id, room: code, name: playerName, profile: cleanProfile, inviteBase: null };
         this.status = 'online';
         this.startSession();
         this.forceSend = true;
-        this.emitBus({ type: 'hello', id, name: cleanName, profile });
+        this.emitBus({ type: 'hello', id, name: playerName, profile: cleanProfile });
         this.onChange();
         return;
       } catch (error) {
@@ -404,13 +429,13 @@ export class Multiplayer {
     }
     if (this.transport === 'local') {
       const id = 'tab-' + Math.random().toString(36).slice(2, 10);
-      this.session = { id, session: id, room: code, name: cleanName, profile, inviteBase: null };
+      this.session = { id, session: id, room: code, name: playerName, profile: cleanProfile, inviteBase: null };
       this.channel = new BroadcastChannel('iitj-campus-drive:' + code);
       this.channel.onmessage = ({ data }) => this.handleBusMessage(data);
       this.status = 'online';
       this.startSession();
       this.forceSend = true;
-      this.emitBus({ type: 'hello', id, name: cleanName, profile });
+      this.emitBus({ type: 'hello', id, name: playerName, profile: cleanProfile });
       this.onChange();
       return;
     }
@@ -431,9 +456,12 @@ export class Multiplayer {
         this.status = 'reconnecting';
         this.onChange();
       };
-      this.source.addEventListener('players', event => this.setPeers(JSON.parse(event.data)));
-      this.source.addEventListener('chat', event => this.receiveChat(JSON.parse(event.data)));
-      this.source.addEventListener('interaction', event => this.receiveInteraction(JSON.parse(event.data)));
+      this.source.addEventListener('players', event => {
+        const players = parseEvent(event);
+        if (Array.isArray(players)) this.setPeers(players.slice(0, maxRoomSize).map(cleanPeer).filter(Boolean));
+      });
+      this.source.addEventListener('chat', event => this.receiveChat(sanitizeChat(parseEvent(event))));
+      this.source.addEventListener('interaction', event => this.receiveInteraction(sanitizeInteraction(parseEvent(event))));
     } catch (error) {
       if (attempt !== this.joinAttempt) return;
       this.status = 'offline';
@@ -441,17 +469,36 @@ export class Multiplayer {
     }
   }
 
+  // Per-sender budget for chat and actions, so one player cannot flood everyone's screen.
+  allow(senderId, kind) {
+    const key = kind + ':' + senderId;
+    let limit = this.limits.get(key);
+    if (!limit) {
+      if (this.limits.size > 128) this.limits.clear();
+      limit = kind === 'chat' ? new RateLimit(1, 5) : new RateLimit(2, 8);
+      this.limits.set(key, limit);
+    }
+    return limit.take();
+  }
+
+  // Messages from relays and other tabs come from anyone who knows the room: every field is checked.
   handleBusMessage(data) {
-    if (!this.session || !data || data.senderId === this.session.id || data.id === this.session.id) return;
+    if (!this.session || !data || typeof data !== 'object') return;
+    if (data.senderId === this.session.id || data.id === this.session.id) return;
     const now = performance.now();
     if (data.type === 'hello' || data.type === 'pose') {
-      const id = data.id || data.senderId;
-      if (!id || typeof id !== 'string') return;
+      const id = data.id;
+      if (!validId(id)) return;
+      const pose = data.pose === undefined || data.pose === null ? null : sanitizePose(data.pose);
+      if (data.pose && !pose) return;
       const fresh = !this.busPeers.has(id);
-      const existing = this.busPeers.get(id) || { id, name: data.name || 'Explorer', profile: data.profile || null, pose: null };
-      if (data.name) existing.name = String(data.name).slice(0, 18);
-      if (data.profile) existing.profile = data.profile;
-      if (data.pose) existing.pose = data.pose;
+      // Rooms hold at most 16 players; ignore newcomers beyond that rather than spawning avatars.
+      if (fresh && this.busPeers.size >= maxRoomSize - 1) return;
+      const profile = sanitizeProfile(data.profile);
+      const existing = this.busPeers.get(id) || { id, name: 'Explorer', profile: null, pose: null };
+      if (typeof data.name === 'string') existing.name = cleanName(data.name);
+      if (profile) existing.profile = profile;
+      if (pose) existing.pose = pose;
       existing.seen = now;
       this.busPeers.set(id, existing);
       if (fresh) this.setPeers([...this.busPeers.values()]);
@@ -459,7 +506,7 @@ export class Multiplayer {
         const state = this.peers.get(id);
         if (state) state.peer = existing;
       }
-      if (data.pose) this.peers.get(id)?.track.push(data.pose, now);
+      if (pose) this.peers.get(id)?.track.push(pose, now);
       if (data.type === 'hello' && !data.ack) {
         this.profileDirty = true;
         this.forceSend = true;
@@ -468,13 +515,25 @@ export class Multiplayer {
         });
       }
     } else if (data.type === 'leave') {
-      this.busPeers.delete(data.id);
+      if (!validId(data.id) || !this.busPeers.delete(data.id)) return;
       this.setPeers([...this.busPeers.values()]);
-    } else if (data.type === 'chat' && data.payload) {
-      this.receiveChat(data.payload);
-    } else if (data.type === 'interaction' && data.payload) {
-      this.receiveInteraction(data.payload);
-    } else if (data.type === 'ping' && typeof data.from === 'string') {
+    } else if (data.type === 'chat') {
+      const payload = sanitizeChat(data.payload);
+      // The payload must name the same sender as the envelope, and that sender must be in the room.
+      if (!payload || payload.senderId !== data.senderId || !this.busPeers.has(payload.senderId)) return;
+      if (!this.allow(payload.senderId, 'chat')) return;
+      payload.senderName = this.busPeers.get(payload.senderId).name;
+      this.receiveChat(payload);
+    } else if (data.type === 'interaction') {
+      const payload = sanitizeInteraction(data.payload);
+      if (!payload || payload.fromId !== data.senderId || !this.busPeers.has(payload.fromId)) return;
+      if (!this.allow(payload.fromId, 'action')) return;
+      payload.fromName = this.busPeers.get(payload.fromId).name;
+      payload.targetName = payload.targetId === this.session.id ? this.session.name
+        : this.busPeers.get(payload.targetId)?.name || '';
+      this.receiveInteraction(payload);
+    } else if (data.type === 'ping' && validId(data.from) && Number.isFinite(data.t)) {
+      if (!this.busPeers.has(data.from) || !this.allow(data.from, 'ping')) return;
       this.emitBus({ type: 'pong', from: this.session.id, to: data.from, t: data.t }, true);
     } else if (data.type === 'pong' && data.to === this.session.id && Number.isFinite(data.t)) {
       const state = this.peers.get(data.from);
@@ -713,13 +772,17 @@ export class Multiplayer {
     }
     const yaw = wrapAngle(player.yaw);
     const moving = Math.abs(player.speed) > .05 || Math.hypot(this.motion.vx, this.motion.vz) > .05;
+    // Clamp to the ranges every receiver accepts (see protocol.js), so a burst of speed or a
+    // teleport never gets a real pose rejected.
+    const limit = (value, max, places) => round(clampNumber(Number(value) || 0, -max, max), places);
     const pose = {
-      x: round(player.x, 2), y: player.elevation ? round(player.elevation, 2) : 0,
-      z: round(player.z, 2), yaw: round(yaw, 3), speed: round(player.speed, 2),
-      vx: riding ? 0 : round(this.motion.vx, 2), vz: riding ? 0 : round(this.motion.vz, 2),
-      steer: player.mode === 'walk' ? 0 : round(player.steer || 0, 2),
-      mode: player.mode, color: player.color, emote: player.emote || 'none', riding: riding || null
+      x: limit(player.x, 2400, 2), y: player.elevation ? round(clampNumber(player.elevation, -1, 20), 2) : 0,
+      z: limit(player.z, 2400, 2), yaw: round(yaw, 3), speed: limit(player.speed, 30, 2),
+      vx: riding ? 0 : limit(this.motion.vx, 60, 2), vz: riding ? 0 : limit(this.motion.vz, 60, 2),
+      steer: player.mode === 'walk' ? 0 : limit(player.steer, 1.5, 2),
+      mode: player.mode, emote: player.emote || 'none', riding: riding || null
     };
+    if (Number.isInteger(player.color) && player.color >= 0 && player.color <= 0xffffff) pose.color = player.color;
     this.lastPose = pose;
     const key = discreteKey(pose);
     if (key !== this.lastKey) {

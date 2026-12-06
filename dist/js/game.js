@@ -3,6 +3,7 @@ import { Campus } from './campus.js';
 import { clamp, heading, project, turnTo, unproject } from './geo.js';
 import { CampusMap } from './minimap.js';
 import { createBubbleSprite, cssColor, Multiplayer, peerColor, seatOffset } from './multiplayer.js';
+import { parsePing } from './protocol.js';
 
 const $ = id => document.getElementById(id);
 // The touch layout (joystick, pedals, slim HUD) follows the pointer actually in use, so a
@@ -1039,7 +1040,9 @@ async function start() {
     } else if (evt.kind === 'tag-it') {
       const note = (isMine ? 'You' : evt.fromName) + ' tagged ' + (evt.targetId === me ? 'you' : evt.targetName || 'someone') + '!';
       addChatLine('', note, true);
-      if (tag && (evt.targetId === me || isMine)) {
+      // Only the two players in this game of tag can pass IT between them.
+      const inGame = tag && (isMine ? evt.targetId === tag.opponentId : evt.fromId === tag.opponentId && evt.targetId === me);
+      if (inGame) {
         tag.it = evt.targetId;
         tag.graceUntil = performance.now() + 3000;
         syncTagBadges();
@@ -1049,10 +1052,9 @@ async function start() {
     } else if (evt.kind === 'tag-end' && tag && (evt.fromId === tag.opponentId || isMine)) {
       if (!isMine) endTag(evt.fromName + ' ended the game of tag.');
     } else if (evt.kind === 'ping') {
-      const [xs, zs, ...rest] = String(evt.label || '').split(',');
-      const x = Number(xs), z = Number(zs);
-      if (Number.isFinite(x) && Number.isFinite(z)) {
-        const name = rest.join(',').trim() || 'Ping';
+      const spot = parsePing(evt.label);
+      if (spot) {
+        const { x, z, name } = spot;
         const who = isMine ? 'You' : evt.fromName;
         addPing({ id: 'ping:' + evt.fromId, x, z, name, fromName: who, fromId: evt.fromId, css: isMine ? '#ffcb55' : cssColor(peerColor(evt.fromId)) });
         addChatLine('', who + ' pinged ' + name + ' · ' + displayDistance(Math.hypot(x - player.x, z - player.z)) + ' away', true);
@@ -1665,9 +1667,11 @@ async function start() {
     let motion = Number(state.forward) - Number(state.back);
     let steer = Number(state.right) - Number(state.left);
     if (stick.id !== null) {
-      // On foot the stick walks in any direction; in a vehicle it only steers, and the pedals drive.
+      // On foot the stick walks in any direction. In a vehicle it steers, and a firm push up or pull
+      // down also drives or brakes-then-reverses, so the pedals are optional.
       steer = clamp(steer + stick.x, -1, 1);
       if (player.mode === 'walk') motion = clamp(motion - stick.y, -1, 1);
+      else if (Math.abs(stick.y) > .55) motion = clamp(motion - Math.sign(stick.y), -1, 1);
     }
     state.motion = motion;
     state.steer = steer;
@@ -1718,6 +1722,7 @@ async function start() {
     compassTicks.push([azimuth, span]);
   }
 
+  const brakeText = document.querySelector('.t-brake span');
   function readout() {
     const activeMode = riding ? riding.mode : player.mode;
     const hudMode = riding ? 'passenger' : player.mode;
@@ -1726,6 +1731,8 @@ async function start() {
       if (hudMode !== 'walk') setSprint(false);
     }
     UI.speed.textContent = Math.round(Math.abs(player.speed) * 3.6);
+    const brakeLabel = player.speed > .6 ? 'Brake' : 'Reverse';
+    if (brakeText.textContent !== brakeLabel) brakeText.textContent = brakeLabel;
     UI.speedBar.style.width = Math.min(100, Math.abs(player.speed) / modes[activeMode].boost * 100) + '%';
     UI.surface.textContent = riding ? 'PASSENGER' : player.mode === 'walk' ? 'ON FOOT'
       : player.speed < -.1 && player.mode === 'car' ? 'REVERSE' : campus.surface(player.x, player.z).name;
@@ -2141,6 +2148,13 @@ async function start() {
     $('creator-close').hidden = initial;
     $('creator-start').textContent = initial ? 'Enter Campus' : 'Save Look';
     $('creator').hidden = false;
+    if (initial && isTouch()) {
+      // Like an installed game, take the whole screen on the first tap of the setup screen, so the
+      // browser's "swipe to exit full screen" notice has faded before the driving controls appear.
+      $('creator').addEventListener('click', () => {
+        if (canFullscreen && !inFullscreen()) setFullscreen(true);
+      }, { once: true });
+    }
     main.classList.add('creating');
     applyDraft();
     // On a phone, focusing the name would throw the keyboard over the character preview.
@@ -2203,8 +2217,6 @@ async function start() {
     closeCreator();
     say('Welcome to IITJ, ' + chosenName + '!');
     if (wasFirst && isTouch()) {
-      // Like an installed game: take the whole screen (this tap counts as the required user gesture).
-      if (canFullscreen && !inFullscreen()) setFullscreen(true);
       if (innerHeight > innerWidth) setTimeout(() => say('Tip: turn your phone sideways for a wider view'), 3400);
     }
     if (wasFirst && invitedRoom && $('room-code').value === invitedRoom) openPanel('online');

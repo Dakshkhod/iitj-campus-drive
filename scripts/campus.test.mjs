@@ -265,8 +265,8 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
   assert.ok(characterOptions.boyHair.includes('quiff') && characterOptions.girlHair.includes('waves'));
   assert.ok(world.scene.getObjectByName('Shamiyana Diner'));
 
-  // Entering a building portal swaps its opaque exterior model out and mounts the furnished interior across archetypes
-  for (const idCheck of ['773563507', '603120869', '773587402', '603118184', '1266941054', '765972769', '773690911', '1266941055']) {
+  // Entering a building portal swaps its opaque exterior model out and mounts the furnished interior across verified landmarks
+  for (const idCheck of ['773563507', '603120869', '765972769', '1266941057', '773587402', '1266941055', '1266941054']) {
     const portal = campus.interiors.portals.find(p => p.id === idCheck);
     assert.ok(portal, 'missing portal ' + idCheck);
     campus.enterInterior(portal);
@@ -366,18 +366,19 @@ test('populates and moves campus wildlife without entering buildings', () => {
   }
 });
 
-test('exposes open walk-in venues, Berm kiosks, and 45 accessible building portals across campus', () => {
+test('exposes only verified open walk-in venues and 7 landmark portals while keeping unverified buildings inaccessible', () => {
   const { openVenues, portals, bermKiosks, nearbyOpenVenue, nearbyPortal, nearExitDoor } = campus.interiors;
-  assert.equal(openVenues.length, 8);
-  assert.equal(bermKiosks.length, 7);
-  assert.equal(portals.length, 45);
+  assert.equal(openVenues.length, 4);
+  assert.equal(bermKiosks.length, 0);
+  assert.equal(portals.length, 7);
   for (const venue of openVenues) {
     assert.equal(campus.blocked(venue.counterPoint[0], venue.counterPoint[1], .28, 0), false, venue.name + ' counter blocked');
     const hit = nearbyOpenVenue(venue.counterPoint[0], venue.counterPoint[1], 4.6);
     assert.equal(hit?.venue.id, venue.id, venue.name + ' nearbyOpenVenue match');
   }
-  for (const kiosk of bermKiosks) {
-    assert.equal(campus.blocked(kiosk.counterPoint[0], kiosk.counterPoint[1], .28, 0), false, kiosk.name + ' blocked');
+  for (const blockedId of ['603118184', '773563512', '765972767', '1516539950', '773690911', '1419313442', '1521877038', '1419313453']) {
+    assert.equal(portals.some(p => p.id === blockedId), false, blockedId + ' must not have an entry portal');
+    assert.equal(openVenues.some(v => v.id === blockedId), false, blockedId + ' must not be an open venue');
   }
   for (const portal of portals) {
     assert.equal(campus.blocked(portal.doorOut[0], portal.doorOut[1], .28, 0), false, portal.name + ' doorOut blocked');

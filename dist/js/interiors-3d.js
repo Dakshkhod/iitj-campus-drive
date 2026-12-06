@@ -177,11 +177,6 @@ export function buildOpenVenues(scene, campus, texture) {
         for (const [tx, tz] of [[-halfW * .35, -halfD * .28], [halfW * .35, -halfD * .28], [-halfW * .35, halfD * .25], [halfW * .35, halfD * .25]]) {
           addTableWithChairs(grp, std(0xf8f6f0), darkSteel, darkSteel, tx, .04, tz, 1.35, .90, 4);
         }
-      } else {
-        // Dining Block D3 & D4: long silver mess tables & stools
-        for (const tz of [-halfD * .38, halfD * .05, halfD * .42]) {
-          for (const tx of [-halfW * .46, halfW * .46]) addTableWithChairs(grp, chrome, darkSteel, chrome, tx, .04, tz, 2.4, .85, 4);
-        }
       }
 
       const ceilGlow = new T.MeshStandardMaterial({ color: 0xfff8e6, emissive: 0xffdf99, emissiveIntensity: .6 });
@@ -302,23 +297,15 @@ export class BuildingInteriorManager {
     addPart(grp, new T.MeshBasicMaterial({ color: 0x6debd0, transparent: true, opacity: .45 }), 0, .095, -hd + .7, 3.6, .03, 1.6);
     addBanner(grp, portal.name, 'PRESS [E] AT DOOR TO EXIT TO CAMPUS', '#102c3d', '#6debd0', 0, 3.35, -hd + .48, Math.min(4.8, hw * 1.4), .75, 0);
 
-    // Ceiling & Overhead Grid Lighting Panels (Hostel central quad opens to real sky!)
-    if (kind === 'hostel') {
-      const qW = Math.max(4.5, hw * .56), qD = Math.max(4.5, hd * .54);
-      const wingW = hw - qW, wingD = hd - qD;
-      for (const sx of [-1, 1]) addPart(grp, ceilingMat, sx * (qW + wingW / 2), H - .08, 0, wingW, .16, hd * 2);
-      for (const sz of [-1, 1]) addPart(grp, ceilingMat, 0, H - .08, sz * (qD + wingD / 2), qW * 2, .16, wingD);
-    } else {
-      addPart(grp, ceilingMat, 0, H - .08, 0, hw * 2, .16, hd * 2);
-    }
+    // Ceiling & Overhead Grid Lighting Panels
+    addPart(grp, ceilingMat, 0, H - .08, 0, hw * 2, .16, hd * 2);
     for (let lx = -hw * .55; lx <= hw * .55; lx += Math.max(4.5, hw * .55)) {
       for (let lz = -hd * .55; lz <= hd * .55; lz += Math.max(4.5, hd * .55)) {
-        if (kind === 'hostel' && Math.abs(lx) < Math.max(4.5, hw * .56) && Math.abs(lz) < Math.max(4.5, hd * .54)) continue;
         addPart(grp, glowPanel, lx, H - .22, lz, 1.5, .08, 1.5);
       }
     }
 
-    // 2. Archetype-Specific Authentic Interiors (matching Google Maps & IITJ Maps photos!)
+    // 2. Archetype-Specific Authentic Interiors (only Google Maps photo-verified landmarks!)
     if (kind === 'library') {
       // Checkered tile avenue + tall white round colonnade + book stacks + reading tables + digital terminals
       for (let cx = -hw * .6; cx <= hw * .6; cx += Math.max(4, hw * .4)) {
@@ -335,26 +322,6 @@ export class BuildingInteriorManager {
         }
       }
       for (const lz of [-hd * .2, hd * .28]) addTableWithChairs(grp, std(0xf8f6f0), steel, std(0x88242e), 0, .06, lz, Math.min(4.8, hw * .38), 1.35, 4);
-    } else if (kind === 'computer-centre' || kind === 'lab-cs') {
-      // Triple rows of illuminated PC workstations + glass server bay
-      const screenGlow = new T.MeshStandardMaterial({ color: 0x5be4ff, emissive: 0x35bfff, emissiveIntensity: .85 });
-      for (let r = 0; r < 3; r++) {
-        const rz = -hd * .35 + r * (hd * .38);
-        for (const sx of [-hw * .45, hw * .45]) {
-          addPart(grp, cream, sx, .75, rz, Math.min(5.2, hw * .38), .08, 1.0);
-          for (let m = -1; m <= 1; m++) {
-            addPart(grp, steel, sx + m * 1.2, 1.05, rz, .68, .44, .06);
-            addPart(grp, screenGlow, sx + m * 1.2, 1.05, rz - .04, .62, .38, .03);
-            addPart(grp, tileDark, sx + m * 1.2, .45, rz - .75, .42, .46, .42);
-          }
-        }
-      }
-      addPart(grp, glass, 0, 1.65, hd - 2.6, Math.min(6.4, hw * .6), 3.2, .12);
-      for (let sr = -2; sr <= 2; sr += 1.4) {
-        addPart(grp, steel, sr, 1.2, hd - 1.3, .85, 2.2, .85);
-        addPart(grp, screenGlow, sr, 1.35, hd - 1.74, .65, .10, .03);
-      }
-      addBanner(grp, kind === 'computer-centre' ? '24×7 COMPUTER CENTRE' : portal.name, 'HPC & WORKSTATION LAB', '#0f2b42', '#7be3ff', 0, 3.6, hd - .55, Math.min(7, hw), 1.0, Math.PI);
     } else if (kind === 'lhc') {
       // Grand stepped theater auditorium risers + lecture desks + dual green boards + glowing projection screen!
       const tierCount = 6;
@@ -414,32 +381,6 @@ export class BuildingInteriorManager {
       // Examination bed & green privacy screen on rear wing
       addPart(grp, std(0xf4f7fa), 0, .55, hd * .48, 1.95, .36, .92);
       addPart(grp, std(0x3ba87a), -1.6, 1.15, hd * .48, .06, 1.95, 2.2);
-    } else if (kind === 'hostel') {
-      // Authentic IITJ Quad Hostel: Front caretaker lobby -> open-to-sky Central Grass Quad + Badminton court + Arcade Pillars + TV Common Room!
-      const qW = Math.max(4.5, hw * .56), qD = Math.max(4.5, hd * .54);
-      // Overwrite middle of ceiling above courtyard so sky/lighting open cleanly above central hostel quad!
-      addPart(grp, std(0x4a8f4d), 0, .095, 0, qW * 2, .04, qD * 2);
-      addPart(grp, std(0xffffff), 0, .82, 0, Math.min(5.5, qW * 1.3), .44, .04);
-      for (const sx of [-1, 1]) addPart(grp, steel, sx * Math.min(2.8, qW * .66), .72, 0, .06, 1.4, .06);
-      // Four inner sandstone arcade columns ringing the quad
-      for (const sx of [-qW - .4, qW + .4]) for (const sz of [-qD - .4, 0, qD + .4]) {
-        addPart(grp, darkStone, sx, H * .48, sz, .52, H * .94, .52);
-      }
-      // Caretaker desk near front lobby + Common Room TV & Ping-Pong Table on left wing
-      addPart(grp, wood, 3.9, .54, hd - 2.5, 2.4, 1.0, 1.0);
-      addPart(grp, std(0x165aa0), -hw + 2.8, .76, 0, 1.5, .06, 2.7);
-      addBanner(grp, portal.osmName.toUpperCase(), portal.subtitle, '#233246', '#ffda78', 0, 3.2, hd - .55, Math.min(8, hw), 1.1, Math.PI);
-    } else {
-      // Academic Depts & Engineering / Wet Labs / Executive Seminar Blocks
-      const benchMat = kind === 'lab-wet' ? tileDark : kind === 'lab-eng' ? std(0x286796) : wood;
-      for (const sx of [-hw * .45, hw * .45]) {
-        for (const sz of [-hd * .28, hd * .28]) {
-          addPart(grp, benchMat, sx, .65, sz, Math.min(4.8, hw * .36), .85, 1.3);
-          if (kind === 'lab-wet') addPart(grp, glass, sx, 1.35, sz, Math.min(4.2, hw * .30), .58, .35);
-          if (kind === 'lab-eng') addPart(grp, chrome, sx, 1.35, sz, 1.2, .65, .75);
-        }
-      }
-      addBanner(grp, portal.osmName.toUpperCase(), portal.subtitle, '#193545', '#ffe184', 0, 3.2, hd - .55, Math.min(8, hw), 1.1, Math.PI);
     }
 
     grp.position.set(portal.center[0], 0, portal.center[1]);

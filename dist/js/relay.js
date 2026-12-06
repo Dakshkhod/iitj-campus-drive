@@ -87,9 +87,52 @@ export function parsePublishBody(flags, body) {
   const qos = (flags >> 1) & 3;
   const start = 2 + topicLen + (qos > 0 ? 2 : 0);
   if (start > body.length) return null;
+  const payload = body.subarray(start);
   return {
     topic: textDecoder.decode(body.subarray(2, 2 + topicLen)),
-    text: textDecoder.decode(body.subarray(start))
+    payload,
+    get text() { return textDecoder.decode(payload); }
+  };
+}
+
+// Bytes a relay may leave buffered before the link is treated as hostile and dropped.
+const maxPending = 128 * 1024;
+const maxPayload = 16 * 1024;
+const keyRounds = 120_000;
+const hex = bytes => [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+
+/*
+ * Public relays carry anyone's traffic, so a room never appears on them by name. The room code is
+ * stretched with PBKDF2 into an AES-GCM key and a topic id: relay operators and other subscribers see
+ * only an opaque topic and ciphertext, and a message that was not sealed with the room's key (forged,
+ * altered or from another room) fails authentication and is dropped. Longer room codes are stronger.
+ */
+export async function roomSecrets(roomCode, subtle = globalThis.crypto?.subtle) {
+  if (!subtle) throw new Error('Online rooms need a secure (https) page. Use the LAN server on Wi-Fi.');
+  const material = await subtle.importKey('raw', textEncoder.encode(roomCode), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: textEncoder.encode('iitj-campus-drive/v2/room'), iterations: keyRounds },
+    material, 384
+  ));
+  const key = await subtle.importKey('raw', bits.subarray(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const topic = 'iitj-campus-drive/v2/' + hex(bits.subarray(32));
+  const context = textEncoder.encode(topic);
+  return {
+    topic,
+    async seal(text) {
+      const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+      const sealed = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: context }, key, textEncoder.encode(text)));
+      return concatBytes(iv, sealed);
+    },
+    async open(bytes) {
+      if (bytes.length < 29 || bytes.length > maxPayload) return null;
+      try {
+        const plain = await subtle.decrypt({ name: 'AES-GCM', iv: bytes.subarray(0, 12), additionalData: context }, key, bytes.subarray(12));
+        return textDecoder.decode(plain);
+      } catch {
+        return null;
+      }
+    }
   };
 }
 
@@ -122,6 +165,7 @@ function connectSingle(url, topic, clientId, handlers, timeoutMs = 4500, Socket 
       fail('Relay connection closed.');
     };
     ws.onmessage = ({ data }) => {
+      if (!(data instanceof ArrayBuffer)) return;
       rx = concatBytes(rx, new Uint8Array(data));
       rx = decodePackets(rx, ({ type, flags, body }) => {
         if (type === 0x20) {
@@ -138,8 +182,8 @@ function connectSingle(url, topic, clientId, handlers, timeoutMs = 4500, Socket 
             get open() { return ws.readyState === 1; },
             // Bytes waiting in the socket; a congested link skips pose frames rather than queueing stale ones.
             get backlog() { return ws.bufferedAmount || 0; },
-            send(text) {
-              if (ws.readyState === 1) ws.send(encodePublish(topic, text));
+            send(payload) {
+              if (ws.readyState === 1) ws.send(encodePublish(topic, payload));
             },
             close() {
               clearInterval(pingTimer);
@@ -152,9 +196,15 @@ function connectSingle(url, topic, clientId, handlers, timeoutMs = 4500, Socket 
           });
         } else if (type === 0x30) {
           const parsed = parsePublishBody(flags, body);
-          if (parsed) handlers.onText?.(parsed.text);
+          if (parsed && parsed.topic === topic) handlers.onPayload?.(parsed.payload.slice());
         }
       });
+      if (rx.length > maxPending) {
+        rx = new Uint8Array(0);
+        clearTimeout(timer);
+        try { ws.close(); } catch {}
+        fail('Relay sent an oversized packet.');
+      }
     };
   });
 }
@@ -183,7 +233,8 @@ export class RecentIds {
  * their own with backoff. `onLinks(count)` reports how many relays are connected.
  */
 export async function connectRoomRelay(roomCode, clientId, handlers, brokers = cloudBrokers, options = {}) {
-  const topic = 'iitj-campus-drive/v1/rooms/' + roomCode;
+  const secrets = await roomSecrets(roomCode, options.subtle);
+  const topic = secrets.topic;
   const Socket = options.WebSocket || globalThis.WebSocket;
   const timeoutMs = options.timeoutMs || 4500;
   const recent = new RecentIds();
@@ -191,17 +242,25 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
   const retry = new Map();
   let closed = false;
   let counter = 0;
+  // Encryption is asynchronous; chaining keeps messages in the order they were sent and received.
+  let outbox = Promise.resolve();
+  let inbox = Promise.resolve();
   const report = () => handlers.onLinks?.([...links.values()].filter(link => link.open).length);
-  const receive = text => {
+  const receive = payload => {
     if (closed) return;
-    let message;
-    try { message = JSON.parse(text); } catch { return; }
-    if (message && typeof message.mid === 'string' && recent.seen(message.mid)) return;
-    handlers.onMessage?.(message);
+    inbox = inbox.then(async () => {
+      const text = await secrets.open(payload);
+      if (closed || text === null) return;
+      let message;
+      try { message = JSON.parse(text); } catch { return; }
+      if (!message || typeof message !== 'object' || Array.isArray(message)) return;
+      if (typeof message.mid === 'string' && recent.seen(message.mid)) return;
+      handlers.onMessage?.(message);
+    }).catch(() => {});
   };
   const open = (url, attempt = 0) => {
     const linkId = clientId + '-' + Math.random().toString(36).slice(2, 6);
-    const linkHandlers = { onText: receive, onClose: null };
+    const linkHandlers = { onPayload: receive, onClose: null };
     return connectSingle(url, topic, linkId, linkHandlers, timeoutMs, Socket).then(link => {
       if (closed) { link.close(); return link; }
       links.set(url, link);
@@ -241,17 +300,23 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
       if (closed) return;
       if (!message.mid) message.mid = clientId + '.' + (++counter).toString(36);
       const text = JSON.stringify(message);
-      for (const link of links.values()) {
-        if (droppable && link.backlog > 24_000) continue;
-        link.send(text);
-      }
+      const targets = [...links.values()];
+      outbox = outbox.then(async () => {
+        const sealed = await secrets.seal(text);
+        for (const link of targets) {
+          if (droppable && link.backlog > 24_000) continue;
+          link.send(sealed);
+        }
+      }).catch(() => {});
     },
     close() {
       closed = true;
       for (const timer of retry.values()) clearTimeout(timer);
       retry.clear();
-      for (const link of links.values()) link.close();
+      // Let queued messages (such as a goodbye) go out before the sockets close.
+      const pending = [...links.values()];
       links.clear();
+      outbox.finally(() => { for (const link of pending) link.close(); });
     }
   };
 }

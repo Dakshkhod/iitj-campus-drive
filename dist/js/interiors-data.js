@@ -20,39 +20,6 @@ export const OPEN_VENUE_SPECS = [
     ]
   },
   {
-    id: '1419313453',
-    slug: 'new-tapri',
-    name: 'New Tapri',
-    subtitle: 'Hostel Zone Late-Night Chai & Snacks',
-    hours: '8:00 AM – 2:00 AM',
-    kind: 'tapri',
-    openToward: [5, -5],
-    theme: { wall: 0xe3d6be, roof: 0x3b6a7d, counter: 0xd0d6da, signBg: '#1c3e4f', signFg: '#ffda6b' },
-    items: [
-      { id: 'nt-chai', name: 'Adrak Elaichi Chai', category: 'Tea', price: 15, prop: 'tea', note: 'Brewed fresh outside Hostels B1 & B5' },
-      { id: 'nt-coffee', name: 'Hot Classic Coffee', category: 'Coffee', price: 30, prop: 'coffee', note: 'Whipped frothy hot hostel coffee' },
-      { id: 'nt-oreo', name: 'Oreo Cold Shake', category: 'Refreshment', price: 60, prop: 'coffee', note: 'Chilled blended cookie milkshake' },
-      { id: 'nt-maggi', name: 'Cheese Corn Maggi', category: 'Food', price: 50, prop: 'snack', note: 'Midnight hostel study fuel' },
-      { id: 'nt-roll', name: 'Paneer Bhurji Roll', category: 'Food', price: 65, prop: 'snack', note: 'Hot tawa paratha wrap' }
-    ]
-  },
-  {
-    id: '1417522082',
-    slug: 'tapri-north',
-    name: 'North Campus Tapri',
-    subtitle: 'SME · LHC 2 Tea & Coolers',
-    hours: '8:00 AM – 9:00 PM',
-    kind: 'tapri',
-    openToward: [215, -855],
-    theme: { wall: 0xd8cdb8, roof: 0x994a36, counter: 0xc2cbd2, signBg: '#2b4738', signFg: '#ffe47a' },
-    items: [
-      { id: 'ne-chai', name: 'Kulhad Tea', category: 'Tea', price: 15, prop: 'tea', note: 'Fresh boiled chai near SME & LHC 2' },
-      { id: 'ne-coffee', name: 'Iced Coffee', category: 'Coffee', price: 45, prop: 'coffee', note: 'Cool afternoon caffeine boost' },
-      { id: 'ne-nimbu', name: 'Nimbu Shikanji', category: 'Refreshment', price: 25, prop: 'coffee', note: 'Chilled salted & sweet lime cooler' },
-      { id: 'ne-puff', name: 'Veg Masala Patties', category: 'Food', price: 25, prop: 'snack', note: 'Flaky warm baked puff pastry' }
-    ]
-  },
-  {
     id: '773563492',
     slug: 'fresh-and-green',
     name: 'Fresh & Green Supermarket',
@@ -102,46 +69,16 @@ export const OPEN_VENUE_SPECS = [
       { id: 'sv-coffee', name: 'South Filter Coffee', category: 'Coffee', price: 35, prop: 'coffee', note: 'Strong hot filter coffee at Satvik dining hall' },
       { id: 'sv-chai', name: 'Masala Kulhad Chai', category: 'Tea', price: 25, prop: 'tea', note: 'Warm aromatic Indian tea' }
     ]
-  },
-  {
-    id: '1521877038',
-    slug: 'dining-d3',
-    name: 'Dining Block D3',
-    subtitle: 'Hostel Mess & Evening Tiffin Hall',
-    hours: '7:30 AM – 10:30 PM',
-    kind: 'dining-hall',
-    openToward: [262, -138],
-    theme: { wall: 0xc99c72, roof: 0xdfd8c6, counter: 0xbac4cb, signBg: '#1c3b4c', signFg: '#ffda72' },
-    items: [
-      { id: 'd3-meal', name: 'Hot Mess Thali Plate', category: 'Food', price: 65, prop: 'snack', note: 'Served fresh along the steel buffet counter' },
-      { id: 'd3-chai', name: 'Evening Mess Chai', category: 'Tea', price: 15, prop: 'tea', note: '5:30 PM hostel snacks & hot milk tea' },
-      { id: 'd3-coffee', name: 'Mess Cold Coffee', category: 'Coffee', price: 40, prop: 'coffee', note: 'Dining block cold beverage counter' }
-    ]
-  },
-  {
-    id: '1521877039',
-    slug: 'dining-d4',
-    name: 'Dining Block D-4',
-    subtitle: 'Hostel Mess & Food Court',
-    hours: '7:30 AM – 10:30 PM',
-    kind: 'dining-hall',
-    openToward: [272, -242],
-    theme: { wall: 0xc7956a, roof: 0xe2dac8, counter: 0xbac4cb, signBg: '#1c3b4c', signFg: '#ffda72' },
-    items: [
-      { id: 'd4-meal', name: 'D-4 Deluxe Mess Plate', category: 'Food', price: 75, prop: 'snack', note: 'Full buffet meal with dal, sabzi & gulab jamun' },
-      { id: 'd4-chai', name: 'Ginger Mess Tea', category: 'Tea', price: 15, prop: 'tea', note: 'Classic campus dining block chai' },
-      { id: 'd4-chaas', name: 'Chilled Spiced Chaas', category: 'Refreshment', price: 20, prop: 'coffee', note: 'Cool mint buttermilk glass' }
-    ]
   }
 ];
 
 export const OPEN_VENUE_IDS = new Set(OPEN_VENUE_SPECS.map(v => v.id));
 
-// Major Landmark Building Interiors mapped to shipped models.bin exterior models
+// Only landmarks with verified complete Google Maps interior photography stay enterable;
+// hostels, departments, labs, and unverified blocks stay solid exteriors.
 const BUILDING_TEMPLATES = [
-  { ids: ['773563507'], kind: 'library', title: 'S.R. Ranganathan Learning Hub (Library)', hours: 'Open 24 Hours', note: 'Reading hall, book stacks & 24×7 digital pods' },
-  { ids: ['773690911'], kind: 'computer-centre', title: 'Computer Centre', hours: 'Open 24 Hours', note: 'Workstation terminal rows & server lab' },
-  { ids: ['603120869', '1419313442'], kind: 'lhc', title: 'Lecture Hall Complex', hours: '7:30 AM – 11:00 PM', note: 'Stepped theater classrooms & auditorium foyer' },
+  { ids: ['773563507'], kind: 'library', title: 'S.R. Ranganathan Learning Hub (Library)', hours: 'Open 24 Hours', note: 'Reading hall, book stacks & 24×7 digital hub' },
+  { ids: ['603120869'], kind: 'lhc', title: 'Lecture Hall Complex', hours: '7:30 AM – 11:00 PM', note: 'Stepped lecture theatres & auditorium' },
   {
     ids: ['765972769', '1266941057'], kind: 'mess', title: 'Campus Mess Dining Hall', hours: '7:30 AM – 10:30 PM',
     note: 'Veg/Non-Veg serving lines & dining tables',
@@ -154,7 +91,7 @@ const BUILDING_TEMPLATES = [
   { ids: ['773587402'], kind: 'sports', title: 'Akash Sports Complex', hours: '6:00 AM – 10:30 PM', note: 'Indoor wooden badminton courts, squash, TT & gym' },
   {
     ids: ['1266941055'], kind: 'club', title: 'Jodhpur Club', hours: '7:00 AM – 11:00 PM',
-    note: '200-seat crimson auditorium, lounge & indoor courts',
+    note: '200-seat crimson auditorium, patio & lounge',
     items: [
       { id: 'club-coffee', name: 'Clubhouse Filter Coffee', category: 'Coffee', price: 40, prop: 'coffee', note: 'Served in the Jodhpur Club social lounge' },
       { id: 'club-chai', name: 'Cardamom Tea', category: 'Tea', price: 25, prop: 'tea', note: 'Evening tea service at the Club foyer' }
@@ -167,70 +104,10 @@ const BUILDING_TEMPLATES = [
       { id: 'phc-electral', name: 'Electral Energy Drink', category: 'Refreshment', price: 25, prop: 'coffee', note: 'Hydration booster from Amrit Pharmacy counter' },
       { id: 'phc-tea', name: 'Honey Ginger Herbal Tea', category: 'Tea', price: 20, prop: 'tea', note: 'Soothing wellness tea from the PHC kiosk' }
     ]
-  },
-  {
-    ids: ['773690910', '1412399752'], kind: 'lab-cs', note: 'Computing & AI Research Lab, terminals & faculty cabins', hours: '8:00 AM – 10:00 PM'
-  },
-  {
-    ids: ['773587412', '773587413', '1266941049', '1266941050', '1412504069'],
-    kind: 'lab-wet', note: 'Sandstone research atrium, lab island benches & optics/fume hoods', hours: '8:00 AM – 9:00 PM'
-  },
-  {
-    ids: ['773587411', '1025147053', '1223174130', '1516539950', '1025144735'],
-    kind: 'lab-eng', note: 'Engineering workshop floor, machines, test benches & T&P foyer', hours: '8:00 AM – 9:00 PM'
-  },
-  {
-    ids: ['1266941051', '1266941052', '1266941053', '1266941056', '773563508', '773563509'],
-    kind: 'seminar', note: 'Executive reception lobby & stepped seminar conference hall', hours: '8:30 AM – 9:00 PM'
-  },
-  {
-    ids: [
-      '603118184', '603152901', '773563504', '1412504043', '773069187',
-      '773563511', '773563512', '773839448', '773839449', '765972767', '765972768',
-      '773839447', '1412392537', '1412504060', '1412504061', '1412504062', '1412504063', '773563532'
-    ],
-    kind: 'hostel', hours: 'Open 24 Hours', note: 'Caretaker foyer, central quad court & TV/TT common room'
   }
 ];
 
-const HOSTEL_SUBTITLES = {
-  'Hostel B1': 'Neelmohar Hostel · Boys Residence',
-  'Hostel B2': 'Kanchan Hostel · Student Residence',
-  'Hostel B3': 'Krishnakamal Hostel · Student Residence',
-  'Hostel B4': 'Taman Hostel · Student Residence',
-  'Hostel B5': 'Neelkantha Hostel · Student Residence',
-  'Hostel G1': 'Ashok Hostel · Student Residence',
-  'Hostel G2': 'Prajakta Hostel · Student Residence',
-  'Hostel G3': 'Sheesham Hostel · Student Residence',
-  'Hostel G4': 'Shirish Hostel · Student Residence',
-  'Hostel G5': 'Karanj Hostel · Student Residence',
-  'Hostel G6': 'Arjun Hostel · Student Residence',
-  'Hostel I2': 'Aparjita Hostel · Student Residence',
-  'Hostel I3': 'Savni Hostel · Student Residence',
-  'Hostel Y3': 'Amaltas Hostel · Student Residence',
-  'Hostel Y4': 'Gulmohar Hostel · Student Residence',
-  'Hostel O3': 'Rudra Palash Hostel · Student Residence',
-  'Hostel O4': 'Rohida Hostel · Student Residence',
-  'Guest House (Visitor)': 'Visitor Guest House & Reception Lounge'
-};
-
-export const BERM_SHOPS = [
-  { id: 'berm-sbi', name: 'State Bank of India (SBI)', subtitle: 'Campus Bank Branch & 24×7 ATM', lng: 73.11067015747092, lat: 26.476163332000937, color: 0x165aa0, accent: 0xffffff, tag: 'SBI · ATM' },
-  { id: 'berm-shop', name: 'Shopping Centre (W-21)', subtitle: 'Daily Essentials & Stationery Mart', lng: 73.11043065125313, lat: 26.475818338650413, color: 0x2c6e59, accent: 0xffe078, tag: 'SHOP · W-21' },
-  {
-    id: 'berm-canteen', name: 'Berm Campus Canteen (E-12)', subtitle: 'Academic Berm Snack & Tea Window', lng: 73.11756712643434, lat: 26.472212818629718,
-    color: 0xa03b2a, accent: 0xffd269, tag: 'CANTEEN · E-12',
-    items: [
-      { id: 'berm-chai', name: 'Canteen Kulhad Chai', category: 'Tea', price: 15, prop: 'tea', note: 'Served fresh from East Berm E-12 canteen' },
-      { id: 'berm-coffee', name: 'Hot Berm Coffee', category: 'Coffee', price: 25, prop: 'coffee', note: 'Classic campus espresso cup' },
-      { id: 'berm-puff', name: 'Paneer Grill & Chips', category: 'Food', price: 45, prop: 'snack', note: 'Quick bite between classes' }
-    ]
-  },
-  { id: 'berm-salon', name: 'Campus Salons (E-21)', subtitle: 'Men & Women Grooming Parlours', lng: 73.11794626812627, lat: 26.475948892542704, color: 0x623b6c, accent: 0xffc6df, tag: 'SALON · E-21' },
-  { id: 'berm-laundry', name: 'Centralized Laundry (E-22)', subtitle: 'Campus Hostel Wash & Press Drop-Off', lng: 73.117939, lat: 26.476467, color: 0x275f78, accent: 0xa4ecff, tag: 'LAUNDRY · E-22' },
-  { id: 'berm-music', name: 'Music & Dance Clubs', subtitle: 'Sangam Cultural Room · East Berm', lng: 73.117945, lat: 26.474384, color: 0x823045, accent: 0xffd17a, tag: 'CULTURAL · BERM' },
-  { id: 'berm-chess', name: 'Chess & Quiz Societies', subtitle: 'Student Activity Rooms · E-15', lng: 73.11787840783745, lat: 26.47366074914558, color: 0x3b4d36, accent: 0xe6e1c5, tag: 'CLUBS · E-15' }
-];
+export const BERM_SHOPS = [];
 
 function computeFrame(pts, targetPoint) {
   const unique = pts.length > 1 && Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 0.01 ? pts.slice(0, -1) : pts;
@@ -336,7 +213,7 @@ export function createCampusInteriors(campus) {
       frame.center[0] + frame.n[0] * (inHalfD - 2.2),
       frame.center[1] + frame.n[1] * (inHalfD - 2.2)
     ];
-    const subtitle = HOSTEL_SUBTITLES[name] || tpl.note;
+    const subtitle = tpl.note;
     portals.push({
       id,
       name: tpl.title && ['library', 'phc'].includes(tpl.kind) ? tpl.title : name,
@@ -399,8 +276,8 @@ export function createCampusInteriors(campus) {
       } else if (kind === 'phc') {
         // Right Amrit Pharmacy & reception counter desk
         if (pointRect(u, v, hw - 3.6, hw - 0.5, -1.8, 2.2, radius)) return true;
-      } else if (kind === 'hostel' || kind === 'club') {
-        // Caretaker desk near front-right lobby (keep doorway u in [-2.6, 2.6] at +hd wide open!)
+      } else if (kind === 'club') {
+        // Reception counter near front-right lobby (keep doorway u in [-2.6, 2.6] at +hd wide open!)
         if (pointRect(u, v, 2.4, Math.min(hw - 1.2, 5.4), hd - 3.6, hd - 1.4, radius)) return true;
       }
       return false;
@@ -419,7 +296,7 @@ export function createCampusInteriors(campus) {
         if (pointRect(u, d, -v.halfW, -v.halfW + v.wallT, v.counterV, v.halfD, radius)) return true;
         if (pointRect(u, d, v.halfW - v.wallT, v.halfW, v.counterV, v.halfD, radius)) return true;
       } else {
-        // Walk-in halls (Fresh & Green, Neem Cafe, Satvik, Dining D3/D4): solid side/back perimeter with wide front doorway opening!
+        // Walk-in halls (Fresh & Green, Neem Cafe, Satvik): solid side/back perimeter with wide front doorway opening!
         if (pointRect(u, d, -v.halfW, -v.halfW + v.wallT, -v.halfD, v.halfD, radius)) return true;
         if (pointRect(u, d, v.halfW - v.wallT, v.halfW, -v.halfD, v.halfD, radius)) return true;
         if (pointRect(u, d, -v.halfW, v.halfW, -v.halfD, -v.halfD + v.wallT, radius)) return true;
