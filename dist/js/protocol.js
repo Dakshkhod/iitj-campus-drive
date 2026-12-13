@@ -24,6 +24,7 @@ export const interactionKinds = new Set([
   'ride-request', 'ride-leave', 'race-invite', 'race-accept', 'race-decline', 'race-finish',
   'tag-invite', 'tag-accept', 'tag-decline', 'tag-it', 'tag-end', 'ping'
 ]);
+export const signalKinds = new Set(['voice-offer', 'voice-answer', 'voice-ice', 'voice-state']);
 const genders = new Set(['boy', 'girl']);
 const outfits = new Set(['jacket', 'hoodie', 'tee', 'kurti']);
 const bottoms = new Set(['jeans', 'cargos', 'shorts', 'skirt', 'palazzo']);
@@ -138,6 +139,35 @@ export function sanitizeInteraction(raw) {
     id: raw.id, kind: raw.kind, fromId: raw.fromId, fromName: cleanName(raw.fromName),
     targetId: raw.targetId, targetName: raw.targetName ? cleanName(raw.targetName) : '',
     label: cleanText(raw.label, maxLabelLength), ts: Number.isFinite(raw.ts) ? raw.ts : Date.now()
+  };
+}
+
+export function sanitizeSignal(raw) {
+  if (!raw || typeof raw !== 'object' || !validId(raw.fromId)) return null;
+  if (!signalKinds.has(raw.kind)) return null;
+  if (raw.toId === 'all' && raw.kind !== 'voice-state') return null;
+  if (raw.toId !== 'all' && !validId(raw.toId)) return null;
+  const p = raw.payload;
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+  let payload = null;
+  if (raw.kind === 'voice-offer' || raw.kind === 'voice-answer') {
+    const expectedType = raw.kind === 'voice-offer' ? 'offer' : 'answer';
+    if (p.type !== expectedType || typeof p.sdp !== 'string' || p.sdp.length < 10 || p.sdp.length > 12_000) return null;
+    payload = { type: expectedType, sdp: p.sdp };
+  } else if (raw.kind === 'voice-ice') {
+    if (typeof p.candidate !== 'string' || p.candidate.length > 1024) return null;
+    if (p.sdpMid != null && (typeof p.sdpMid !== 'string' || p.sdpMid.length > 32)) return null;
+    if (p.sdpMLineIndex != null && (!Number.isInteger(p.sdpMLineIndex) || p.sdpMLineIndex < 0 || p.sdpMLineIndex > 32)) return null;
+    payload = { candidate: p.candidate, sdpMid: p.sdpMid ?? null, sdpMLineIndex: p.sdpMLineIndex ?? null };
+  } else if (raw.kind === 'voice-state') {
+    if (typeof p.enabled !== 'boolean' || typeof p.muted !== 'boolean') return null;
+    if (p.mode !== 'proximity' && p.mode !== 'all') return null;
+    payload = { enabled: p.enabled, muted: p.muted, mode: p.mode };
+  }
+  if (!payload) return null;
+  return {
+    kind: raw.kind, fromId: raw.fromId, fromName: cleanName(raw.fromName),
+    toId: raw.toId, payload
   };
 }
 

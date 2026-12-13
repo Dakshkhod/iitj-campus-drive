@@ -83,6 +83,9 @@
     <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
     <symbol id="i-run" viewBox="0 0 24 24"><circle cx="15" cy="4.5" r="2"/><path d="m5 21 4-6 3 2 1 4m-6-9 3-4 4 1 2 4 3 1M9 8l-3 1-1 3"/></symbol>
     <symbol id="i-cup" viewBox="0 0 24 24"><path d="M5 9h11v6a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5V9Zm11 1h2a2 2 0 0 1 0 4h-2M8 4v2m4-2v2"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4m-3.5 0h7"/></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M9.5 5.5A3 3 0 0 1 15 7v4m-.5 2.5a3 3 0 0 1-5-2.2V9.5M5.5 10.5a6.5 6.5 0 0 0 10.4 5.2M18.4 12a6.5 6.5 0 0 1-.4 1.5M12 17v4m-3.5 0h7M4 4l16 16"/></symbol>
+    <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4 13a8 8 0 0 1 16 0v5a2 2 0 0 1-2 2h-1.5v-6H20m-16 0h3.5v6H6a2 2 0 0 1-2-2v-5Z"/></symbol>
   </svg>
   <main id="game">
     <canvas id="world" aria-label="Playable three-dimensional IIT Jodhpur campus"></canvas>
@@ -100,6 +103,8 @@
       <nav class="toolbar" aria-label="Game tools">
         <button id="open-map" class="tool map-tool" aria-label="Open campus map" title="Campus map (M)"><svg><use href="#i-map"/></svg><span>Map</span><kbd>M</kbd></button>
         <button id="toggle-emote" class="tool" aria-label="Emotes" title="Emotes (Q)"><svg><use href="#i-smile"/></svg></button>
+        <button id="toggle-voice" class="tool voice-tool" aria-label="Microphone mute or push-to-talk" title="Voice mic (Z)" aria-pressed="false" hidden><svg><use id="voice-mic-use" href="#i-mic-off"/></svg></button>
+        <button id="voice-mode-btn" class="tool voice-mode-pill" aria-label="Voice chat mode and settings" title="Voice settings" aria-expanded="false" hidden><span id="voice-mode-label">Prox</span></button>
         <button id="toggle-chat" class="tool" aria-label="Room chat" title="Room chat (Y)" hidden><svg><use href="#i-chat"/></svg></button>
         <button id="online" class="tool online-tool" aria-label="Multiplayer rooms" title="Multiplayer rooms (G)"><svg><use href="#i-people"/></svg><span id="online-count" hidden></span></button>
         <div class="more-wrap">
@@ -154,6 +159,36 @@
         <input id="chat-input" placeholder="Talk to players (Y)…" maxlength="160" autocomplete="off">
         <button type="submit" class="action">Send</button>
       </form>
+    </aside>
+
+    <div id="voice-speakers" class="voice-speakers" aria-live="polite" hidden></div>
+
+    <aside id="voice-dock" class="voice-dock glass" aria-label="Voice chat settings" hidden>
+      <div class="voice-dock-head">
+        <span>Voice Chat</span>
+        <button type="button" id="voice-dock-close" class="tool" aria-label="Close voice settings"><svg><use href="#i-close"/></svg></button>
+      </div>
+      <div class="voice-sec">
+        <span class="voice-lbl">Audio range</span>
+        <div class="pill-row">
+          <button type="button" class="pill" data-vmode="proximity" aria-pressed="true">Proximity (GTA RP)</button>
+          <button type="button" class="pill" data-vmode="all" aria-pressed="false">All Room (Valorant)</button>
+        </div>
+        <p id="voice-mode-hint" class="voice-hint">Hear nearby players clearly within 7 m; voices fade out up to 36 m.</p>
+      </div>
+      <div class="voice-sec">
+        <span class="voice-lbl">Mic trigger</span>
+        <div class="pill-row">
+          <button type="button" class="pill" data-vptt="open" aria-pressed="true">Open Mic (Z)</button>
+          <button type="button" class="pill" data-vptt="ptt" aria-pressed="false">Push-to-Talk (Hold Z)</button>
+        </div>
+      </div>
+      <label class="voice-vol">
+        <span>Voice volume <output id="voice-vol-val">95%</output></span>
+        <input id="voice-vol" type="range" min="0" max="1.5" step="0.05" value="0.95">
+      </label>
+      <label class="look-check voice-check"><input id="voice-deafen" type="checkbox"> Mute all voices (Deafen)</label>
+      <p id="voice-status" class="voice-status">Click Mic or press Z to talk in your room.</p>
     </aside>
 
     <div id="rp-fx" class="rp-fx" aria-hidden="true"></div>
@@ -323,8 +358,8 @@
         <p id="store-order-status" class="store-order-status" role="status"></p>
       </section>
       <section id="help-panel" class="panel-body" hidden>
-        <dl class="controls-list touch-help"><div><dt>Move</dt><dd>Drag anywhere on the left side</dd></div><div><dt>Look around</dt><dd>Drag on the right side</dd></div><div><dt>Zoom the camera</dt><dd>Pinch with two fingers</dd></div><div><dt>Run</dt><dd>Tap <b>Run</b>; it stops when you let go</dd></div><div><dt>Drive</dt><dd>Joystick steers · <b>Gas</b> / <b>Brake</b> (hold Brake to reverse)</dd></div><div><dt>Tighter turns in the car</dt><dd>Hold <b>Drift</b> while steering</dd></div><div><dt>Get in, order, interact</dt><dd>Tap the button that pops up</dd></div><div><dt>Walk / find a ride</dt><dd>Vehicle button under the map</dd></div><div><dt>Campus map</dt><dd>Tap the minimap</dd></div><div><dt>Passport, time trials, time of day</dt><dd>The ··· menu</dd></div></dl>
-        <dl class="controls-list key-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Tighter turn in the car</dt><dd>Hold <kbd>Space</kbd> while steering</dd></div><div><dt>Look around (360°)</dt><dd>Click the scene, then move the mouse · drag on touch</dd></div><div><dt>Zoom / recentre camera / free cursor</dt><dd>Mouse wheel / <kbd>V</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Get in/out, enter building, order or study</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Order refreshments / delivery jobs</dt><dd><kbd>E</kbd> at counter or <kbd>B</kbd> nearby</dd></div><div><dt>Emotes / Talk in open server</dt><dd><kbd>Q</kbd> / <kbd>Y</kbd></dd></div><div><dt>Interact with player (hug, kiss, carry, fight, race, gift)</dt><dd><kbd>F</kbd></dd></div><div><dt>Spar / fight on foot (Punch / Kick)</dt><dd><kbd>J</kbd> / <kbd>K</kbd></dd></div><div><dt>Map: pan / zoom / select / waypoint / ping</dt><dd>Drag or <kbd>WASD</kbd> / scroll or <kbd>+</kbd><kbd>−</kbd> / click / double-click or <kbd>Enter</kbd> / right-click or <kbd>P</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer / style</dt><dd><kbd>M</kbd> / <kbd>G</kbd> / <kbd>P</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
+        <dl class="controls-list touch-help"><div><dt>Move</dt><dd>Drag anywhere on the left side</dd></div><div><dt>Look around</dt><dd>Drag on the right side</dd></div><div><dt>Zoom the camera</dt><dd>Pinch with two fingers</dd></div><div><dt>Run</dt><dd>Tap <b>Run</b>; it stops when you let go</dd></div><div><dt>Drive</dt><dd>Joystick steers · <b>Gas</b> / <b>Brake</b> (hold Brake to reverse)</dd></div><div><dt>Tighter turns in the car</dt><dd>Hold <b>Drift</b> while steering</dd></div><div><dt>Get in, order, interact</dt><dd>Tap the button that pops up</dd></div><div><dt>Voice chat</dt><dd>Tap <b>Mic</b> or <b>Prox / Room</b> in the top bar</dd></div><div><dt>Walk / find a ride</dt><dd>Vehicle button under the map</dd></div><div><dt>Campus map</dt><dd>Tap the minimap</dd></div><div><dt>Passport, time trials, time of day</dt><dd>The ··· menu</dd></div></dl>
+        <dl class="controls-list key-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Tighter turn in the car</dt><dd>Hold <kbd>Space</kbd> while steering</dd></div><div><dt>Look around (360°)</dt><dd>Click the scene, then move the mouse · drag on touch</dd></div><div><dt>Zoom / recentre camera / free cursor</dt><dd>Mouse wheel / <kbd>V</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Get in/out, enter building, order or study</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Order refreshments / delivery jobs</dt><dd><kbd>E</kbd> at counter or <kbd>B</kbd> nearby</dd></div><div><dt>Emotes / Room chat / Voice mic</dt><dd><kbd>Q</kbd> / <kbd>Y</kbd> / <kbd>Z</kbd></dd></div><div><dt>Interact with player (hug, kiss, carry, fight, race, gift)</dt><dd><kbd>F</kbd></dd></div><div><dt>Spar / fight on foot (Punch / Kick)</dt><dd><kbd>J</kbd> / <kbd>K</kbd></dd></div><div><dt>Map: pan / zoom / select / waypoint / ping</dt><dd>Drag or <kbd>WASD</kbd> / scroll or <kbd>+</kbd><kbd>−</kbd> / click / double-click or <kbd>Enter</kbd> / right-click or <kbd>P</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer / style</dt><dd><kbd>M</kbd> / <kbd>G</kbd> / <kbd>P</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
         <div class="look-settings">
           <label class="look-range"><span>Look sensitivity <output id="look-sensitivity-value">1.00×</output></span><input id="look-sensitivity" type="range" min="0.25" max="3" step="0.05" value="1"></label>
           <label class="look-range"><span>Steering sensitivity <output id="steer-sensitivity-value">1.00×</output></span><input id="steer-sensitivity" type="range" min="0.5" max="1.6" step="0.05" value="1"></label>

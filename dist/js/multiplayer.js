@@ -1,7 +1,7 @@
 import { connectRoomRelay } from './relay.js';
 import {
   cleanName, maxRoomSize, RateLimit, roomCode, sanitizeChat, sanitizeInteraction, sanitizePose, sanitizeProfile,
-  validId, validRoom
+  sanitizeSignal, validId, validRoom
 } from './protocol.js';
 
 const T = globalThis.THREE;
@@ -56,14 +56,14 @@ function nameplate(name, color = 0x8beacb, badge = '') {
   context.fillText(name, 192 + 10, top + 29, pillW - 48);
   if (badge) {
     context.font = '800 26px Inter, sans-serif';
-    const it = badge === 'IT';
+    const it = badge === 'IT', talking = badge === 'LIVE';
     const badgeW = Math.max(64, context.measureText(badge).width + 30);
-    context.fillStyle = it ? '#ff4f5e' : 'rgba(30, 44, 52, .92)';
+    context.fillStyle = it ? '#ff4f5e' : talking ? '#19a974' : 'rgba(30, 44, 52, .92)';
     context.beginPath();
     context.roundRect?.(192 - badgeW / 2, 4, badgeW, 36, 11);
     if (!context.roundRect) context.rect(192 - badgeW / 2, 4, badgeW, 36);
     context.fill();
-    context.fillStyle = it ? '#fff' : '#cfe0e6';
+    context.fillStyle = it || talking ? '#fff' : '#cfe0e6';
     context.fillText(badge, 192, 23);
   }
   const texture = new T.CanvasTexture(canvas);
@@ -316,6 +316,7 @@ export class Multiplayer {
     this.onChange = onChange;
     this.onChat = handlers.onChat || (() => {});
     this.onInteraction = handlers.onInteraction || (() => {});
+    this.onSignal = handlers.onSignal || (() => {});
     this.peers = new Map();
     this.session = null;
     this.source = null;
@@ -340,6 +341,7 @@ export class Multiplayer {
     this.lastPose = null;
     this.motion = { x: null, z: null, vx: 0, vz: 0 };
     this.badges = new Map();
+    this.speaking = new Set();
     this.recentEvents = new Set();
     this.limits = new Map();
     this.onVisibility = () => {
@@ -470,6 +472,7 @@ export class Multiplayer {
       });
       this.source.addEventListener('chat', event => this.receiveChat(sanitizeChat(parseEvent(event))));
       this.source.addEventListener('interaction', event => this.receiveInteraction(sanitizeInteraction(parseEvent(event))));
+      this.source.addEventListener('signal', event => this.receiveSignal(sanitizeSignal(parseEvent(event))));
     } catch (error) {
       if (attempt !== this.joinAttempt) return;
       this.status = 'offline';
@@ -483,7 +486,7 @@ export class Multiplayer {
     let limit = this.limits.get(key);
     if (!limit) {
       if (this.limits.size > 128) this.limits.clear();
-      limit = kind === 'chat' ? new RateLimit(1, 5) : new RateLimit(2, 8);
+      limit = kind === 'chat' ? new RateLimit(1, 5) : kind === 'signal' ? new RateLimit(30, 80) : new RateLimit(2, 8);
       this.limits.set(key, limit);
     }
     return limit.take();
@@ -540,6 +543,12 @@ export class Multiplayer {
       payload.targetName = payload.targetId === this.session.id ? this.session.name
         : this.busPeers.get(payload.targetId)?.name || '';
       this.receiveInteraction(payload);
+    } else if (data.type === 'signal') {
+      const clean = sanitizeSignal({ ...data.payload, fromId: data.senderId, fromName: this.busPeers.get(data.senderId)?.name || 'Explorer' });
+      if (!clean || !this.busPeers.has(clean.fromId)) return;
+      if (clean.toId !== 'all' && clean.toId !== this.session.id) return;
+      if (!this.allow(clean.fromId, 'signal')) return;
+      this.receiveSignal(clean);
     } else if (data.type === 'ping' && validId(data.from) && Number.isFinite(data.t)) {
       if (!this.busPeers.has(data.from) || !this.allow(data.from, 'ping')) return;
       this.emitBus({ type: 'pong', from: this.session.id, to: data.from, t: data.t }, true);
@@ -565,6 +574,23 @@ export class Multiplayer {
   receiveInteraction(payload) {
     if (!payload || this.isRepeat('i:' + payload.id)) return;
     this.onInteraction(payload);
+  }
+
+  receiveSignal(signal) {
+    if (!signal || !this.session) return;
+    this.onSignal(signal);
+  }
+
+  async sendSignal(toId, kind, payload) {
+    if (!this.session) return false;
+    const msg = sanitizeSignal({ fromId: this.session.id, fromName: this.session.name, toId, kind, payload });
+    if (!msg) return false;
+    if (this.bus) {
+      this.emitBus({ type: 'signal', senderId: this.session.id, payload: { toId: msg.toId, kind: msg.kind, payload: msg.payload } });
+      return true;
+    }
+    await post('signal', { session: this.session.session, toId: msg.toId, kind: msg.kind, payload: msg.payload });
+    return true;
   }
 
   isRepeat(key) {
@@ -642,6 +668,11 @@ export class Multiplayer {
   setBadge(id, text) {
     if (text) this.badges.set(id, text);
     else this.badges.delete(id);
+  }
+
+  setSpeaking(id, talking) {
+    if (talking) this.speaking.add(id);
+    else this.speaking.delete(id);
   }
 
   destroyAvatar(state) {
@@ -759,7 +790,8 @@ export class Multiplayer {
       } else if (profile) {
         state.avatar.setProfile(profile);
       }
-      const badge = this.badges.get(peer.id) || (peer.pose.away ? 'away' : '');
+      const talking = this.speaking.has(peer.id);
+      const badge = talking ? 'LIVE' : (this.badges.get(peer.id) || (peer.pose.away ? 'away' : ''));
       const labelKey = peer.name + '|' + badge;
       if (state.labelKey !== labelKey) {
         disposeSprite(state.label);
@@ -893,6 +925,7 @@ export class Multiplayer {
     this.currentProfile = null;
     this.motion = { x: null, z: null, vx: 0, vz: 0 };
     this.badges.clear();
+    this.speaking.clear();
     for (const state of this.peers.values()) this.destroyAvatar(state);
     this.peers.clear();
     if (session && transport === 'lan') post('leave', { session }, true).catch(() => {});

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   cleanName, cleanText, interactionKinds, maxChatLength, maxLabelLength, maxRoomSize, RateLimit, roomCode,
-  roomPattern, sanitizePose, sanitizeProfile
+  roomPattern, sanitizePose, sanitizeProfile, sanitizeSignal
 } from '../dist/js/protocol.js';
 
 const tickMillis = 50;
@@ -15,15 +15,15 @@ function json(response, status, data) {
   response.end(JSON.stringify(data));
 }
 
-async function bodyJson(request) {
+async function bodyJson(request, limit = maxBodyBytes) {
   const expected = Number(request.headers['content-length'] || 0);
-  if (expected > maxBodyBytes) return null;
+  if (expected > limit) return null;
   let size = 0;
   const chunks = [];
   for await (const chunk of request) {
     size += chunk.length;
     // Stop reading at once rather than draining an oversized upload.
-    if (size > maxBodyBytes) return null;
+    if (size > limit) return null;
     chunks.push(chunk);
   }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
@@ -134,7 +134,7 @@ export function createMultiplayer(inviteUrl = null) {
       json(response, 415, { error: 'Send JSON.' });
       return true;
     }
-    const data = await bodyJson(request);
+    const data = await bodyJson(request, url.pathname === '/multiplayer/signal' ? 16_384 : maxBodyBytes);
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       json(response, 400, { error: 'Invalid multiplayer request.' });
       return true;
@@ -162,7 +162,7 @@ export function createMultiplayer(inviteUrl = null) {
       const profile = sanitizeProfile(data.profile);
       const client = {
         room: code, id, session, address, name: cleanName(data.name), profile, seen: Date.now(), pose: null, stream: null,
-        poses: new RateLimit(40, 40), chats: new RateLimit(1, 5), actions: new RateLimit(2, 8)
+        poses: new RateLimit(40, 40), chats: new RateLimit(1, 5), actions: new RateLimit(2, 8), signals: new RateLimit(30, 80)
       };
       if (!room) rooms.set(code, new Map());
       rooms.get(code).set(id, client);
@@ -241,6 +241,37 @@ export function createMultiplayer(inviteUrl = null) {
         label: cleanText(data.label, maxLabelLength),
         ts: Date.now()
       });
+      response.writeHead(204).end();
+      return true;
+    }
+    if (url.pathname === '/multiplayer/signal') {
+      const clean = sanitizeSignal({
+        fromId: client.id, fromName: client.name, toId: data.toId, kind: data.kind, payload: data.payload
+      });
+      if (!clean) {
+        json(response, 400, { error: 'Invalid voice signal.' });
+        return true;
+      }
+      const room = rooms.get(client.room);
+      if (!client.signals.take()) {
+        json(response, 429, { error: 'Slow down: too many voice signals.' });
+        return true;
+      }
+      if (clean.toId === 'all') {
+        const packet = 'event: signal\ndata: ' + JSON.stringify(clean) + '\n\n';
+        for (const peer of room?.values() || []) {
+          if (peer.id !== client.id && peer.stream && peer.stream.writableLength < 32_000) peer.stream.write(packet);
+        }
+      } else {
+        const target = room?.get(clean.toId);
+        if (!target) {
+          json(response, 404, { error: 'Target player is no longer in the room.' });
+          return true;
+        }
+        if (target.stream && target.stream.writableLength < 32_000) {
+          target.stream.write('event: signal\ndata: ' + JSON.stringify(clean) + '\n\n');
+        }
+      }
       response.writeHead(204).end();
       return true;
     }

@@ -161,7 +161,10 @@ async function start() {
   ]);
   downloads.catch(() => {});
   // Paint the surface textures while the campus is still downloading, instead of after.
-  const { World, DAY_CYCLE_SECONDS, prepareSurfaces } = await import('./scene.js');
+  const [{ World, DAY_CYCLE_SECONDS, prepareSurfaces }, { VoiceChat }] = await Promise.all([
+    import('./scene.js'),
+    import('./voice.js')
+  ]);
   const surfaces = prepareSurfaces();
   const [{ Player, modes, characterOptions, defaultProfile, normalizeProfile, randomProfile },
     { StreetFleet, travelIcons }, { Students }, data, details, models, packed, footprints, facadePlans] = await downloads;
@@ -194,9 +197,95 @@ async function start() {
     (fleet.collides(x, z, radius) || students.collides(x, z, radius) || world.roadside.collides(x, z, radius) || world.boundary.collides(x, z, radius));
   const map = new CampusMap(campus, $('mini'), $('full-map'));
   const audio = new DriveAudio();
+  let voice = null;
   const network = new Multiplayer(world.scene, Player, updateRoom, {
     onChat: msg => handleChat(msg),
-    onInteraction: evt => handleInteraction(evt)
+    onInteraction: evt => handleInteraction(evt),
+    onSignal: sig => voice?.handleSignal(sig)
+  });
+  function toggleVoiceDock(force) {
+    const dock = $('voice-dock');
+    const modeBtn = $('voice-mode-btn');
+    if (!dock || !modeBtn) return;
+    const open = force ?? dock.hidden;
+    dock.hidden = !open;
+    modeBtn.setAttribute('aria-expanded', String(open));
+  }
+  function updateVoiceUi() {
+    const btn = $('toggle-voice');
+    const modeBtn = $('voice-mode-btn');
+    if (!btn || !modeBtn || !voice) return;
+    const online = !!network.session;
+    btn.hidden = !online;
+    modeBtn.hidden = !online;
+    if (!online) {
+      toggleVoiceDock(false);
+      return;
+    }
+    const liveMic = !!voice.micTrack && !voice.effectivelyMuted;
+    $('voice-mic-use').setAttribute('href', liveMic ? '#i-mic' : '#i-mic-off');
+    btn.setAttribute('aria-pressed', String(liveMic));
+    btn.dataset.talking = String(voice.localSpeaking);
+    btn.dataset.deaf = String(voice.deafened);
+    btn.title = voice.deafened ? 'Deafened (Z to unmute)'
+      : voice.ptt ? 'Push-to-Talk active (Hold Z)'
+        : liveMic ? 'Mic Live · Press Z to Mute' : 'Mic Muted · Press Z to Unmute';
+    $('voice-mode-label').textContent = voice.mode === 'all' ? 'Room' : 'Prox';
+    modeBtn.dataset.mode = voice.mode;
+    for (const pill of document.querySelectorAll('[data-vmode]')) {
+      pill.setAttribute('aria-pressed', String(pill.dataset.vmode === voice.mode));
+    }
+    for (const pill of document.querySelectorAll('[data-vptt]')) {
+      pill.setAttribute('aria-pressed', String(voice.ptt === (pill.dataset.vptt === 'ptt')));
+    }
+    $('voice-mode-hint').textContent = voice.mode === 'all'
+      ? 'Room radio (Valorant / PUBG): hear everyone in this room clearly at full range.'
+      : 'Proximity audio (GTA RP): hear nearby players clearly within 7 m; fades to silence at 36 m.';
+    $('voice-vol').value = String(voice.masterVolume);
+    $('voice-vol-val').textContent = Math.round(voice.masterVolume * 100) + '%';
+    $('voice-deafen').checked = voice.deafened;
+    const peerCount = voice.conns.size;
+    $('voice-status').textContent = voice.deafened
+      ? 'Speakers deafened — incoming voices muted.'
+      : !voice.micTrack
+        ? `Ready (${peerCount} peer${peerCount === 1 ? '' : 's'}). Click Mic or press Z to talk.`
+        : voice.ptt
+          ? (voice.pttHeld ? 'Transmitting (Push-to-Talk)...' : 'Push-to-Talk armed — hold Z to speak.')
+          : (voice.micMuted ? 'Mic muted — press Z or click Mic to unmute.' : 'Mic open — speaking sends live audio.');
+  }
+  function renderVoiceSpeakers() {
+    const strip = $('voice-speakers');
+    if (!strip || !voice) return;
+    if (!network.session) {
+      strip.hidden = true;
+      strip.dataset.sig = '';
+      if (strip.childElementCount) strip.replaceChildren();
+      return;
+    }
+    const list = voice.activeSpeakers(network.peers, player);
+    strip.hidden = list.length === 0;
+    if (!list.length) {
+      strip.dataset.sig = '';
+      if (strip.childElementCount) strip.replaceChildren();
+      return;
+    }
+    const sig = list.map(s => `${s.id}:${voice.mode}:${s.distance ?? ''}`).join('|');
+    if (strip.dataset.sig === sig) return;
+    strip.dataset.sig = sig;
+    strip.replaceChildren(...list.map(s => {
+      const chip = document.createElement('span');
+      chip.className = 'voice-spk' + (s.self ? ' self' : '');
+      const tag = s.self ? 'You' : (voice.mode === 'proximity' && s.distance != null ? s.distance + 'm' : 'Room');
+      const small = document.createElement('small');
+      small.textContent = tag;
+      chip.append(document.createTextNode(s.name + ' '), small);
+      return chip;
+    }));
+  }
+  voice = new VoiceChat(network, {
+    onState: () => { updateVoiceUi(); renderVoiceSpeakers(); renderMembers(false); },
+    onToast: msg => say(msg),
+    onSpeaking: (id, talking) => { network.setSpeaking(id, talking); renderVoiceSpeakers(); updateVoiceUi(); }
   });
   if (globalThis.__campusDebug) Object.assign(globalThis.__campusDebug, { network, map });
   const save = readProgress();
@@ -1084,11 +1173,17 @@ async function start() {
     $('online-count').hidden = !online;
     $('online-count').textContent = count;
     $('toggle-chat').hidden = !session;
+    $('toggle-voice').hidden = !session;
+    $('voice-mode-btn').hidden = !session;
     if (!session) {
       chatVisible = false;
       roomWelcomed = false;
       $('chat-dock').hidden = true;
       $('toggle-chat').setAttribute('aria-pressed', 'false');
+      toggleVoiceDock(false);
+      voice.stopMic();
+      voice.closeAllPeers();
+      renderVoiceSpeakers();
       if (riding) stopRiding(false);
       if (carrying) dropCarried(false);
     } else if (!roomWelcomed) {
@@ -1109,6 +1204,8 @@ async function start() {
       return;
     }
     renderMembers(true);
+    voice.syncPeers(network.peers);
+    updateVoiceUi();
     syncTagBadges();
     if (panel.open && activePanel === 'map') renderMapPlayers(true);
     $('room-link').value = network.invite;
@@ -2118,13 +2215,14 @@ async function start() {
       for (const state of network.peers.values()) {
         const item = document.createElement('li');
         item.dataset.id = state.peer.id;
-        item.innerHTML = '<i></i><b></b><small></small><span class="member-actions"><button type="button" class="pill" data-act="find">Find</button><button type="button" class="pill" data-act="go">Go to</button></span>';
+        item.innerHTML = '<i></i><b></b><small></small><span class="member-actions"><button type="button" class="pill" data-act="vmute" aria-pressed="false">Mute</button><button type="button" class="pill" data-act="find">Find</button><button type="button" class="pill" data-act="go">Go to</button></span>';
         item.querySelector('i').style.background = cssColor(state.color);
         item.querySelector('b').textContent = state.peer.name;
         item.querySelector('[data-act="find"]').onclick = () => {
           openPanel('map');
           selectOnMap({ kind: 'peer', id: state.peer.id, name: state.peer.name, x: 0, z: 0 }, true);
         };
+        item.querySelector('[data-act="vmute"]').onclick = () => voice.togglePeerMute(state.peer.id);
         item.querySelector('[data-act="go"]').onclick = () => {
           mapSelection = { kind: 'peer', id: state.peer.id, name: state.peer.name, x: 0, z: 0 };
           travelToSelection();
@@ -2136,9 +2234,16 @@ async function start() {
       const live = livePeer(item.dataset.id);
       const parts = [];
       if (live) parts.push(displayDistance(Math.hypot(live.pose.x - player.x, live.pose.z - player.z)));
+      if (voice.conns.get(item.dataset.id)?.speaking) parts.push('speaking');
       if (live?.state.rtt != null) parts.push(Math.round(live.state.rtt) + ' ms');
       if (live?.pose.away) parts.push('away');
       item.querySelector('small').textContent = parts.join(' · ') || 'connecting…';
+      const vmute = item.querySelector('[data-act="vmute"]');
+      if (vmute) {
+        const muted = voice.peerMutes.has(item.dataset.id);
+        vmute.textContent = muted ? 'Unmute' : 'Mute';
+        vmute.setAttribute('aria-pressed', String(muted));
+      }
     }
   }
 
@@ -2168,6 +2273,7 @@ async function start() {
     held.clear();
     touches.clear();
     drag = null;
+    voice?.setPttHeld(false);
     releaseStick();
     for (const button of document.querySelectorAll('.t-btn.held')) button.classList.remove('held');
   }
@@ -2398,6 +2504,8 @@ async function start() {
         refreshRoute();
       }
       network.tick(time, dt, player, riding ? { hostId: riding.hostId, seat: riding.seat } : null);
+      if (voice.updateSpatial(player, cameraHeading(), network.peers, time) && !$('voice-dock').hidden) updateVoiceUi();
+      renderVoiceSpeakers();
       fleet.update(player);
       students.update(dt, player, world.night);
       wildlife.update(dt, player, time / 1000);
@@ -2582,7 +2690,10 @@ async function start() {
   };
   $('more').onclick = event => { event.stopPropagation(); setMore(moreMenu.hidden); };
   moreMenu.addEventListener('click', event => { if (event.target.closest('button') && event.target.closest('#sound') === null) setMore(false); });
-  document.addEventListener('pointerdown', event => { if (!moreMenu.hidden && !event.target.closest('.more-wrap')) setMore(false); });
+  document.addEventListener('pointerdown', event => {
+    if (!moreMenu.hidden && !event.target.closest('.more-wrap')) setMore(false);
+    if (!$('voice-dock').hidden && !event.target.closest('#voice-dock, #voice-mode-btn')) toggleVoiceDock(false);
+  });
   setTimeout(() => document.querySelector('.key-help')?.classList.add('faded'), 25_000);
   $('camera').onclick = camera;
   $('light').onclick = changeLight;
@@ -2596,6 +2707,18 @@ async function start() {
     toggleChat();
     if (chatVisible) $('chat-input').focus();
   };
+  $('toggle-voice').onclick = () => voice.toggleMic();
+  $('voice-mode-btn').onclick = event => { event.stopPropagation(); toggleVoiceDock(); };
+  $('voice-dock-close').onclick = () => toggleVoiceDock(false);
+  for (const pill of document.querySelectorAll('[data-vmode]')) {
+    pill.onclick = () => voice.setMode(pill.dataset.vmode);
+  }
+  for (const pill of document.querySelectorAll('[data-vptt]')) {
+    pill.onclick = () => voice.setPtt(pill.dataset.vptt === 'ptt');
+  }
+  $('voice-vol').oninput = event => voice.setMasterVolume(event.target.value);
+  $('voice-deafen').onchange = event => voice.setDeafened(event.target.checked);
+  updateVoiceUi();
   for (const btn of document.querySelectorAll('#store-filters [data-cat]')) {
     btn.onclick = () => { activeStoreCategory = btn.dataset.cat; renderStorePanel(); };
   }
@@ -3156,12 +3279,18 @@ async function start() {
       KeyM: () => openPanel('map'), KeyG: () => openPanel('online'), KeyH: () => openPanel('help'),
       KeyB: () => openStorePanel(), KeyP: () => openCreator(false), KeyQ: () => toggleEmoteBar(),
       KeyY: () => { if (network.session) { toggleChat(true); $('chat-input').focus(); } else openPanel('online'); },
+      KeyZ: () => {
+        if (!network.session) { openPanel('online'); return; }
+        if (voice.ptt) voice.setPttHeld(true);
+        else voice.toggleMic();
+      },
       Slash: () => { if (network.session) { toggleChat(true); $('chat-input').focus(); } },
       KeyF: () => { if (!triggerPrimaryPeerAction()) say('Walk closer to another player to interact.'); },
       KeyJ: () => triggerMelee('punch'),
       KeyK: () => triggerMelee('kick'),
       KeyC: camera, KeyT: changeLight, KeyR: recover,
       Escape: () => {
+        if (!$('voice-dock').hidden) { toggleVoiceDock(false); return; }
         if (activeActivity) { closeActivity(); return; }
         if (peerMenuFor) { peerMenuFor = ''; updatePeerPrompt(); return; }
         if (performance.now() - lookReleasedAt > 250) resetLook(false);
@@ -3170,9 +3299,12 @@ async function start() {
     };
     if (actions[code]) { actions[code](); event.preventDefault(); }
   });
-  window.addEventListener('keyup', event => held.delete(event.code));
+  window.addEventListener('keyup', event => {
+    held.delete(event.code);
+    if (event.code === 'KeyZ' && voice.ptt) voice.setPttHeld(false);
+  });
   window.addEventListener('blur', resetInput);
-  window.addEventListener('pagehide', () => { persist(); network.leave(false); });
+  window.addEventListener('pagehide', () => { voice?.destroy(); persist(); network.leave(false); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { resetInput(); persist(); } });
   window.addEventListener('resize', () => { world.resize(); redrawMaps(); });
   panel.addEventListener('close', () => {

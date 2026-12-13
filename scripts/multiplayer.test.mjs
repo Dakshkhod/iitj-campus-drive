@@ -7,7 +7,8 @@ import {
   connectRoomRelay, decodePackets, encodeConnect, encodePublish, encodeSubscribe, parsePublishBody, RecentIds
 } from '../dist/js/relay.js';
 import { Multiplayer, PoseTrack, peerColor, seatOffset } from '../dist/js/multiplayer.js';
-import { cleanText, parsePing, RateLimit, sanitizeChat, sanitizeInteraction, sanitizePose, sanitizeProfile } from '../dist/js/protocol.js';
+import { cleanText, parsePing, RateLimit, sanitizeChat, sanitizeInteraction, sanitizePose, sanitizeProfile, sanitizeSignal } from '../dist/js/protocol.js';
+import { computeSpatialMix, PROXIMITY_FULL_DIST, PROXIMITY_MAX_DIST } from '../dist/js/voice.js';
 
 test('exchanges live poses across two clients, keeps rooms separate, and announces departures', async () => {
   const network = createMultiplayer(() => 'http://192.168.1.23:4173');
@@ -380,4 +381,131 @@ test('sanitizes GTA-RP emotes, combat/carry interactions, beards, and walk-carry
   const piggy = seatOffset({ x: 10, z: 20, y: 2.5, yaw: 0, mode: 'walk' }, 'piggyback');
   assert.equal(piggy.gesture, 'piggyback');
   assert.equal(piggy.y, 2.5);
+});
+
+test('validates WebRTC voice signals, computes GTA-RP proximity vs Valorant room mix, and routes signals over LAN & bus', async () => {
+  // 1. Signal validation & hostile payload stripping
+  const sdp = 'v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\n' + 'a=extmap:1 mid\r\n'.repeat(160);
+  const validOffer = sanitizeSignal({ kind: 'voice-offer', fromId: 'web-a', toId: 'web-b', payload: { type: 'offer', sdp } });
+  assert.equal(validOffer?.kind, 'voice-offer');
+  assert.equal(validOffer?.payload?.sdp, sdp);
+  assert.equal(sanitizeSignal({ kind: 'voice-offer', fromId: 'web-a', toId: 'web-b', payload: { type: 'answer', sdp } }), null, 'mismatched SDP type rejected');
+  assert.equal(sanitizeSignal({ kind: 'voice-offer', fromId: 'web-a', toId: 'web-b', payload: { type: 'offer', sdp: 'x'.repeat(13_000) } }), null, 'oversized SDP rejected');
+  assert.equal(sanitizeSignal({ kind: 'voice-ice', fromId: 'web-a', toId: 'web-b', payload: { candidate: 'candidate:1 1 UDP 1 127.0.0.1 9999 typ host', sdpMid: '0', sdpMLineIndex: 0 } })?.kind, 'voice-ice');
+  assert.equal(sanitizeSignal({ kind: 'voice-ice', fromId: 'web-a', toId: 'web-b', payload: { candidate: 'c'.repeat(2000) } }), null);
+  assert.deepEqual(sanitizeSignal({ kind: 'voice-state', fromId: 'web-a', toId: 'all', payload: { enabled: true, muted: false, mode: 'all' } })?.payload, { enabled: true, muted: false, mode: 'all' });
+  assert.equal(sanitizeSignal({ kind: 'video-offer', fromId: 'web-a', toId: 'web-b', payload: {} }), null);
+
+  // 2. Spatial mixing: GTA-RP proximity fade & panning vs Valorant/PUBG room radio
+  const me = { x: 0, z: 0, elevation: 0 };
+  const close = computeSpatialMix(me, 0, { x: 4, z: 0, y: 0 }, { mode: 'proximity', masterVolume: 1 });
+  assert.equal(close.audible, true);
+  assert.equal(close.gain, 1);
+  assert.equal(close.freq, 18_000);
+  const mid = computeSpatialMix(me, 0, { x: (PROXIMITY_FULL_DIST + PROXIMITY_MAX_DIST) / 2, z: 0, y: 0 }, { mode: 'proximity', masterVolume: 1 });
+  assert.ok(mid.audible && mid.gain > 0.05 && mid.gain < 0.6, 'voice fades cleanly over distance');
+  assert.ok(mid.pan > 0.5 && mid.freq < 18_000, 'speaker on the right pans right with acoustic rolloff');
+  const left = computeSpatialMix(me, 0, { x: -12, z: 0, y: 0 }, { mode: 'proximity', masterVolume: 1 });
+  assert.ok(left.pan < -0.5, 'speaker on the left pans left');
+  const far = computeSpatialMix(me, 0, { x: PROXIMITY_MAX_DIST + 1, z: 0, y: 0 }, { mode: 'proximity', masterVolume: 1 });
+  assert.equal(far.audible, false);
+  assert.equal(far.gain, 0);
+  const room = computeSpatialMix(me, 0, { x: 450, z: -200, y: 0 }, { mode: 'all', masterVolume: 1 });
+  assert.equal(room.audible, true);
+  assert.equal(room.gain, 1);
+  assert.equal(room.pan, 0);
+  assert.equal(room.freq, 18_000);
+  assert.equal(computeSpatialMix(me, 0, { x: 1, z: 0, y: 0 }, { mode: 'all', peerMuted: true }).audible, false);
+  assert.equal(computeSpatialMix(me, 0, { x: 1, z: 0, y: 0 }, { mode: 'all', deafened: true }).audible, false);
+
+  // 3. Bus signal delivery & speaking state
+  const signals = [];
+  const client = new Multiplayer(null, null, () => {}, { onSignal: sig => signals.push(sig) });
+  client.session = { id: 'web-me', session: 'web-me', room: 'CAMPUS', name: 'Me' };
+  client.handleBusMessage({ type: 'hello', id: 'web-asha', name: 'Asha', pose: { x: 2, z: 3, yaw: 0, speed: 0, mode: 'walk' } });
+  client.handleBusMessage({
+    type: 'signal', senderId: 'web-asha',
+    payload: { kind: 'voice-state', fromId: 'admin', toId: 'all', payload: { enabled: true, muted: false, mode: 'all' } }
+  });
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].fromId, 'web-asha', 'bus authenticates fromId from sender');
+  assert.equal(signals[0].payload.mode, 'all');
+  client.setSpeaking('web-asha', true);
+  assert.equal(client.speaking.has('web-asha'), true);
+  client.setSpeaking('web-asha', false);
+  assert.equal(client.speaking.has('web-asha'), false);
+  client.leave(false);
+
+  // 4. LAN HTTP/SSE /multiplayer/signal routes targeted SDP offers strictly to target peer
+  const network = createMultiplayer();
+  const server = createServer(async (request, response) => {
+    const handled = await network.handle(request, response, new URL(request.url, 'http://localhost'));
+    if (!handled) response.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port + '/multiplayer/';
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 7500);
+  const post = (uri, data) => fetch(base + uri, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data), signal: ac.signal
+  });
+  const readSignals = async session => {
+    const res = await fetch(base + 'events?session=' + session, { signal: ac.signal });
+    const reader = res.body.getReader(), decoder = new TextDecoder();
+    let buffer = '';
+    const got = [];
+    return {
+      list: got,
+      pump: async (stopWhen, ms = 1500) => {
+        const deadline = Date.now() + ms;
+        while (Date.now() < deadline && !stopWhen(got)) {
+          const { value, done } = await Promise.race([
+            reader.read(),
+            new Promise(r => setTimeout(() => r({ done: true }), Math.max(20, deadline - Date.now())))
+          ]);
+          if (value) buffer += decoder.decode(value, { stream: true });
+          for (;;) {
+            const idx = buffer.indexOf('\n\n');
+            if (idx < 0) break;
+            const msg = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            const lines = msg.split('\n');
+            const evt = lines.find(l => l.startsWith('event: '))?.slice(7).trim();
+            const data = lines.find(l => l.startsWith('data: '))?.slice(6);
+            if (evt === 'signal' && data) got.push(JSON.parse(data));
+          }
+          if (done) break;
+        }
+      }
+    };
+  };
+  try {
+    const [alice, bob, cara] = await Promise.all([
+      (await post('join', { room: 'CAMPUS', name: 'Alice' })).json(),
+      (await post('join', { room: 'CAMPUS', name: 'Bob' })).json(),
+      (await post('join', { room: 'CAMPUS', name: 'Cara' })).json()
+    ]);
+    const [bobSse, caraSse] = await Promise.all([readSignals(bob.session), readSignals(cara.session)]);
+    const offerRes = await post('signal', {
+      session: alice.session,
+      toId: bob.id,
+      kind: 'voice-offer',
+      payload: { type: 'offer', sdp }
+    });
+    assert.equal(offerRes.status, 204, 'large SDP offer exceeds chat 2KB limit and succeeds on /signal');
+    await Promise.all([bobSse.pump(l => l.length >= 1), caraSse.pump(() => false, 200)]);
+    assert.equal(bobSse.list.length, 1);
+    assert.equal(bobSse.list[0].fromId, alice.id);
+    assert.equal(bobSse.list[0].payload.sdp, sdp);
+    assert.equal(caraSse.list.length, 0, 'targeted voice-offer does not leak to other peers');
+  } finally {
+    clearTimeout(timer);
+    ac.abort();
+    network.close();
+    server.closeAllConnections?.();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => server.close(resolve));
+  }
 });
