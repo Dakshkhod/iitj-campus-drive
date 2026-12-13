@@ -523,6 +523,14 @@ test('supports facial hair profiles and runs GTA-RP combat, romance, and carry a
   const scene = new THREE.Scene();
   const actor = new Player(scene, home, { ...defaultProfile('boy'), beard: 'beard', outfit: 'hoodie' });
   actor.setMode('walk');
+  actor.assets.walk.node.traverse(node => {
+    if (!node.isMesh) return;
+    const pos = node.geometry?.attributes?.position;
+    assert.ok(pos && pos.count > 0, 'mesh must have vertices');
+    for (let i = 0; i < Math.min(pos.count, 30); i++) {
+      assert.ok(Number.isFinite(pos.getX(i)) && Number.isFinite(pos.getY(i)) && Number.isFinite(pos.getZ(i)));
+    }
+  });
   for (const emote of ['kiss', 'propose', 'punch', 'kick', 'hit', 'ko']) {
     actor.gesture = null;
     actor.setEmote(emote);
@@ -537,5 +545,21 @@ test('supports facial hair profiles and runs GTA-RP combat, romance, and carry a
     actor.emoteBeat = .5;
     actor.sync(0, .1, null);
     assert.ok(Number.isFinite(actor.assets.walk.node.position.y));
+  }
+  for (const g of ['boy', 'girl']) {
+    const hairs = g === 'boy' ? characterOptions.boyHair : characterOptions.girlHair;
+    const bottoms = g === 'boy' ? characterOptions.boyBottoms : characterOptions.girlBottoms;
+    for (let i = 0; i < 4; i++) {
+      actor.setProfile({
+        ...defaultProfile(g),
+        outfit: characterOptions.outfits[i],
+        hairStyle: hairs[i],
+        bottomStyle: bottoms[i % bottoms.length],
+        beard: g === 'boy' ? characterOptions.beards[i] : 'none',
+        eyewear: characterOptions.eyewear[i % characterOptions.eyewear.length]
+      });
+      actor.sync(0, 0, null);
+      assert.ok(actor.assets.walk.node.children.length > 0);
+    }
   }
 });

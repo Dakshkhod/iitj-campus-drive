@@ -274,10 +274,10 @@ export function seatOffset(hostPose, seat) {
   const sin = Math.sin(hostPose.yaw), cos = Math.cos(hostPose.yaw);
   const y = hostPose.y || hostPose.elevation || 0;
   if (seat === 'shoulder') {
-    return { x: hostPose.x - cos * .20 + sin * .05, z: hostPose.z - sin * .20 - cos * .05, y, yaw: hostPose.yaw, gesture: 'carried-shoulder' };
+    return { x: hostPose.x + cos * .18 + sin * .02, z: hostPose.z + sin * .18 - cos * .02, y, yaw: hostPose.yaw, gesture: 'carried-shoulder' };
   }
   if (seat === 'piggyback') {
-    return { x: hostPose.x - sin * .28, z: hostPose.z + cos * .28, y, yaw: hostPose.yaw, gesture: 'piggyback' };
+    return { x: hostPose.x - sin * .21, z: hostPose.z + cos * .21, y, yaw: hostPose.yaw, gesture: 'piggyback' };
   }
   if (seat === 'cycle' || hostPose.mode === 'cycle') {
     return { x: hostPose.x - sin * .52, z: hostPose.z + cos * .52, y, yaw: hostPose.yaw, gesture: 'cycle-pillion' };

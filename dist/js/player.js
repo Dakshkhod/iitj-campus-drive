@@ -25,9 +25,48 @@ const rubber = material(0x222725);
 const black = material(0x1f2428, .48, .12);
 const grey = material(0x727a76, .39, .38);
 const glass = new T.MeshStandardMaterial({ color: 0x2f4b57, roughness: .16, metalness: .38, transparent: true, opacity: .58 });
+// Procedural seamless normal maps for fabric weave, twill denim, skin relief, and hair strands.
+function makeNormalTex(size, heightAt, strength = 1.6, repeat = 1) {
+  const data = new Uint8Array(size * size * 4);
+  const h = (x, y) => heightAt(((x % size) + size) % size / size, ((y % size) + size) % size / size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const dx = (h(x + 1, y) - h(x - 1, y)) * strength;
+    const dy = (h(x, y + 1) - h(x, y - 1)) * strength;
+    const inv = 1 / Math.hypot(dx, dy, 1);
+    const o = (y * size + x) * 4;
+    data[o] = Math.round(((-dx * inv) * .5 + .5) * 255);
+    data[o + 1] = Math.round(((-dy * inv) * .5 + .5) * 255);
+    data[o + 2] = Math.round((inv * .5 + .5) * 255);
+    data[o + 3] = 255;
+  }
+  const tex = new T.DataTexture(data, size, size, T.RGBAFormat);
+  tex.wrapS = tex.wrapT = T.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  tex.needsUpdate = true;
+  return tex;
+}
+const clothNormal = makeNormalTex(64, (u, v) => {
+  const a = u * Math.PI * 16, b = v * Math.PI * 16;
+  return Math.sin(a) * .35 + Math.sin(b) * .35 + Math.sin(a * 2 + b) * .12;
+}, 1.35, 6);
+clothNormal.userData = { id: 'cloth-n' };
+const denimNormal = makeNormalTex(64, (u, v) => {
+  const diag = (u * 14 + v * 14) * Math.PI * 2;
+  return Math.sin(diag) * .45 + Math.cos(u * Math.PI * 28) * .16;
+}, 1.65, 5);
+denimNormal.userData = { id: 'denim-n' };
+const skinNormal = makeNormalTex(64, (u, v) => {
+  return Math.sin(u * Math.PI * 18) * Math.cos(v * Math.PI * 18) * .18 + Math.sin((u * 7 - v * 11) * Math.PI * 2) * .1;
+}, .55, 4);
+skinNormal.userData = { id: 'skin-n' };
+const hairNormal = makeNormalTex(64, (u, v) => {
+  return Math.sin(u * Math.PI * 36) * .45 + Math.sin((u * 12 + v * 3) * Math.PI * 2) * .2;
+}, 1.9, 3);
+hairNormal.userData = { id: 'hair-n' };
+
 const shadeLens = new T.MeshStandardMaterial({ color: 0x121820, roughness: .12, metalness: .68 });
-const eyeWhite = material(0xf4f5f0, .42, .02);
-const irisMat = material(0x1b1512, .35, .05);
+const eyeWhite = new T.MeshPhysicalMaterial({ color: 0xf4f2ed, roughness: .22, metalness: 0, clearcoat: .65, clearcoatRoughness: .15 });
+const irisMat = new T.MeshPhysicalMaterial({ color: 0x2c1b10, roughness: .25, metalness: .04, clearcoat: .75, clearcoatRoughness: .1 });
 const soleMat = material(0xedeae0, .72, .02);
 const chrome = material(0xd5d8c7, .44, .35);
 const whiteLight = new T.MeshStandardMaterial({ color: 0xfff7d5, emissive: 0xffe6af, emissiveIntensity: .32 });
@@ -48,42 +87,95 @@ const lowOf = geometry => {
   return made;
 };
 const box = new T.BoxGeometry(1, 1, 1);
-const ball = twin(new T.SphereGeometry(1, 22, 16), () => new T.SphereGeometry(1, 9, 7));
-const rod = twin(new T.CylinderGeometry(1, 1, 1, 16), () => new T.CylinderGeometry(1, 1, 1, 7));
-const taper = twin(new T.CylinderGeometry(1, .80, 1, 18), () => new T.CylinderGeometry(1, .80, 1, 8));
-const flare = twin(new T.CylinderGeometry(.82, 1, 1, 18), () => new T.CylinderGeometry(.82, 1, 1, 8));
+const ball = twin(new T.SphereGeometry(1, 24, 18), () => new T.SphereGeometry(1, 9, 7));
+const rod = twin(new T.CylinderGeometry(1, 1, 1, 18), () => new T.CylinderGeometry(1, 1, 1, 8));
+const taper = twin(new T.CylinderGeometry(1, .80, 1, 20), () => new T.CylinderGeometry(1, .80, 1, 8));
+const flare = twin(new T.CylinderGeometry(.82, 1, 1, 20), () => new T.CylinderGeometry(.82, 1, 1, 8));
 // A skirt with rings down its length, so its hem can bend with the legs (see skirtWeights).
-const skirtShape = twin(new T.CylinderGeometry(.82, 1, 1, 28, 6, true), () => new T.CylinderGeometry(.82, 1, 1, 12, 3, true));
-const ring = twin(new T.TorusGeometry(1, .28, 10, 22), () => new T.TorusGeometry(1, .28, 5, 10));
-const lathe = (points, depth = 1, segments = 26) => {
+const skirtShape = twin(new T.CylinderGeometry(.84, 1.02, 1, 34, 8, true), () => new T.CylinderGeometry(.84, 1.02, 1, 14, 3, true));
+const ring = twin(new T.TorusGeometry(1, .26, 12, 26), () => new T.TorusGeometry(1, .26, 6, 10));
+const lathe = (points, depth = 1, segments = 32) => {
   const make = count => {
     const geometry = new T.LatheGeometry(points.map(([r, y]) => new T.Vector2(r, y)), count);
     geometry.scale(1, 1, depth);
     geometry.computeVertexNormals();
     return geometry;
   };
-  return twin(make(segments), () => make(Math.max(6, Math.round(segments / 2.6))));
+  return twin(make(segments), () => make(Math.max(8, Math.round(segments / 2.6))));
 };
-// Limb with a muscle belly: full near the top, easing to a slimmer joint. Spans y -.5..+.5, radius ~1.
+// Continuous multi-ring anatomical tube loft supporting dual-bone skinning and subtle crease shading.
+function loftLimb(rings, radialSegs, topBone, botBone, splitY, spanY = .045, makeLow = true) {
+  const make = (segCount, step = 1) => {
+    const sample = step === 1 ? rings : rings.filter((_, idx) => idx === 0 || idx === rings.length - 1 || idx % step === 0);
+    const position = [], uv = [], color = [], index = [];
+    for (let i = 0; i < sample.length; i++) {
+      const [y, rx, rz, ox = 0, oz = 0, shade = 1, asym = 0] = sample[i];
+      const v = i / Math.max(1, sample.length - 1);
+      for (let j = 0; j <= segCount; j++) {
+        const phi = j / segCount * Math.PI * 2;
+        const cs = Math.cos(phi), sn = Math.sin(phi);
+        const rxAdj = rx * (1 + asym * (cs < 0 ? .22 : -.12));
+        position.push(ox + cs * rxAdj, y, oz + sn * rz);
+        uv.push(j / segCount, v * 2);
+        const ao = shade * (1 - .07 * Math.max(0, sn) * .4);
+        color.push(ao, ao, ao);
+      }
+    }
+    const stride = segCount + 1;
+    for (let i = 0; i < sample.length - 1; i++) for (let j = 0; j < segCount; j++) {
+      const a = i * stride + j, b = a + stride;
+      index.push(a, a + 1, b, a + 1, b + 1, b);
+    }
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3));
+    geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+    geometry.setAttribute('color', new T.Float32BufferAttribute(color, 3));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    // Average seam normals along j = 0 and j = segCount so limbs have zero lighting seams.
+    const norm = geometry.attributes.normal;
+    for (let i = 0; i < sample.length; i++) {
+      const a = i * stride, b = a + segCount;
+      const nx = norm.getX(a) + norm.getX(b), ny = norm.getY(a) + norm.getY(b), nz = norm.getZ(a) + norm.getZ(b);
+      const len = Math.hypot(nx, ny, nz) || 1;
+      norm.setXYZ(a, nx / len, ny / len, nz / len);
+      norm.setXYZ(b, nx / len, ny / len, nz / len);
+    }
+    return geometry;
+  };
+  const hi = make(radialSegs, 1);
+  return makeLow ? twin(hi, () => make(Math.max(8, Math.round(radialSegs / 2.4)), 2)) : hi;
+}
+function limbWeights(topBone, botBone, splitY, spanY = .045) {
+  return (_, y) => {
+    const t = Math.min(1, Math.max(0, (splitY + spanY - y) / (spanY * 2)));
+    const w = t * t * (3 - 2 * t);
+    if (w <= .001) return [[topBone, 1]];
+    if (w >= .999) return [[botBone, 1]];
+    return [[topBone, 1 - w], [botBone, w]];
+  };
+}
 const muscle = lathe([[.001, -.5], [.74, -.5], [.80, -.38], [.90, -.15], [.99, .12], [1, .3], [.93, .46], [.6, .5], [.001, .5]]);
-// Clothed limbs: cloth hangs straighter than skin. Trouser legs ease out to a hem; sleeves gather at the cuff.
 const trouser = lathe([[.001, -.5], [.95, -.5], [.93, -.42], [.88, -.2], [.9, .1], [.98, .38], [1, .5], [.001, .5]]);
 const sleeveShape = lathe([[.001, -.5], [.78, -.5], [.86, -.44], [.9, -.2], [.97, .15], [1, .36], [.94, .48], [.001, .5]]);
-// Torso shells (spine space, metres). Boy: athletic V-taper. Girl: softer hourglass.
+// Anatomical torso shells: athletic taper for boys and natural proportions for girls, smoothly flowing to waist.
 const TORSO = {
-  boy: { depth: .58, points: [[.001, .055], [.128, .06], [.131, .12], [.135, .2], [.151, .28], [.170, .34], [.184, .38],
-    [.186, .408], [.170, .432], [.120, .452], [.062, .464], [.001, .467]] },
-  girl: { depth: .63, points: [[.001, .055], [.132, .06], [.121, .12], [.111, .18], [.117, .24], [.128, .29], [.131, .325],
-    [.130, .355], [.142, .385], [.143, .41], [.120, .435], [.080, .452], [.042, .459], [.001, .462]] }
+  boy: { depth: .58, points: [[.001, .048], [.126, .056], [.124, .115], [.129, .185], [.146, .265], [.164, .340], [.172, .385],
+    [.168, .416], [.142, .440], [.092, .456], [.054, .466], [.001, .469]] },
+  girl: { depth: .62, points: [[.001, .048], [.126, .056], [.114, .115], [.108, .178], [.116, .240], [.128, .298], [.128, .335],
+    [.134, .378], [.133, .410], [.110, .435], [.074, .452], [.044, .460], [.001, .463]] }
 };
-const torsoBoy = lathe(TORSO.boy.points, TORSO.boy.depth);
-const torsoGirl = lathe(TORSO.girl.points, TORSO.girl.depth);
+const PELVIS = {
+  boy: { depth: .59, points: [[.001, -.058], [.112, -.052], [.128, -.020], [.131, .018], [.128, .052], [.124, .068], [.001, .072]] },
+  girl: { depth: .63, points: [[.001, -.058], [.116, -.052], [.134, -.018], [.136, .018], [.126, .050], [.116, .068], [.001, .072]] }
+};
+const torsoBoy = lathe(TORSO.boy.points, TORSO.boy.depth, 34);
+const torsoGirl = lathe(TORSO.girl.points, TORSO.girl.depth, 34);
+const pelvisBoy = lathe(PELVIS.boy.points, PELVIS.boy.depth, 32);
+const pelvisGirl = lathe(PELVIS.girl.points, PELVIS.girl.depth, 32);
 // A panel that follows the torso's surface: openings, pockets, ribbing, straps, prints and patches.
-// phi = PI is the front of the body (-z), 0 the back. The panel spans [y0, y1] up the torso; each edge is an
-// angle or a [bottom, top] pair, so an opening can widen towards the collar. lift is its height off the
-// surface in metres, applied along the surface normal so it never flickers where the shoulders turn flat.
+// phi = PI is the front of the body (-z), 0 the back.
 const patches = new Map();
-// Depth of the torso's front surface at height y, for buttons and badges that sit on the chest.
 function torsoFront(girl, y) {
   const { points, depth } = TORSO[girl ? 'girl' : 'boy'];
   for (let i = 1; i < points.length; i++) {
@@ -107,18 +199,19 @@ function torsoPatch(girl, y0, y1, phiA, phiB, lift = .002) {
     }
   };
   const edge = (phi, t) => Array.isArray(phi) ? phi[0] + (phi[1] - phi[0]) * t : phi;
-  const rows = Math.max(2, Math.ceil((y1 - y0) / .012));
+  const rows = Math.max(3, Math.ceil((y1 - y0) / .010));
   const span = Math.max(Math.abs(edge(phiB, 0) - edge(phiA, 0)), Math.abs(edge(phiB, 1) - edge(phiA, 1)));
-  const cols = Math.max(3, Math.ceil(span * 12));
-  const position = [], index = [];
+  const cols = Math.max(4, Math.ceil(span * 14));
+  const position = [], uv = [], index = [];
   for (let i = 0; i <= rows; i++) {
     const t = i / rows, y = y0 + (y1 - y0) * t, { r, nr, ny } = shape(y);
     const p0 = edge(phiA, t), p1 = edge(phiB, t);
     for (let j = 0; j <= cols; j++) {
-      const phi = p0 + (p1 - p0) * j / cols, sin = Math.sin(phi), cos = Math.cos(phi);
+      const u = j / cols, phi = p0 + (p1 - p0) * u, sin = Math.sin(phi), cos = Math.cos(phi);
       let nx = nr * sin, nyy = ny, nz = nr * cos / depth;
       const n = Math.hypot(nx, nyy, nz) || 1;
       position.push(r * sin + nx / n * lift, y + nyy / n * lift, r * cos * depth + nz / n * lift);
+      uv.push(u, t);
     }
   }
   for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
@@ -127,13 +220,14 @@ function torsoPatch(girl, y0, y1, phiA, phiB, lift = .002) {
   }
   const geometry = new T.BufferGeometry();
   geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
   geometry.setIndex(index);
   geometry.computeVertexNormals();
   sharedGeos.push(geometry);
   patches.set(key, geometry);
   return geometry;
 }
-const sharedGeos = [box, ball, rod, taper, flare, ring, muscle, trouser, sleeveShape, torsoBoy, torsoGirl];
+const sharedGeos = [box, ball, rod, taper, flare, ring, muscle, trouser, sleeveShape, torsoBoy, torsoGirl, pelvisBoy, pelvisGirl];
 const axle = new T.Vector3(0, 1, 0);
 
 export const characterOptions = {
@@ -332,74 +426,117 @@ function cachedMaterial(key, make) {
   return studentMaterials.get(key);
 }
 
-// Skin: a touch of warm emissive stands in for light scattering under the skin.
+// Skin: warm subsurface tint plus delicate micro-relief normal map.
 const skinMaterial = color => cachedMaterial('skin:' + color, () => {
   const tone = new T.Color(color);
   return new T.MeshStandardMaterial({
-    color: tone, roughness: .52, metalness: 0, emissive: tone.clone().lerp(new T.Color(0xff6040), .35), emissiveIntensity: .07
+    color: tone, roughness: .48, metalness: 0, normalMap: skinNormal, normalScale: new T.Vector2(.14, .14),
+    emissive: tone.clone().lerp(new T.Color(0xff5e3e), .34), emissiveIntensity: .06
   });
 });
-// Fabric: soft sheen at grazing angles so clothes read as cloth rather than plastic.
-const fabric = (color, roughness = .86) => cachedMaterial('cloth:' + color + ':' + roughness, () => new T.MeshPhysicalMaterial({
-  color, roughness, metalness: 0, sheen: .6, sheenRoughness: .7, sheenColor: new T.Color(color).lerp(new T.Color(0xffffff), .45)
+// Fabric: cotton fleece weave for tops; twill grain normal map for trousers/denim.
+const fabric = (color, roughness = .86, normal = clothNormal, scale = .28) => cachedMaterial('cloth:' + color + ':' + roughness + ':' + (normal?.userData?.id || ''), () => new T.MeshPhysicalMaterial({
+  color, roughness, metalness: 0, normalMap: normal, normalScale: new T.Vector2(scale, scale),
+  sheen: .55, sheenRoughness: .72, sheenColor: new T.Color(color).lerp(new T.Color(0xffffff), .42)
 }));
-// Hair: near-black is lifted a little so its shape still reads, with a soft sheen along the strands.
+// Hair: soft strand normal grooves + natural highlight sheen.
 const hairMaterial = color => cachedMaterial('hair:' + color, () => {
   const tone = new T.Color(color);
   if (tone.getHSL({}).l < .05) tone.lerp(new T.Color(0x3a2c24), .35);
   return new T.MeshPhysicalMaterial({
-    color: tone, roughness: .42, metalness: .02, sheen: .8, sheenRoughness: .35, sheenColor: tone.clone().lerp(new T.Color(0xd8c4b0), .45)
+    color: tone, roughness: .40, metalness: .02, normalMap: hairNormal, normalScale: new T.Vector2(.32, .32),
+    sheen: .78, sheenRoughness: .35, sheenColor: tone.clone().lerp(new T.Color(0xd8c4b0), .45)
   });
 });
 
-function limbSegment(parent, mat, x, y, z, length, radius, geo = muscle) {
-  const joint = new T.Group();
-  joint.position.set(x, y, z);
-  block(joint, mat, 0, 0, 0, radius, radius * .92, radius, ball);
-  block(joint, mat, 0, -length / 2, 0, radius, length, radius, geo);
-  parent.add(joint);
-  return joint;
-}
-
-// Where a direction on the unit sphere lands on the sculpted skull, in metres.
+// Anatomical skull mapping: carved orbital eye sockets, brow ridge, cheekbones, integrated nose bridge/tip/nostrils,
+// sculpted upper/lower lips, mentolabial crease, chin and sharp jawline directly inside the head mesh.
 function skullPoint(girl, x, y, z) {
-  const rx = girl ? .086 : .091, ry = girl ? .113 : .119, rz = girl ? .099 : .104;
-  const down = Math.max(0, -y);
-  // Jaw narrows toward the chin (more for the girl); the back of the skull tucks into the nape.
-  let sx = 1 - (girl ? .34 : .27) * down * down;
-  sx *= 1 + .045 * Math.exp(-(((y + .12) / .26) ** 2)) * Math.max(0, -z);
-  const sz = z > 0 ? 1 + .06 * Math.max(0, y) - .22 * down : .93;
+  const rx = girl ? .085 : .091, ry = girl ? .111 : .117, rz = girl ? .100 : .106;
+  const down = Math.max(0, -y), ax = Math.abs(x);
+  let sx = 1 - (girl ? .33 : .25) * down * down;
+  // Subtle gonial jaw corner and zygomatic cheek contour.
+  sx *= 1 + .052 * Math.exp(-(((y + .12) / .24) ** 2)) * Math.max(0, -z);
+  sx *= 1 + .040 * Math.exp(-(((y + .52) / .18) ** 2)) * Math.max(0, .2 - z);
+  const sz = z > 0 ? 1 + .06 * Math.max(0, y) - .22 * down : .935;
   let dz = 0;
-  // Chin and jawline come slightly forward; the brow sits a touch proud of the eyes.
-  if (z < 0 && y < -.55) dz -= (-.55 - y) * (girl ? .10 : .14) * -z;
-  if (z < -.5 && y > .05 && y < .32) dz -= .025 * (1 - Math.abs(y - .18) / .14) * Math.max(0, 1 - Math.abs(x) * 1.2);
+  if (z < -.15) {
+    const f = Math.min(1, Math.max(0, (-z - .15) / .6));
+    const sf = f * f * (3 - 2 * f);
+    // Deep recessed orbital eye sockets so eyeballs nestle anatomically under the brow arch.
+    const orbD = Math.hypot((ax - .345) / .19, (y - .085) / .135);
+    dz += .078 * Math.exp(-orbD * orbD * 1.8) * sf;
+    // Supraorbital brow ridge arch.
+    const browM = Math.exp(-(((y - .225) / .08) ** 2)) * Math.max(0, 1 - ax * 1.45);
+    dz -= .034 * browM * sf;
+    // Cheekbone lift under outer eye.
+    const cheekM = Math.exp(-(((y + .10) / .16) ** 2) - (((ax - .44) / .22) ** 2));
+    sx += .024 * cheekM * sf;
+    dz -= .026 * cheekM * sf;
+    // Integrated sculpted 3D nose: continuous nasal bridge down to defined tip & subtle alar wings.
+    const bridgeT = Math.min(1, Math.max(0, (.14 - y) / .38)) * Math.min(1, Math.max(0, (y + .29) / .11));
+    const bridgeW = .068 + .022 * Math.max(0, -.05 - y);
+    const bridge = Math.exp(-((ax / bridgeW) ** 2)) * bridgeT;
+    dz -= (.062 + .095 * Math.exp(-(((y + .19) / .11) ** 2))) * bridge * sf;
+    const ala = Math.exp(-(((ax - .092) / .052) ** 2) - (((y + .215) / .055) ** 2));
+    dz -= .056 * ala * sf;
+    // Integrated sculpted mouth lips + lip seam + defined chin.
+    const lipSpan = Math.max(0, 1 - ((ax / .18) ** 2));
+    dz -= .044 * Math.exp(-(((y + .408) / .034) ** 2)) * lipSpan * sf;
+    dz += .024 * Math.exp(-(((y + .444) / .018) ** 2)) * lipSpan * sf;
+    dz -= .042 * Math.exp(-(((y + .478) / .036) ** 2)) * lipSpan * sf;
+    const chin = Math.exp(-(((ax / .23) ** 2)) - (((y + .76) / .17) ** 2));
+    dz -= (girl ? .068 : .090) * chin * sf;
+  }
   return [x * sx * rx, y * ry, (z * sz + dz) * rz];
 }
 
-// Sculpted head shape: one smooth surface with a rounded cranium, soft cheekbones, a jaw that tapers to a
-// defined chin and a slightly flatter face. Unit-sphere vertices are reshaped, then scaled to metres.
+// High-resolution anatomical skull with vertex-baked ambient occlusion, subtle cheek warmth & sculpted lip tint.
 const headShapes = new Map();
 function headShape(girl, inflate = 0, line = null, detail = true) {
   const key = girl + ':' + inflate + ':' + (line ? line.join('|') : '') + ':' + detail;
   if (headShapes.has(key)) return headShapes.get(key);
-  const geometry = detail ? new T.SphereGeometry(1, 44, 34) : new T.SphereGeometry(1, 20, 15);
+  const geometry = detail ? new T.SphereGeometry(1, 64, 48) : new T.SphereGeometry(1, 22, 16);
   if (detail) twin(geometry, () => headShape(girl, inflate, line, false));
   const p = geometry.attributes.position;
+  const colors = !line ? new Float32Array(p.count * 3) : null;
   const unit = [];
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     unit.push([x, y, z]);
     let grow = 1 + inflate;
     if (line) {
-      // Below the hairline the shell sinks just under the skin, so the edge follows a smooth curve.
       const t = Math.min(1, Math.max(0, (hairline(line)([x, y, z]) + .03) / .09));
       grow = 1 - .035 + (inflate + .035) * t * t * (3 - 2 * t);
     }
     const [sx, sy, sz] = skullPoint(girl, x, y, z);
     p.setXYZ(i, sx * grow, sy * grow, sz * grow);
+    if (colors) {
+      const ax = Math.abs(x), f = z < -.2 ? Math.min(1, (-z - .2) / .5) : 0;
+      const orb = Math.exp(-(Math.hypot((ax - .345) / .18, (y - .085) / .12) ** 2) * 1.9) * f;
+      const noseUnder = Math.exp(-((ax / .12) ** 2) - (((y + .275) / .045) ** 2)) * f;
+      const subChin = y < -.76 ? Math.min(1, (-y - .76) / .20) * (1 - Math.max(0, -z) * .5) : 0;
+      const lipMask = (Math.exp(-(((y + .412) / .034) ** 2)) + Math.exp(-(((y + .476) / .036) ** 2))) *
+        Math.max(0, 1 - ((ax / .165) ** 2)) * f;
+      const lipCrease = Math.exp(-(((y + .444) / .016) ** 2)) * Math.max(0, 1 - ((ax / .155) ** 2)) * f;
+      const cheekWarm = Math.exp(-(((y + .14) / .16) ** 2) - (((ax - .44) / .20) ** 2)) * f;
+      const baseAo = 1 - .13 * orb - .16 * noseUnder - .11 * subChin - .22 * lipCrease;
+      let r = baseAo + (girl ? .035 : .018) * cheekWarm;
+      let g = baseAo - (girl ? .025 : .015) * cheekWarm;
+      let b = baseAo - (girl ? .025 : .015) * cheekWarm;
+      if (lipMask > .01) {
+        const lm = Math.min(1, lipMask);
+        r += lm * (girl ? .04 : .01);
+        g -= lm * (girl ? .31 : .18);
+        b -= lm * (girl ? .28 : .18);
+      }
+      colors[i * 3] = Math.max(.45, Math.min(1.06, r));
+      colors[i * 3 + 1] = Math.max(.40, Math.min(1.02, g));
+      colors[i * 3 + 2] = Math.max(.38, Math.min(1.02, b));
+    }
   }
+  if (colors) geometry.setAttribute('color', new T.BufferAttribute(colors, 3));
   if (line) {
-    // Drop triangles that are wholly under the skin.
     const index = geometry.index.array, kept = [], under = unit.map(v => hairline(line)(v) < -.06);
     for (let i = 0; i < index.length; i += 3) {
       if (!(under[index[i]] && under[index[i + 1]] && under[index[i + 2]])) kept.push(index[i], index[i + 1], index[i + 2]);
@@ -407,7 +544,6 @@ function headShape(girl, inflate = 0, line = null, detail = true) {
     geometry.setIndex(kept);
   }
   geometry.computeVertexNormals();
-  // The sphere duplicates vertices along its seam; average their normals so the surface stays smooth.
   const n = geometry.attributes.normal, shared = new Map();
   for (let i = 0; i < p.count; i++) {
     const id = [p.getX(i), p.getY(i), p.getZ(i)].map(v => Math.round(v * 1e5)).join(',');
@@ -427,15 +563,7 @@ function headShape(girl, inflate = 0, line = null, detail = true) {
   return geometry;
 }
 
-// Where the face surface sits (z) at a given point, found once per head shape by casting a ray at it.
 const depthCache = new Map();
-const browArc = thick => {
-  const geometry = new T.TorusGeometry(.031, thick, 6, 14, 1.0);
-  geometry.scale(1, 1, .5);
-  sharedGeos.push(geometry);
-  return geometry;
-};
-const browArcBoy = browArc(.0029), browArcGirl = browArc(.0018);
 function faceDepth(girl, x, y) {
   const key = girl + ':' + x.toFixed(4) + ':' + y.toFixed(4);
   if (depthCache.has(key)) return depthCache.get(key);
@@ -444,6 +572,112 @@ function faceDepth(girl, x, y) {
   const z = hit ? hit.point.z : -.09;
   depthCache.set(key, z);
   return z;
+}
+
+// Sculpted contoured 3D eyebrows hugging exact skull depth along the brow arch.
+const browGeos = new Map();
+function makeBrowGeo(girl) {
+  const key = String(girl);
+  if (browGeos.has(key)) return browGeos.get(key);
+  const pts = [];
+  for (let i = 0; i <= 6; i++) {
+    const u = i / 6;
+    const x = .012 + u * .028;
+    const y = (girl ? .028 : .026) + Math.sin(u * Math.PI * .88) * (girl ? .0048 : .0028) - u * .0025;
+    pts.push(new T.Vector3(x, y, faceDepth(girl, x, y) - .0018));
+  }
+  const curve = new T.CatmullRomCurve3(pts);
+  const geo = new T.TubeGeometry(curve, 14, girl ? .0016 : .0023, 6, false);
+  const pos = geo.attributes.position, uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    const t = uv.getX(i);
+    const taperR = 1 - .48 * Math.pow(t, 1.5);
+    const c = curve.getPointAt(t);
+    pos.setXYZ(i, c.x + (pos.getX(i) - c.x) * taperR, c.y + (pos.getY(i) - c.y) * (.72 * taperR), c.z + (pos.getZ(i) - c.z) * .65);
+  }
+  geo.computeVertexNormals();
+  sharedGeos.push(geo);
+  browGeos.set(key, geo);
+  return geo;
+}
+
+// Curved almond upper & lower eyelid shells tightly wrapping the spherical eyeball inside the socket.
+const lidGeos = new Map();
+function makeEyelidGeo(upper, girl) {
+  const key = upper + ':' + girl;
+  if (lidGeos.has(key)) return lidGeos.get(key);
+  const r = .0118, cols = 14, rows = 4;
+  const pos = [], uv = [], idx = [];
+  for (let i = 0; i <= rows; i++) {
+    const v = i / rows;
+    for (let j = 0; j <= cols; j++) {
+      const u = j / cols;
+      const phi = (u - .5) * 1.18;
+      const arch = Math.pow(Math.max(0, Math.sin(u * Math.PI)), .72);
+      const tilt = (u - .5) * (girl ? .06 : .03);
+      const margin = upper ? (.34 - .28 * arch + tilt) : (-.28 + .20 * arch + tilt);
+      const outer = upper ? 1.05 : -.88;
+      const theta = margin + (outer - margin) * v;
+      const cy = Math.cos(theta), sy = Math.sin(theta);
+      const x = r * Math.sin(phi) * cy;
+      const y = r * sy;
+      const z = -r * Math.cos(phi) * cy;
+      pos.push(x, y, z);
+      uv.push(u, v);
+    }
+  }
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+    const a = i * (cols + 1) + j, b = a + cols + 1;
+    if (upper) idx.push(a, a + 1, b, a + 1, b + 1, b);
+    else idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  sharedGeos.push(geo);
+  lidGeos.set(key, geo);
+  return geo;
+}
+
+// Slim contoured upper lash line strictly following the curved upper almond margin.
+const lashGeos = new Map();
+function makeLashGeo(girl) {
+  const key = String(girl);
+  if (lashGeos.has(key)) return lashGeos.get(key);
+  const pts = [], r = .0121;
+  for (let j = 0; j <= 10; j++) {
+    const u = j / 10, phi = (u - .5) * 1.08;
+    const arch = Math.pow(Math.max(0, Math.sin(u * Math.PI)), .72);
+    const tilt = (u - .5) * (girl ? .06 : .03);
+    const theta = .34 - .28 * arch + tilt;
+    const cy = Math.cos(theta);
+    pts.push(new T.Vector3(r * Math.sin(phi) * cy, r * Math.sin(theta), -r * Math.cos(phi) * cy));
+  }
+  const geo = new T.TubeGeometry(new T.CatmullRomCurve3(pts), 12, girl ? .00085 : .00065, 5, false);
+  sharedGeos.push(geo);
+  lashGeos.set(key, geo);
+  return geo;
+}
+
+// Sculpted outer auricle ear shell (helix rim + curved lobe) instead of round cheek balls.
+const earGeos = new Map();
+function makeEarGeo(girl) {
+  const key = String(girl);
+  if (earGeos.has(key)) return earGeos.get(key);
+  const s = new T.Shape();
+  const k = girl ? .88 : 1.0;
+  s.moveTo(-.004 * k, .014 * k);
+  s.bezierCurveTo(.008 * k, .018 * k, .013 * k, .008 * k, .010 * k, -.004 * k);
+  s.bezierCurveTo(.009 * k, -.014 * k, .003 * k, -.019 * k, -.004 * k, -.015 * k);
+  s.bezierCurveTo(-.008 * k, -.010 * k, -.008 * k, .008 * k, -.004 * k, .014 * k);
+  const geo = new T.ExtrudeGeometry(s, { depth: .0045 * k, bevelEnabled: true, bevelThickness: .0025 * k, bevelSize: .002 * k, bevelSegments: 2 });
+  geo.center();
+  geo.rotateY(Math.PI / 2);
+  sharedGeos.push(geo);
+  earGeos.set(key, geo);
+  return geo;
 }
 
 // Hairline masks on the unit sphere: azimuth 0 faces forward, pi is the back of the head.
@@ -530,7 +764,7 @@ function hairCap(girl, style, hair, skin) {
   const key = [girl, style, spec.fade ? hair.getHex() + ':' + skin.getHex() : ''].join(':');
   if (hairCaps.has(key)) return hairCaps.get(key);
   const line = curveLine(spec.line);
-  const cols = 128, rows = 32, position = [], color = [], index = [];
+  const cols = 128, rows = 32, position = [], uv = [], color = [], index = [];
   const sample = (a, v) => {
     // A touch of irregularity keeps the hairline from looking drawn with a ruler.
     const edgeY = Math.min(.97, line(a) + .006 * Math.sin(a * 23 + .7) + .004 * Math.sin(a * 41));
@@ -542,9 +776,10 @@ function hairCap(girl, style, hair, skin) {
     const [lx, ly, lz] = spec.lift ? spec.lift(at) : [0, 0, 0];
     const lifted = smooth(.05, .35, v);
     position.push(px * grow + lx * lifted, py * grow + ly * lifted, pz * grow + lz * lifted);
+    uv.push((a + Math.PI) / (Math.PI * 2), v);
     if (spec.fade) {
       const f = spec.fade(at);
-      for (const c of ['r', 'g', 'b']) color.push((hair[c] + (skin[c] - hair[c]) * f) / Math.max(.001, hair[c]));
+      for (const c of ['r', 'g', 'b']) color.push((hair[c] + (skin[c] - hair[c]) * f) / Math.max(.002, hair[c]));
     }
   };
   for (let i = 0; i < rows; i++) {
@@ -560,6 +795,7 @@ function hairCap(girl, style, hair, skin) {
   }
   const geometry = new T.BufferGeometry();
   geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
   if (spec.fade) geometry.setAttribute('color', new T.Float32BufferAttribute(color, 3));
   geometry.setIndex(index);
   geometry.computeVertexNormals();
@@ -568,9 +804,72 @@ function hairCap(girl, style, hair, skin) {
   return geometry;
 }
 
+// Continuous contoured 3D parametric beard & mustache wrapping smoothly over the sculpted mandible (zero circles/balls).
+const beardGeos = new Map();
+function makeBeardGeo(kind, hair, skin) {
+  const key = [kind, hair.getHex(), skin.getHex()].join(':');
+  if (beardGeos.has(key)) return beardGeos.get(key);
+  const cols = 88, rows = 22;
+  const isStubble = kind === 'stubble', isStache = kind === 'mustache';
+  const position = [], uv = [], color = [], index = [];
+  const sampleAz = a => {
+    const aa = Math.abs(a);
+    if (isStache) {
+      const up = -.312 - .038 * ((aa / .44) ** 1.6);
+      const lo = -.390 - .022 * ((aa / .44) ** 1.4);
+      return [up, lo];
+    }
+    // Sideburn temple join (1.38) -> cheek curve -> mouth-corner sweep -> chin soul-patch dip -> submental jawline.
+    const cheek = aa < .22 ? -.545 + .030 * (1 - aa / .22)
+      : -.545 + .58 * Math.pow((aa - .22) / 1.18, 1.45);
+    const lowJaw = aa < .48 ? -.935 + .06 * (aa / .48)
+      : -.875 + .64 * Math.pow((aa - .48) / .92, 1.55);
+    return [cheek, lowJaw];
+  };
+  const aMax = isStache ? .44 : 1.38;
+  for (let i = 0; i <= rows; i++) {
+    const v = i / rows;
+    for (let j = 0; j <= cols; j++) {
+      const u = j / cols, a = -aMax + 2 * aMax * u;
+      const [yTop, yBot] = sampleAz(a);
+      const y = yTop + (yBot - yTop) * v;
+      const sy = Math.sqrt(Math.max(.02, 1 - y * y));
+      const x = sy * Math.sin(a), z = -sy * Math.cos(a);
+      const [px, py, pz] = skullPoint(false, x, y, z);
+      const edgeTop = smooth(0, .28, v), edgeBot = smooth(1, .80, v), edgeSide = smooth(aMax, aMax * .84, Math.abs(a));
+      const mask = edgeTop * edgeBot * edgeSide;
+      const chinLift = isStache ? 0 : .018 * Math.exp(-(((a / .42) ** 2))) * smooth(.15, .75, v);
+      const strand = isStubble ? 0 : Math.sin(a * 94 + Math.sin(v * 6) * .5) * .0035;
+      const thick = isStubble ? .007 : isStache ? .020 : (.028 + chinLift + strand);
+      const grow = 1.003 + thick * mask;
+      position.push(px * grow, py * grow, pz * grow);
+      uv.push(u, v);
+      const density = (isStubble ? .44 : .96) * mask;
+      for (const c of ['r', 'g', 'b']) {
+        const col = skin[c] + (hair[c] - skin[c]) * density;
+        color.push(col / Math.max(.002, hair[c]));
+      }
+    }
+  }
+  const stride = cols + 1;
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+    const a = i * stride + j, b = a + stride;
+    index.push(a, a + 1, b, a + 1, b + 1, b);
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+  geometry.setAttribute('color', new T.Float32BufferAttribute(color, 3));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  sharedGeos.push(geometry);
+  beardGeos.set(key, geometry);
+  return geometry;
+}
+
 function addFaceAndHair(spine, face, hair, profile, cycling, seated) {
-  // Realistic adult head-to-body ratio (~1:7.4) with sculpted brow, cheekbones, eyelids & facial hair
-  const headY = .622, headZ = -.012;
+  // Anatomical adult head-to-body ratio with recessed orbital eyeballs, contoured eyelids, sculpted ears & parametric hair/beard.
+  const headY = .618, headZ = -.012;
   const girl = profile.gender === 'girl';
   const head = new T.Group();
   head.position.set(0, headY, headZ);
@@ -583,140 +882,146 @@ function addFaceAndHair(spine, face, hair, profile, cycling, seated) {
   const at = (x, y, out = 0) => faceDepth(girl, Math.abs(x), y) - out;
 
   const tone = new T.Color(face.color.getHex());
-  const shade = skinMaterial(tone.clone().multiplyScalar(.84).getHex());
-  const cheek = skinMaterial(tone.clone().lerp(new T.Color(girl ? 0xc86b68 : 0xb06d58), girl ? .22 : .10).getHex());
-  const lip = skinMaterial(tone.clone().lerp(new T.Color(girl ? 0xa94a59 : 0x8f564b), girl ? .46 : .28).getHex());
-  const iris = cachedMaterial('iris2', () => material(0x2f1d12, .26, .06));
-  const pupil = cachedMaterial('pupil', () => material(0x090706, .18, .12));
-  const lash = cachedMaterial('lash', () => material(0x16110f, .6));
+  const shade = skinMaterial(tone.clone().multiplyScalar(.86).getHex());
+  const iris = cachedMaterial('iris2', () => new T.MeshPhysicalMaterial({ color: 0x3b2416, roughness: .22, metalness: .04, clearcoat: .8, clearcoatRoughness: .1 }));
+  const pupil = cachedMaterial('pupil', () => material(0x080707, .12, .12));
+  const lash = cachedMaterial('lash', () => material(0x16110f, .55));
   const sparkle = cachedMaterial('sparkle', () => new T.MeshBasicMaterial({ color: 0xffffff }));
-  const mouth = cachedMaterial('mouth2', () => material(0x522521, .6));
   const lids = [];
 
-  const eyeX = girl ? .032 : .034, eyeY = .008;
+  const eyeX = girl ? .0305 : .0325, eyeY = .010;
   for (const sign of [-1, 1]) {
-    const x = sign * eyeX, z = at(x, eyeY);
-    // Natural realistic almond proportions with upper crease fold and subtle cheek plane warmth
-    const white = part(eyeWhite, x, eyeY, z + .0042, girl ? .0156 : .0148, girl ? .0084 : .0076, .0054);
-    white.rotation.set(0, -sign * .36, sign * -.05);
-    part(iris, x, eyeY - .0004, z - .0026, .0068, .0068, .0030);
-    part(pupil, x, eyeY - .0004, z - .0048, .0034, .0034, .0018);
-    part(sparkle, x + sign * -.0022, eyeY + .0020, z - .0058, .0014, .0014, .001);
-    const upper = part(lash, x, eyeY + .0074, z - .0004, girl ? .0160 : .0148, girl ? .0026 : .0020, .0048);
-    upper.rotation.z = sign * -.05;
-    const crease = part(shade, x, eyeY + .0116, z + .0008, .0140, .0014, .0036);
-    crease.rotation.z = sign * -.05;
-    if (girl) {
-      const flick = part(lash, x + sign * .0145, eyeY + .0086, z + .0018, .0055, .0016, .0036);
-      flick.rotation.z = sign * .42;
-    }
-    part(shade, x, eyeY - .0092, z + .0028, .0115, .0012, .0036);
-    part(cheek, sign * .042, -.025, at(.042, -.025, -.001), .015, .010, .004);
-    const closed = part(face, x, eyeY, z + .0004, .0162, .0092, .0086);
+    const x = sign * eyeX, z = at(x, eyeY) + .0060;
+    // Recessed spherical eyeball resting inside the carved orbital socket.
+    part(eyeWhite, x, eyeY, z, .0110, .0110, .0110);
+    // Anterior cornea iris & pupil flush against the front sclera curve.
+    part(iris, x, eyeY - .0002, z - .0084, .0052, .0052, .0034);
+    part(pupil, x, eyeY - .0002, z - .0106, .0024, .0024, .0016);
+    part(sparkle, x + sign * -.0018, eyeY + .0016, z - .0116, .0009, .0009, .0008);
+    // Curved almond upper & lower eyelids tightly hugging the eyeball curvature (zero horizontal bars).
+    const lidMat = girl ? shade : face;
+    const upperLid = part(lidMat, x, eyeY, z, 1, 1, 1, makeEyelidGeo(true, girl));
+    const lowerLid = part(face, x, eyeY, z, 1, 1, 1, makeEyelidGeo(false, girl));
+    upperLid.rotation.y = lowerLid.rotation.y = -sign * .16;
+    const lashLine = part(lash, x, eyeY, z, 1, 1, 1, makeLashGeo(girl));
+    lashLine.rotation.y = -sign * .16;
+    const closed = part(face, x, eyeY, z, .0124, .0122, .0128);
     closed.visible = false;
     closed.userData.keep = true;
     lids.push(closed);
-    const browY = eyeY + (girl ? .021 : .019);
-    const brow = part(hair, x + sign * .002, browY - .029, at(x, browY, .0016), 1, 1, 1, girl ? browArcGirl : browArcBoy);
-    brow.rotation.set(0, -sign * .32, Math.PI / 2 - .5 + sign * -.08);
-    const earX = sign * (girl ? .083 : .088);
-    const ear = part(face, earX, -.008, .006, .0095, girl ? .024 : .027, .017);
-    ear.rotation.y = sign * .35;
-    part(shade, earX + sign * .002, -.008, .002, .0055, .015, .0095);
+    // Sculpted 3D eyebrow contoured along actual brow-ridge coordinates.
+    const brow = part(hair, 0, 0, 0, 1, 1, 1, makeBrowGeo(girl));
+    if (sign < 0) brow.scale.x = -1;
+    // Sculpted outer auricle ear shell.
+    const ear = part(face, sign * (girl ? .083 : .089), -.006, .007, 1, 1, 1, makeEarGeo(girl));
+    ear.rotation.set(-.08, sign * .32, sign * -.10);
+    if (sign < 0) ear.scale.x = -1;
   }
-  const noseZ = at(0, -.021);
-  const bridge = part(face, 0, -.008, at(0, -.008, .0038), .0052, .024, .0080);
-  bridge.rotation.x = -.32;
-  part(face, 0, -.0245, noseZ - .0026, girl ? .0062 : .0070, girl ? .0062 : .0068, .0068);
-  for (const sign of [-1, 1]) part(face, sign * (girl ? .0064 : .0074), -.0282, noseZ + .0022, .0038, .0034, .0050);
-  part(shade, 0, -.0320, noseZ - .0014, .0058, .0016, .0046);
-  const mouthY = girl ? -.053 : -.056, mz = at(0, mouthY);
-  part(lip, 0, mouthY + .0038, mz + .0010, girl ? .0136 : .0142, girl ? .0030 : .0024, .0042);
-  part(lip, 0, mouthY - .0030, mz + .0008, girl ? .0120 : .0122, girl ? .0042 : .0034, .0048);
-  for (const sign of [-1, 1]) {
-    const corner = part(mouth, sign * .0118, mouthY + .0014, mz + .0014, .0036, .0009, .0032);
-    corner.rotation.z = sign * .32;
-  }
-  part(mouth, 0, mouthY + .0007, mz + .0004, girl ? .0116 : .0122, .0009, .0038);
-  part(shade, 0, mouthY - .011, at(0, mouthY - .011, -.001), .010, .002, .004);
 
+  // Continuous sculpted parametric jawline beard & mustache (zero circular/ball patches).
   if (!girl && profile.beard && profile.beard !== 'none') {
-    const beardMat = profile.beard === 'stubble'
-      ? skinMaterial(tone.clone().lerp(hair.color, .45).getHex())
-      : hair;
     if (profile.beard === 'mustache' || profile.beard === 'beard' || profile.beard === 'stubble') {
-      const stacheY = mouthY + .0115;
-      for (const sign of [-1, 1]) {
-        const half = part(beardMat, sign * .0095, stacheY, at(.0095, stacheY, .0015), .0105, .0036, .0045);
-        half.rotation.z = -sign * .16;
-      }
+      part(hair, 0, 0, 0, 1, 1, 1, makeBeardGeo('mustache', hair.color, face.color));
     }
     if (profile.beard === 'beard' || profile.beard === 'stubble') {
-      const chinY = -.086;
-      part(beardMat, 0, chinY, at(0, chinY, .003), .030, .022, .016);
-      part(beardMat, 0, mouthY - .013, at(0, mouthY - .013, .002), .018, .011, .008);
-      for (const sign of [-1, 1]) {
-        const jaw = part(beardMat, sign * .044, -.058, at(.044, -.058, .0025), .024, .028, .030);
-        jaw.rotation.set(.18, -sign * .35, sign * -.28);
-        const sideburn = part(beardMat, sign * .076, -.026, at(.076, -.026, .001), .010, .026, .022);
-        sideburn.rotation.y = sign * .2;
-      }
+      part(hair, 0, 0, 0, 1, 1, 1, makeBeardGeo(profile.beard, hair.color, face.color));
     }
   }
 
   if (profile.eyewear === 'shades' || profile.eyewear === 'glasses') {
     const shadesOn = profile.eyewear === 'shades';
     const lensMat = shadesOn ? shadeLens : glass;
+    const eyeSpec = cachedMaterial('eyegeo:' + girl, () => {
+      const rim = new T.TorusGeometry(.0165, .0016, 8, 24);
+      rim.scale(1.18, .92, .75);
+      const makeArm = sign => {
+        const z = at(sign * eyeX, eyeY) - .0135;
+        const pts = [
+          new T.Vector3(sign * (eyeX + .0185), eyeY + .0035, z + .001),
+          new T.Vector3(sign * (girl ? .081 : .087), eyeY + .0045, -.025),
+          new T.Vector3(sign * (girl ? .084 : .090), -.002, .016)
+        ];
+        return new T.TubeGeometry(new T.CatmullRomCurve3(pts), 10, .0017, 6, false);
+      };
+      const leftArm = makeArm(-1), rightArm = makeArm(1);
+      sharedGeos.push(rim, leftArm, rightArm);
+      return { rim, leftArm, rightArm };
+    });
     for (const sign of [-1, 1]) {
-      const x = sign * eyeX, z = at(x, eyeY) - .012;
-      part(black, x, eyeY + .001, z, .0235, shadesOn ? .0175 : .0165, .0035, rod).rotation.x = Math.PI / 2;
-      part(lensMat, x, eyeY + .001, z - .0015, .0205, shadesOn ? .0150 : .0140, .0025, rod).rotation.x = Math.PI / 2;
-      bar(head, black, [sign * (eyeX + .022), eyeY + .004, z + .003], [sign * (girl ? .084 : .089), eyeY + .006, .004], .0032);
+      const x = sign * eyeX, z = at(x, eyeY) - .0135;
+      const rim = part(black, x, eyeY + .0005, z, 1, 1, 1, eyeSpec.rim);
+      rim.rotation.y = -sign * .14;
+      part(lensMat, x, eyeY + .0005, z + .0004, .0190, .0148, .0024, rod).rotation.set(Math.PI / 2, 0, sign * .14);
+      part(black, 0, 0, 0, 1, 1, 1, sign < 0 ? eyeSpec.leftArm : eyeSpec.rightArm);
     }
-    part(black, 0, eyeY + .006, at(0, eyeY + .006) - .012, .013, .0028, .0035, box);
+    part(black, 0, eyeY + .004, at(0, eyeY + .004) - .0135, .016, .0024, .0026, box);
   }
 
-  // Hair: a shell over the skull with a real hairline, plus volume for each style.
+  // Hair: smooth anatomical hair caps & cached sculpted 3D locks/ribbons/plaits (no bumpy spheres).
   const style = profile.hairStyle;
   const long = girl && (style === 'waves' || style === 'braids');
   if (!girl) {
     const cap = part(hair, 0, 0, 0, 1, 1, 1, hairCap(girl, style, hair.color, face.color));
     cap.castShadow = true;
   } else {
-    const shell = part(hair, 0, 0, 0, 1, 1, 1, hairShell(girl, .045, long ? LONG_LINE : SHORT_LINE));
+    const shell = part(hair, 0, 0, 0, 1, 1, 1, hairShell(girl, .046, long ? LONG_LINE : SHORT_LINE));
     shell.castShadow = true;
   }
-  const top = (x, y, z, sx, sy, sz, rx = 0, rz = 0) => {
-    const mesh = part(hair, x, y, z, sx, sy, sz);
-    mesh.rotation.set(rx, 0, rz);
-    return mesh;
+  if (girl) part(hair, 0, 0, 0, 1, 1, 1, hairShell(girl, .086, CROWN_LINE));
+  if (girl) part(hair, 0, 0, 0, 1, 1, 1, hairShell(girl, .072, SWEEP_LINE));
+  const strandRibbon = (key, pts, rTop, rBot = rTop * .45) => {
+    const geo = cachedMaterial('hrib:' + key, () => {
+      const curve = new T.CatmullRomCurve3(pts.map(([px, py, pz]) => new T.Vector3(px, py, pz)));
+      const g = new T.TubeGeometry(curve, 18, rTop, 8, false);
+      const pos = g.attributes.position, uv = g.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        const t = uv.getX(i), k = (rTop + (rBot - rTop) * t) / rTop;
+        const c = curve.getPointAt(t);
+        pos.setXYZ(i, c.x + (pos.getX(i) - c.x) * k, c.y + (pos.getY(i) - c.y) * k, c.z + (pos.getZ(i) - c.z) * (.7 * k));
+      }
+      g.computeVertexNormals();
+      sharedGeos.push(g);
+      return g;
+    });
+    part(hair, 0, 0, 0, 1, 1, 1, geo);
+    return geo;
   };
-  // Volume on top: a second layer over the crown, following the shape of the skull.
-  if (girl) part(hair, 0, 0, 0, 1, 1, 1, hairShell(girl, .085, CROWN_LINE));
-  if (girl) part(hair, 0, 0, 0, 1, 1, 1, hairShell(girl, .07, SWEEP_LINE));
   if (style === 'waves') {
     for (const sign of [-1, 1]) {
-      // Face-framing side sweeps and long locks over the shoulders.
-      top(sign * .084, -.070, -.010, .026, .120, .040, 0, sign * .08);
-      top(sign * .078, -.190, .004, .030, .060, .044, 0, sign * .15);
+      strandRibbon('w1:' + sign, [[sign * .068, .055, -.035], [sign * .092, -.025, -.022], [sign * .090, -.120, -.016], [sign * .078, -.215, -.026]], .024, .012);
+      strandRibbon('w2:' + sign, [[sign * .054, .042, .056], [sign * .068, -.060, .076], [sign * .062, -.175, .084], [sign * .048, -.255, .076]], .032, .016);
     }
-    top(0, -.090, .074, .094, .170, .046, -.08);
-    top(0, -.230, .086, .082, .060, .040, -.15);
+    strandRibbon('w0', [[0, .052, .082], [0, -.055, .106], [0, -.165, .104], [0, -.258, .092]], .048, .026);
   } else if (style === 'ponytail') {
-    top(0, .044, .108, .026, .022, .022);
-    const tail = top(0, -.040, .136, .042, .130, .040, .32);
-    top(0, -.160, .168, .030, .050, .030, .2);
+    const tie = part(fabric(profile.top), 0, .036, .102, .022, .022, .014, ring);
+    tie.rotation.x = .32;
+    const tailGeo = cachedMaterial('hpone', () => {
+      const g = lathe([[.001, 0], [.018, .01], [.038, -.035], [.046, -.10], [.038, -.18], [.018, -.23], [.001, -.245]], .82, 22);
+      sharedGeos.push(g);
+      return g;
+    });
+    const tail = part(hair, 0, .032, .108, 1, 1, 1, tailGeo);
+    tail.rotation.x = .26;
     tail.userData.tail = true;
-    part(fabric(profile.top), 0, .046, .101, .020, .020, .012);
   } else if (style === 'bun') {
-    top(0, .116, .066, .050, .046, .048);
-    part(fabric(profile.top), 0, .094, .060, .050, .012, .050, rod);
+    const bunGeo = cachedMaterial('hbun', () => {
+      const g = lathe([[.001, -.025], [.036, -.02], [.048, .005], [.042, .032], [.018, .044], [.001, .046]], .95, 24);
+      sharedGeos.push(g);
+      return g;
+    });
+    part(hair, 0, .094, .062, 1, 1, 1, bunGeo).rotation.x = -.32;
+    part(fabric(profile.top), 0, .088, .060, .044, .012, .044, ring).rotation.x = Math.PI / 2 - .32;
   } else if (style === 'braids') {
     for (const sign of [-1, 1]) {
-      for (let b = 0; b < 6; b++) {
-        top(sign * (.082 + b * .003), -.030 - b * .042, -.008 - b * .010, .022, .030, .022, 0, sign * .1);
+      for (const offset of [-1, 1]) {
+        const pts = [];
+        for (let b = 0; b <= 10; b++) {
+          const u = b / 10;
+          pts.push([sign * (.080 + u * .020) + Math.sin(u * Math.PI * 5) * .006 * offset, .005 - u * .275, .008 - u * .072 + Math.cos(u * Math.PI * 5) * .005 * offset]);
+        }
+        strandRibbon('br:' + sign + ':' + offset, pts, .011, .0065);
       }
-      part(fabric(profile.top), sign * .100, -.290, -.068, .016, .012, .016);
+      part(fabric(profile.top), sign * .099, -.255, -.060, .011, .007, .011, ring).rotation.x = Math.PI / 2;
     }
   }
 
@@ -742,10 +1047,13 @@ function classMaterial(source) {
   const physical = !!source.isMeshPhysicalMaterial;
   const rough = Math.round(source.roughness / .15) * .15, metal = Math.round(source.metalness / .2) * .2;
   const glow = source.emissiveIntensity > .03 && source.emissive.getHex() !== 0;
-  const key = [physical, rough.toFixed(2), metal.toFixed(1), physical && source.sheen > 0, glow].join(':');
+  const nMap = source.normalMap || null;
+  const nId = nMap ? (nMap.userData?.id || nMap.uuid) : 'none';
+  const key = [physical, rough.toFixed(2), metal.toFixed(1), physical && source.sheen > 0, glow, nId].join(':');
   if (!classMaterials.has(key)) {
     const options = { color: 0xffffff, vertexColors: true, roughness: rough, metalness: metal };
     if (glow) Object.assign(options, { emissive: 0xc8664a, emissiveIntensity: .06 });
+    if (nMap) Object.assign(options, { normalMap: nMap, normalScale: source.normalScale || new T.Vector2(1, 1) });
     classMaterials.set(key, physical
       ? new T.MeshPhysicalMaterial({ ...options, sheen: source.sheen, sheenRoughness: .6, sheenColor: new T.Color(0x9a9a9a) })
       : new T.MeshStandardMaterial(options));
@@ -915,31 +1223,107 @@ function rigAsset(asset) {
   return asset;
 }
 
-// A hand hanging from the wrist: palm, curled fingers and a thumb on the forward side.
+// Sculpted beveled palm + articulated 4-finger curl + contoured opposable thumb (zero spherical blobs).
+const palmGeos = new Map();
+function makePalmGeo(girl) {
+  const key = String(girl);
+  if (palmGeos.has(key)) return palmGeos.get(key);
+  const s = new T.Shape();
+  const k = girl ? .88 : 1.0;
+  s.moveTo(-.012 * k, 0);
+  s.lineTo(.012 * k, 0);
+  s.quadraticCurveTo(.019 * k, -.020 * k, .018 * k, -.044 * k);
+  s.lineTo(-.018 * k, -.044 * k);
+  s.quadraticCurveTo(-.019 * k, -.020 * k, -.012 * k, 0);
+  const geo = new T.ExtrudeGeometry(s, { depth: .009 * k, bevelEnabled: true, bevelThickness: .0045 * k, bevelSize: .0035 * k, bevelSegments: 2 });
+  geo.center();
+  geo.rotateY(Math.PI / 2);
+  sharedGeos.push(geo);
+  palmGeos.set(key, geo);
+  return geo;
+}
+const fingerGeo = lathe([[.001, 0], [.92, -.02], [1.0, -.25], [.88, -.65], [.65, -.95], [.001, -1.0]], .9, 12);
+sharedGeos.push(fingerGeo);
+
 function addHand(forearm, mat, girl, sign) {
+  const k = girl ? .88 : 1.0;
   const hand = new T.Group();
-  hand.position.set(0, -.232, 0);
-  hand.scale.setScalar(1.15);
-  block(hand, mat, 0, -.034, 0, girl ? .017 : .020, girl ? .036 : .041, girl ? .030 : .035, ball);
-  const fingers = block(hand, mat, 0, -.068, .002, girl ? .015 : .018, girl ? .026 : .030, girl ? .028 : .032, ball);
-  fingers.rotation.x = .18;
-  const thumb = block(hand, mat, sign * -.004, -.040, -.030, .010, .026, .011, ball);
-  thumb.rotation.x = -.45;
+  hand.position.set(0, -.212, 0);
+  // Sculpted beveled anatomical palm.
+  block(hand, mat, 0, -.024 * k, 0, 1, 1, 1, makePalmGeo(girl));
+  // Four individually separated tapered fingers along knuckle line (index -> pinky).
+  const fingers = [[-.014, .035, .0037], [-.0045, .039, .0039], [.005, .036, .0037], [.014, .029, .0032]];
+  for (const [fz, len, rad] of fingers) {
+    const prox = block(hand, mat, sign * -.001, -.043 * k, fz * k, rad * k, len * .58 * k, rad * 1.05 * k, fingerGeo);
+    prox.rotation.z = -sign * .16;
+    const dist = block(hand, mat, sign * -.0045, -.064 * k, fz * k, rad * .86 * k, len * .48 * k, rad * .92 * k, fingerGeo);
+    dist.rotation.z = -sign * .38;
+  }
+  // Opposable 2-segment thumb angled naturally forward.
+  const thumb1 = block(hand, mat, sign * -.003, -.018 * k, -.018 * k, .0052 * k, .025 * k, .0056 * k, fingerGeo);
+  thumb1.rotation.set(-.58, 0, -sign * .22);
+  const thumb2 = block(hand, mat, sign * -.006, -.036 * k, -.028 * k, .0044 * k, .020 * k, .0048 * k, fingerGeo);
+  thumb2.rotation.set(-.34, 0, -sign * .35);
   forearm.add(hand);
   return hand;
 }
 
-// Trainers: rounded upper, toe cap, contrasting midsole and outsole, and a lace panel.
+// Extruded multi-panel modern sneakers: sculpted rocker midsole, waffle outsole, contoured collar & toe cap.
+const shoeGeos = new Map();
+function getShoeGeos(girl) {
+  const key = String(girl);
+  if (shoeGeos.has(key)) return shoeGeos.get(key);
+  const k = girl ? .94 : 1.06, h = girl ? .98 : 1.06;
+  const upperShape = new T.Shape([
+    [-.132 * k, -.015 * h], [-.136 * k, .006 * h], [-.090 * k, .024 * h], [-.022 * k, .048 * h],
+    [.010 * k, .052 * h], [.026 * k, .036 * h], [.062 * k, .040 * h], [.082 * k, .054 * h],
+    [.092 * k, .016 * h], [.086 * k, -.015 * h]
+  ].map(([z, y]) => new T.Vector2(z, y)));
+  const upper = new T.ExtrudeGeometry(upperShape, {
+    depth: .064 * k, bevelEnabled: true, bevelThickness: .012 * k, bevelSize: .008 * k, bevelSegments: 3
+  });
+  upper.translate(0, 0, -.032 * k);
+  upper.rotateY(-Math.PI / 2);
+
+  const midShape = new T.Shape([
+    [-.142 * k, -.014 * h], [-.145 * k, .003 * h], [-.095 * k, .002 * h], [.088 * k, .004 * h],
+    [.096 * k, -.012 * h], [.082 * k, -.022 * h], [-.118 * k, -.022 * h]
+  ].map(([z, y]) => new T.Vector2(z, y)));
+  const midsole = new T.ExtrudeGeometry(midShape, {
+    depth: .070 * k, bevelEnabled: true, bevelThickness: .011 * k, bevelSize: .006 * k, bevelSegments: 2
+  });
+  midsole.translate(0, 0, -.035 * k);
+  midsole.rotateY(-Math.PI / 2);
+
+  const outShape = new T.Shape([
+    [-.136 * k, -.020 * h], [.084 * k, -.020 * h], [.080 * k, -.029 * h], [-.120 * k, -.029 * h]
+  ].map(([z, y]) => new T.Vector2(z, y)));
+  const outsole = new T.ExtrudeGeometry(outShape, {
+    depth: .068 * k, bevelEnabled: true, bevelThickness: .008 * k, bevelSize: .004 * k, bevelSegments: 1
+  });
+  outsole.translate(0, 0, -.034 * k);
+  outsole.rotateY(-Math.PI / 2);
+
+  const built = { upper, midsole, outsole, k, h };
+  sharedGeos.push(upper, midsole, outsole);
+  shoeGeos.set(key, built);
+  return built;
+}
+
 function addShoe(knee, mat, girl) {
-  const z = -.036, y = -.426, k = girl ? .94 : 1.1, h = girl ? 1 : 1.1;
-  block(knee, mat, 0, y + .008, z + .022, .058 * k, .050 * h, .094 * k, ball);
-  block(knee, mat, 0, y - .002, z - .064 * k, .054 * k, .040 * h, .064 * k, ball);
-  block(knee, soleMat, 0, y - .032, z - .014, .063 * k, .022 * h, .140 * k, ball);
-  block(knee, cachedMaterial('outsole', () => material(0x3a3633, .9)), 0, y - .044, z - .014, .061 * k, .010, .136 * k, ball);
-  block(knee, cachedMaterial('laces', () => material(0xf4f1ea, .7)), 0, y + .034, z - .030, .024 * k, .010, .054 * k, ball);
-  // A heel tab and a side stripe make the silhouette read as a trainer from a distance.
-  block(knee, soleMat, 0, y + .016, z + .086 * k, .030 * k, .030 * h, .012, ball);
-  for (const sign of [-1, 1]) block(knee, soleMat, sign * .052 * k, y - .004, z - .006, .006, .016 * h, .070 * k, ball);
+  const { upper, midsole, outsole, k, h } = getShoeGeos(girl);
+  const y = -.446, zOff = -.012;
+  block(knee, mat, 0, y + .018 * h, zOff, 1, 1, 1, upper);
+  block(knee, soleMat, 0, y + .004 * h, zOff, 1, 1, 1, midsole);
+  block(knee, cachedMaterial('outsole', () => material(0x282625, .92)), 0, y + .002 * h, zOff, 1, 1, 1, outsole);
+  // Crisp angled lace vamp slats + padded tongue + heel stabilizer tab.
+  const laceMat = cachedMaterial('laces', () => material(0xf4f1ea, .72));
+  for (let i = 0; i < 3; i++) {
+    const lz = zOff - .042 * k - i * .017 * k, ly = y + .041 * h - i * .0065 * h;
+    const strap = block(knee, laceMat, 0, ly, lz, .036 * k, .0035, .0065 * k, box);
+    strap.rotation.x = .38;
+  }
+  block(knee, soleMat, 0, y + .046 * h, zOff + .084 * k, .030 * k, .024 * h, .012, box);
 }
 
 // Skirt skinning: the waist stays on the hips, and further down the skirt follows the thighs more and
@@ -967,138 +1351,175 @@ function person(pose = 'walk', rawProfile = {}, lod = false) {
   const cycling = pose === 'cycle';
   const seated = pose === 'scooter' || pose === 'car';
   const base = cycling ? 1.10 : pose === 'scooter' ? .91 : pose === 'car' ? .58 : .90;
-  const top = fabric(profile.top, .84);
-  const bottom = fabric(profile.bottom, .9);
+  const outfit = profile.outfit;
+  const bottomStyle = profile.bottomStyle;
+  const top = fabric(profile.top, .84, clothNormal, .28);
+  const bottom = fabric(profile.bottom, .88, denimNormal, bottomStyle === 'jeans' || bottomStyle === 'cargos' ? .34 : .18);
   const shoeMat = clothing(profile.shoes, soleMat, .55);
   const face = skinMaterial(profile.skin);
   const hair = hairMaterial(profile.hairColor);
-  const innerTee = fabric(0xf4f0e8, .88);
-  const trim = fabric(new T.Color(profile.top).multiplyScalar(.62).getHex(), .9);
+  const innerTee = fabric(0xf4f0e8, .88, clothNormal, .24);
+  const trim = fabric(new T.Color(profile.top).multiplyScalar(.62).getHex(), .9, clothNormal, .28);
   const spine = new T.Group();
   spine.position.y = base;
   if (cycling) spine.rotation.x = -.31;
   model.add(spine);
 
-  const shoulderW = girl ? .146 : .184;
-  const hipW = girl ? .146 : .134;
-  const outfit = profile.outfit;
-  const bottomStyle = profile.bottomStyle;
+  const shoulderW = girl ? .132 : .160;
+  const hipW = girl ? .132 : .126;
   const skirt = girl && bottomStyle === 'skirt' && !cycling;
   const shorts = bottomStyle === 'shorts' && !cycling;
   const torso = girl ? torsoGirl : torsoBoy;
-  const chestFront = girl ? -.086 : -.094;
+  const pelvis = girl ? pelvisGirl : pelvisBoy;
 
-  // Pelvis, belt and skirt.
-  block(spine, bottom, 0, .022, .008, hipW, .128, girl ? .104 : .094, flare);
+  // Seamless anatomical pelvis matching waist cleanly without hip step/overhang.
+  block(spine, skirt || outfit === 'kurti' ? bottom : bottom, 0, 0, .004, 1, 1, 1, pelvis);
   let skirtMesh = null;
   if (skirt) {
-    skirtMesh = block(spine, bottom, 0, -.06, .008, .172, .25, .136, skirtShape);
-    // The open hem would show the inside of the far wall from low angles; a cap under the waist hides it.
-    block(spine, bottom, 0, .02, .008, .150, .006, .114, rod);
-    block(spine, bottom, 0, .068, .008, .136, .024, .100, rod);
+    skirtMesh = block(spine, bottom, 0, -.06, .006, .162, .25, .124, skirtShape);
+    block(spine, bottom, 0, .02, .006, .142, .006, .106, rod);
+    block(spine, bottom, 0, .068, .006, .128, .024, .094, rod);
   } else if (outfit === 'jacket' || outfit === 'hoodie') {
-    // Tees and kurtas are worn over the waistband, so only the shorter tops show the belt.
-    block(spine, black, 0, .074, .008, hipW * .96, .026, girl ? .102 : .094, rod);
-    block(spine, chrome, 0, .074, girl ? -.094 : -.088, .030, .020, .010);
+    block(spine, black, 0, .064, .002, hipW * .98, .024, girl ? .079 : .076, rod);
+    block(spine, chrome, 0, .064, torsoFront(girl, .064) - .004, .028, .020, .009, box);
   }
 
-  // One smooth torso shell carries every outfit; openings, ribbing, pockets and prints follow its surface.
+  // Smooth sculpted torso shell + crisp surface garment trims.
   const shell = block(spine, top, 0, 0, 0, 1, 1, 1, torso);
   shell.castShadow = true;
   const F = Math.PI;
   const patch = (mat, y0, y1, phi0, phi1, lift) => block(spine, mat, 0, 0, 0, 1, 1, 1, torsoPatch(girl, y0, y1, phi0, phi1, lift));
   const band = (mat, y0, y1, lift) => patch(mat, y0, y1, 0, Math.PI * 2, lift);
-  const shade = fabric(new T.Color(profile.top).multiplyScalar(.84).getHex(), .9);
+  const shade = fabric(new T.Color(profile.top).multiplyScalar(.84).getHex(), .9, clothNormal, .28);
   const neckY = girl ? .449 : .455;
-  const neckband = (mat, r, thick = .03) => {
+  const neckband = (mat, r, thick = .028) => {
     const collar = new T.Mesh(ring, mat);
     collar.scale.set(r, r * .86, thick);
     collar.rotation.x = Math.PI / 2;
-    collar.position.set(0, neckY, -.006);
+    collar.position.set(0, neckY, -.005);
     spine.add(collar);
     return collar;
   };
   if (outfit === 'jacket') {
-    // Varsity jacket worn open over a white tee: the opening widens towards the collar, edged with
-    // knit trim, a striped ribbed hem and collar, and a chenille letter on the chest.
     const open = [F - .20, F - .50], openR = [F + .20, F + .50];
     patch(innerTee, .075, .47, open, openR, .0025);
     patch(trim, .075, .47, [F - .27, F - .58], open, .0045);
     patch(trim, .075, .47, openR, [F + .27, F + .58], .0045);
-    band(trim, .060, .112, .009);
-    band(innerTee, .080, .089, .010);
+    band(trim, .060, .108, .008);
+    band(innerTee, .079, .087, .009);
     patch(innerTee, .300, .366, F + .62, F + .90, .005);
     patch(trim, .311, .355, F + .67, F + .85, .006);
-    neckband(trim, girl ? .056 : .068, .034);
+    neckband(trim, girl ? .054 : .064, .032);
   } else if (outfit === 'hoodie') {
-    // Hoodie: hood bunched behind the neck, kangaroo pocket, drawstrings and ribbed hem.
-    const hood = block(spine, top, 0, .438, .062, girl ? .108 : .124, .058, .070, ball);
-    hood.rotation.x = -.35;
-    block(spine, shade, 0, .462, .040, girl ? .072 : .084, .030, .040, ball);
-    neckband(top, girl ? .060 : .072, .05);
-    patch(shade, .105, .215, F - .62, F + .62, .007);
-    patch(top, .205, .222, F - .56, F + .56, .008);
-    band(shade, .058, .100, .008);
+    // Cached sculpted folded cowl hood draping continuously behind neck & upper shoulders + chest-hugging drawcords.
+    const hoodSpec = cachedMaterial('hhood:' + girl, () => {
+      const cowlPts = [
+        new T.Vector3(-(girl ? .068 : .080), .426, -.005),
+        new T.Vector3(-(girl ? .086 : .098), .424, .052),
+        new T.Vector3(0, .406, .098),
+        new T.Vector3(girl ? .086 : .098, .424, .052),
+        new T.Vector3(girl ? .068 : .080, .426, -.005)
+      ];
+      const cowl = new T.TubeGeometry(new T.CatmullRomCurve3(cowlPts), 20, girl ? .026 : .030, 10, false);
+      const cord = sign => {
+        const x = sign * .022;
+        const pts = [.426, .398, .368, .338, .312].map((y, idx) =>
+          new T.Vector3(x + sign * idx * .001, y, torsoFront(girl, y) - .0045));
+        return new T.TubeGeometry(new T.CatmullRomCurve3(pts), 8, .0026, 6, false);
+      };
+      const cL = cord(-1), cR = cord(1);
+      sharedGeos.push(cowl, cL, cR);
+      return { cowl, cL, cR };
+    });
+    block(spine, top, 0, 0, 0, 1, 1, 1, hoodSpec.cowl);
+    patch(shade, .33, .44, -.65, .65, .016);
+    neckband(top, girl ? .058 : .068, .042);
+    patch(shade, .105, .212, F - .60, F + .60, .006);
+    patch(top, .202, .218, F - .54, F + .54, .007);
+    band(shade, .058, .098, .007);
     for (const sign of [-1, 1]) {
-      const cord = block(spine, innerTee, sign * .022, .370, chestFront - .006, .0032, .080, .0032, rod);
-      cord.rotation.z = sign * .08;
-      block(spine, grey, sign * .025, .328, chestFront - .006, .005, .010, .005, rod);
+      block(spine, innerTee, 0, 0, 0, 1, 1, 1, sign < 0 ? hoodSpec.cL : hoodSpec.cR);
+      block(spine, chrome, sign * .026, .309, torsoFront(girl, .312) - .0045, .0045, .010, .0045, rod);
     }
   } else if (outfit === 'kurti') {
-    if (!skirt) block(spine, top, 0, -.075, .008, girl ? .176 : .168, .28, girl ? .132 : .124, flare);
-    // Placket with buttons, a mandarin collar and embroidered neckline.
+    if (!skirt) block(spine, top, 0, -.075, .006, girl ? .166 : .158, .28, girl ? .122 : .116, flare);
     patch(trim, .30, .445, F - .07, F + .07, .004);
-    for (const y of [.33, .37, .41]) block(spine, chrome, 0, y, torsoFront(girl, y) - .005, .0045, .0045, .003, ball);
-    block(spine, trim, 0, neckY + .008, -.006, girl ? .054 : .064, .030, girl ? .052 : .060, rod);
+    for (const y of [.33, .37, .41]) block(spine, chrome, 0, y, torsoFront(girl, y) - .004, .0045, .0045, .003, ball);
+    block(spine, trim, 0, neckY + .008, -.005, girl ? .054 : .062, .028, girl ? .052 : .058, rod);
     band(trim, .070, .084, .005);
     if (girl) {
-      // Contrasting dupatta draped over the left shoulder.
-      const scarf = fabric(profile.shoes === 0xf2efe8 ? 0xf3d48c : profile.shoes, .9);
-      // It lies over the left shoulder and falls diagonally across the front and down the back.
+      const scarf = fabric(profile.shoes === 0xf2efe8 ? 0xf3d48c : profile.shoes, .9, clothNormal, .24);
       const T2 = Math.PI * 2;
       patch(scarf, .085, .462, [F + .06, F + .50], [F + .62, F + 1.06], .008);
       patch(scarf, .07, .462, [T2 - .95, T2 - .55], [T2 - 1.10, T2 - .62], .008);
       patch(trim, .085, .095, F + .06, F + .50, .0085);
     }
   } else {
-    // Tee: ribbed crew neck, a chest print and a hem worn just over the waistband.
-    neckband(trim, girl ? .056 : .066, .026);
+    neckband(trim, girl ? .054 : .064, .024);
     const light = new T.Color(profile.top).getHSL({}).l > .55;
-    const print = fabric(light ? 0x2c3440 : 0xf1ece2, .9);
+    const print = fabric(light ? 0x2c3440 : 0xf1ece2, .9, clothNormal, .2);
     patch(print, .285, .345, F - .28, F + .28, .003);
     patch(trim, .303, .327, F - .17, F + .17, .0045);
-    band(top, .050, .100, .012);
-    band(trim, .050, .056, .0125);
+    band(top, .050, .098, .010);
+    band(trim, .050, .056, .0105);
   }
 
-  // Neck: natural athletic taper & IITJ Student ID Lanyard on casual outfits
-  block(spine, face, 0, .490, -.010, girl ? .038 : .049, .122, girl ? .041 : .050, flare);
+  // Sculpted tapered neck & curved chest-draped IITJ Student ID lanyard (zero protruding straight strips).
+  block(spine, face, 0, .492, -.010, girl ? .037 : .047, .122, girl ? .040 : .049, flare);
   if (outfit !== 'kurti' && !cycling && !seated) {
-    const lanyard = fabric(0x164e63, .65);
-    const idCard = clothing(0xfaf8f2, soleMat, .35);
-    const idAccent = fabric(0xe8a336, .5);
-    for (const sign of [-1, 1]) {
-      const strap = block(spine, lanyard, sign * .036, .395, chestFront + .006, .008, .125, .005);
-      strap.rotation.z = sign * .26;
-    }
-    block(spine, idCard, 0, .270, torsoFront(girl, .270) - .007, .034, .048, .005);
-    block(spine, idAccent, 0, .288, torsoFront(girl, .288) - .009, .032, .010, .004);
+    const lanyardMat = fabric(0x164e63, .62, clothNormal, .2);
+    const idCardMat = clothing(0xfaf8f2, soleMat, .35);
+    const idAccentMat = fabric(0xe8a336, .48);
+    const lanGeo = cachedMaterial('lan:' + girl, () => {
+      const lPts = [
+        new T.Vector3(girl ? .042 : .050, .448, .022),
+        new T.Vector3(girl ? .038 : .044, .426, torsoFront(girl, .426) - .003),
+        new T.Vector3(.018, .358, torsoFront(girl, .358) - .005),
+        new T.Vector3(0, .295, torsoFront(girl, .295) - .005),
+        new T.Vector3(-.018, .358, torsoFront(girl, .358) - .005),
+        new T.Vector3(-(girl ? .038 : .044), .426, torsoFront(girl, .426) - .003),
+        new T.Vector3(-(girl ? .042 : .050), .448, .022)
+      ];
+      const g = new T.TubeGeometry(new T.CatmullRomCurve3(lPts), 20, .0038, 6, false);
+      sharedGeos.push(g);
+      return g;
+    });
+    block(spine, lanyardMat, 0, 0, 0, 1, 1, 1, lanGeo);
+    const cardZ = torsoFront(girl, .266) - .0055;
+    const slope = Math.atan2(torsoFront(girl, .288) - torsoFront(girl, .244), .044);
+    const badge = new T.Group();
+    badge.position.set(0, .266, cardZ);
+    badge.rotation.x = slope;
+    block(badge, chrome, 0, .026, 0, .009, .009, .006, box);
+    block(badge, idCardMat, 0, 0, 0, .032, .044, .0035, box);
+    block(badge, idAccentMat, 0, .014, -.0022, .030, .009, .0015, box);
+    spine.add(badge);
   }
 
   const lids = addFaceAndHair(spine, face, hair, profile, cycling, seated);
 
   if (profile.backpack !== false && pose !== 'car') {
-    const bag = fabric(profile.backpack, .8);
-    const strapMat = fabric(new T.Color(profile.backpack).lerp(new T.Color(0x8a8f96), .35).getHex(), .85);
-    block(spine, bag, 0, .262, .118, girl ? .150 : .176, .220, .072, ball);
-    block(spine, bag, 0, .200, .168, girl ? .100 : .118, .090, .034, ball);
-    block(spine, grey, 0, .320, .150, .110, .012, .010);
-    // Straps lie on the body: down the chest, over the shoulder and into the top of the bag.
+    const bag = fabric(profile.backpack, .78, denimNormal, .28);
+    const strapMat = fabric(new T.Color(profile.backpack).lerp(new T.Color(0x8a8f96), .35).getHex(), .85, clothNormal, .24);
+    const kw = girl ? .072 : .084, kh = girl ? .115 : .128;
+    const packGeo = cachedMaterial('pack:' + girl, () => {
+      const packShape = new T.Shape([
+        [-kw * .82, kh], [kw * .82, kh], [kw, .02], [kw * .96, -kh], [-kw * .96, -kh], [-kw, .02]
+      ].map(([x, y]) => new T.Vector2(x, y)));
+      const g = new T.ExtrudeGeometry(packShape, { depth: .048, bevelEnabled: true, bevelThickness: .018, bevelSize: .014, bevelSegments: 3 });
+      g.center();
+      sharedGeos.push(g);
+      return g;
+    });
+    block(spine, bag, 0, .258, .122, 1, 1, 1, packGeo);
+    block(spine, shade, 0, .200, .160, kw * 1.45, .086, .024, box);
+    block(spine, grey, 0, .238, .172, kw * 1.15, .008, .008, box);
+    block(spine, black, 0, .385, .112, .046, .024, .012, ring);
     for (const sign of [-1, 1]) {
-      const front = F + sign * (girl ? .40 : .38), back = sign * .52;
-      patch(strapMat, .17, .47, [front - .055, front - .07], [front + .055, front + .07], .010);
-      patch(strapMat, .32, .47, back - .07, back + .07, .010);
-      block(spine, grey, -sign * (girl ? .052 : .060), .225, chestFront + .004, .014, .012, .008);
+      const front = F + sign * (girl ? .38 : .36), back = sign * .50;
+      patch(strapMat, .17, .47, [front - .052, front - .066], [front + .052, front + .066], .009);
+      patch(strapMat, .32, .47, back - .066, back + .066, .009);
+      block(spine, grey, -sign * (girl ? .048 : .055), .225, torsoFront(girl, .225) - .004, .013, .011, .007, box);
     }
   }
 
@@ -1106,48 +1527,101 @@ function person(pose = 'walk', rawProfile = {}, lod = false) {
   const sleeve = !girl && outfit === 'jacket' ? innerTee : top;
   const legs = [], arms = [];
   for (const sign of [-1, 1]) {
-    const legX = sign * (girl ? .074 : .090);
-    const thighMat = skirt ? face : bottom;
-    const calfMat = skirt || shorts ? face : bottom;
-    const thighR = girl ? .072 : bottomStyle === 'cargos' ? .088 : .082;
-    const calfR = girl ? .052 : bottomStyle === 'cargos' ? .068 : .062;
-    const leg = limbSegment(model, thighMat, legX, base + .02, .01, .44, thighR, skirt ? muscle : taper);
+    const legX = sign * (girl ? .070 : .084);
+    const thighMat = skirt || shorts ? face : bottom;
+    const thighR = girl ? .070 : bottomStyle === 'cargos' ? .083 : .076;
+    const calfR = girl ? .050 : bottomStyle === 'cargos' ? .064 : .058;
+    const leg = new T.Group();
+    leg.position.set(legX, base + .018, .006);
+    model.add(leg);
+    const knee = new T.Group();
+    knee.position.set(0, -.42, 0);
+    leg.add(knee);
+
+    // Seamless anatomical continuous thigh-to-knee-to-ankle geometry (zero hard cylindrical/ball knee breaks).
+    const palazzo = bottomStyle === 'palazzo' && !cycling;
+    const ankleR = palazzo ? calfR * 1.42 : calfR * .74;
+    const legRings = [
+      [.048, thighR * .94, thighR * 1.04, -sign * .010, 0, .92],
+      [-.035, thighR * 1.02, thighR * 1.08, 0, 0, .96],
+      [-.180, thighR * .94, thighR * 1.00, 0, -.002, .99],
+      [-.320, thighR * .80, thighR * .86, 0, -.003, .97],
+      [-.415, calfR * .98, calfR * 1.02, 0, -.003, .91],
+      [-.540, palazzo ? calfR * 1.24 : calfR * 1.04, palazzo ? calfR * 1.28 : calfR * 1.08, 0, .006, .98],
+      [-.695, palazzo ? calfR * 1.36 : calfR * .84, palazzo ? calfR * 1.40 : calfR * .88, 0, .003, .97],
+      [-.822, ankleR, ankleR * 1.04, 0, 0, .93]
+    ];
+    const legMesh = block(leg, thighMat, 0, 0, 0, 1, 1, 1, loftLimb(legRings, 22, leg, knee, -.42, .052));
+    legMesh.castShadow = true;
+    legMesh.userData.weights = limbWeights(leg, knee, -.42, .052);
+
     if (skirt) {
-      // Skirt cloth over the hip joint and the top of the thigh, down to the hem: wherever a striding
-      // thigh presses out past the skirt it shows the skirt draped over it, never bare skin.
-      block(leg, bottom, 0, 0, 0, thighR * 1.1, thighR * 1.02, thighR * 1.1, ball);
-      block(leg, bottom, 0, -.1, 0, thighR * 1.07, .2, thighR * 1.07, rod);
+      const skirtThigh = [
+        [.035, thighR * 1.12, thighR * 1.14, 0, 0, .96],
+        [-.100, thighR * 1.09, thighR * 1.11, 0, 0, .98],
+        [-.210, thighR * 1.04, thighR * 1.06, 0, 0, .94]
+      ];
+      block(leg, bottom, 0, 0, 0, 1, 1, 1, loftLimb(skirtThigh, 18, leg, knee, -.42, .04, false));
     }
     if (shorts) {
-      block(leg, bottom, 0, -.13, 0, thighR * 1.1, .26, thighR * 1.1, taper);
-      block(leg, shade, 0, -.255, 0, thighR * .92, .012, thighR * .92, rod);
+      const shortRings = [
+        [.046, thighR * 1.05, thighR * 1.12, -sign * .008, 0, .93],
+        [-.060, thighR * 1.08, thighR * 1.14, 0, 0, .99],
+        [-.235, thighR * .98, thighR * 1.02, 0, 0, .97],
+        [-.252, thighR * .95, thighR * .98, 0, 0, .86]
+      ];
+      block(leg, bottom, 0, 0, 0, 1, 1, 1, loftLimb(shortRings, 20, leg, knee, -.42, .04, false));
     }
-    if (bottomStyle === 'cargos' && !cycling) block(leg, bottom, sign * thighR * .92, -.24, 0, .022, .085, .055, ball);
-    const trousers = !skirt && !shorts;
-    const knee = limbSegment(leg, calfMat, 0, -.42, 0, .42, trousers ? calfR * 1.02 : calfR, trousers ? trouser : muscle);
-    if (bottomStyle === 'palazzo' && !cycling) block(knee, bottom, 0, -.22, 0, calfR * 1.7, .42, calfR * 1.7, flare);
+    if (bottomStyle === 'cargos' && !cycling) {
+      block(leg, bottom, sign * thighR * .90, -.235, 0, .016, .082, .058, box);
+      block(leg, shade, sign * thighR * .92, -.198, 0, .018, .022, .060, box);
+    }
     addShoe(knee, shoeMat, girl);
     legs.push({ leg, knee });
     if (skirtMesh && sign > 0) skirtMesh.userData.weights = skirtWeights(spine, legs[0].leg, leg);
 
+    // Seamless anatomical continuous arm-to-elbow-to-wrist geometry (tucked smoothly into shoulder socket).
     const armX = sign * shoulderW;
-    const armR = girl ? .040 : .052;
-    const foreR = girl ? .032 : .041;
+    const armR = girl ? .037 : .047;
+    const foreR = girl ? .029 : .036;
     const sleeveMat = longSleeve ? sleeve : face;
-    const arm = limbSegment(spine, sleeveMat, armX, .392, 0, .25, longSleeve ? armR * 1.04 : armR, longSleeve ? sleeveShape : muscle);
-    const forearm = limbSegment(arm, sleeveMat, 0, -.24, 0, .22, longSleeve ? foreR * 1.06 : foreR, longSleeve ? sleeveShape : muscle);
+    const arm = new T.Group();
+    arm.position.set(armX, .392, 0);
+    spine.add(arm);
+    const forearm = new T.Group();
+    forearm.position.set(0, -.24, 0);
+    arm.add(forearm);
+
+    const aTop = longSleeve ? armR * 1.04 : armR;
+    const fTop = longSleeve ? foreR * 1.05 : foreR;
+    const armRings = [
+      [.026, aTop * .72, aTop * .84, -sign * .020, 0, .90],
+      [-.012, aTop * 1.02, aTop * 1.08, -sign * .004, 0, .97],
+      [-.110, aTop * .94, aTop * .98, 0, 0, .99],
+      [-.235, fTop * .96, fTop * 1.00, 0, .001, .91],
+      [-.325, fTop * .98, fTop * 1.02, 0, -.001, .98],
+      [-.445, longSleeve ? fTop * .80 : fTop * .74, longSleeve ? fTop * .80 : fTop * .74, 0, 0, .94]
+    ];
+    const armMesh = block(arm, sleeveMat, 0, 0, 0, 1, 1, 1, loftLimb(armRings, 20, arm, forearm, -.24, .042));
+    armMesh.castShadow = true;
+    armMesh.userData.weights = limbWeights(arm, forearm, -.24, .042);
+
     if (longSleeve) {
       const cuff = outfit === 'jacket' ? trim : outfit === 'hoodie' ? shade : trim;
-      block(forearm, cuff, 0, -.200, 0, foreR * .98, .036, foreR * .98, rod);
-      if (outfit === 'jacket') block(forearm, girl ? innerTee : top, 0, -.196, 0, foreR * 1.0, .007, foreR * 1.0, rod);
+      block(forearm, cuff, 0, -.198, 0, fTop * .86, .030, fTop * .86, rod);
+      if (outfit === 'jacket') block(forearm, girl ? innerTee : top, 0, -.194, 0, fTop * .88, .007, fTop * .88, rod);
     } else {
-      // Short sleeve over the shoulder and upper half of the arm, with a turned hem.
-      block(arm, top, 0, .004, 0, armR * 1.16, armR * 1.08, armR * 1.16, ball);
-      block(arm, top, 0, -.060, 0, armR * 1.2, .12, armR * 1.2, flare);
-      block(arm, trim, 0, -.118, 0, armR * 1.235, .012, armR * 1.235, rod);
+      const shortCap = [
+        [.028, armR * .84, armR * .94, -sign * .018, 0, .91],
+        [-.015, armR * 1.12, armR * 1.18, -sign * .003, 0, .98],
+        [-.112, armR * 1.10, armR * 1.14, 0, 0, .98],
+        [-.122, armR * 1.06, armR * 1.10, 0, 0, .86]
+      ];
+      block(arm, top, 0, 0, 0, 1, 1, 1, loftLimb(shortCap, 18, arm, forearm, -.24, .04, false));
+      block(arm, trim, 0, -.119, 0, armR * 1.10, .010, armR * 1.14, rod);
     }
     addHand(forearm, face, girl, sign);
-    if (sign < 0) block(forearm, chrome, 0, -.188, 0, foreR * 1.12, .013, foreR * 1.12, rod);
+    if (sign < 0) block(forearm, chrome, 0, -.188, 0, foreR * .92, .012, foreR * .92, rod);
     forearm.rotation.x = cycling || seated ? .28 : .16;
     arm.userData.forearm = forearm;
     arms.push(arm);
@@ -1195,6 +1669,18 @@ function person(pose = 'walk', rawProfile = {}, lod = false) {
     phone.visible = false;
     forearm.add(phone);
     props.selfie = phone;
+
+    const rArm = arms[1].userData.forearm;
+    const ringBox = new T.Group();
+    block(ringBox, material(0x5b1224, .55), 0, 0, 0, .038, .018, .038);
+    block(ringBox, material(0x450b19, .55), 0, .017, .016, .038, .022, .008).rotation.x = -.45;
+    block(ringBox, material(0xf6d365, .25, .85), 0, .011, 0, .014, .014, .006, ring);
+    block(ringBox, new T.MeshBasicMaterial({ color: 0xeaf9ff }), 0, .019, 0, .007, .007, .007, ball);
+    ringBox.position.set(0, -.242, -.026);
+    ringBox.rotation.x = .28;
+    ringBox.visible = false;
+    rArm.add(ringBox);
+    props.propose = ringBox;
   }
   rig(model, true, lod);
   return { node: model, spine, legs, arms, base, props, lids, blinkSeed: Math.random() * 9 };
@@ -1253,25 +1739,30 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
   }
   if (gesture === 'wave') {
     const waveArm = actor.arms[1];
-    waveArm.rotation.set(.35, 0, 2.35 + Math.sin(beat * 7.2) * .35);
-    waveArm.userData.forearm.rotation.x = .32;
+    actor.spine.rotation.z = -.045;
+    waveArm.rotation.set(.28, -.14, 2.18 + Math.sin(beat * 6.4) * .08);
+    waveArm.userData.forearm.rotation.x = 1.05 + Math.sin(beat * 7.6) * .36;
   }
   if (gesture === 'highfive') {
+    const p = Math.min(1, beat * 1.9);
+    const swing = Math.sin(p * Math.PI);
     const hiArm = actor.arms[1];
-    hiArm.rotation.set(1.52 + Math.sin(beat * 6) * .18, 0, .18);
-    hiArm.userData.forearm.rotation.x = 1.05;
-    actor.spine.rotation.x = -.07;
+    actor.spine.rotation.set(-.07 * swing, .14 * swing, -.05 * swing);
+    hiArm.rotation.set(1.08 + swing * 1.12, .14, .18);
+    hiArm.userData.forearm.rotation.x = 1.32 - swing * 1.02;
+    actor.legs[0].leg.rotation.x = .14 * swing;
+    actor.legs[1].leg.rotation.x = -.12 * swing;
   }
   if (gesture === 'dance') {
-    const bounce = Math.abs(Math.sin(beat * 5.2));
-    actor.node.position.y = bounce * .07;
-    actor.spine.rotation.set(Math.sin(beat * 5.2) * .08, Math.sin(beat * 2.6) * .25, Math.cos(beat * 5.2) * .10);
+    const groove = Math.sin(beat * 5.0), groove2 = Math.cos(beat * 2.5);
+    actor.node.position.y = Math.abs(groove) * .055;
+    actor.spine.rotation.set(-.04 + Math.abs(groove) * .06, groove2 * .24, groove * .09);
     for (const [i, { leg, knee }] of actor.legs.entries()) {
-      const step = Math.sin(beat * 5.2 + i * Math.PI) * .24;
-      leg.rotation.set(step, 0, (i ? 1 : -1) * .06);
-      knee.rotation.x = -.24 - Math.max(0, step);
-      actor.arms[i].rotation.set(.85 + Math.cos(beat * 5.2 + i * Math.PI) * .48, 0, (i ? 1 : -1) * .36);
-      actor.arms[i].userData.forearm.rotation.x = 1.02;
+      const k = Math.max(0, Math.sin(beat * 5.0 + i * Math.PI));
+      leg.rotation.set(k * .28, 0, (i ? 1 : -1) * (.07 + groove * .04));
+      knee.rotation.x = -.12 - k * .42;
+      actor.arms[i].rotation.set(.92 + Math.sin(beat * 5.0 + i * Math.PI) * .38, (i ? 1 : -1) * .22, (i ? 1 : -1) * .26);
+      actor.arms[i].userData.forearm.rotation.x = 1.25 + groove * .18;
     }
   }
   if (gesture === 'cheer') {
@@ -1282,12 +1773,8 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     }
   }
   if (gesture === 'namaste') {
-    // Palms pressed together just in front of the sternum, fingers up, elbows relaxed at the sides;
-    // a slow, gentle bow of the head and shoulders, then hold. The upper-arm twist (y) turns each
-    // forearm inward so the hands meet on the centre line instead of sinking into the chest.
     const bow = Math.sin(Math.min(1, beat / 1.6) * Math.PI);
-    actor.spine.rotation.x = -.02 - bow * .16;
-    actor.spine.rotation.z = 0;
+    actor.spine.rotation.set(-.02 - bow * .16, 0, 0);
     for (const [i, arm] of actor.arms.entries()) {
       arm.rotation.set(.2, (i ? 1 : -1) * .68, (i ? -1 : 1) * .09);
       arm.userData.forearm.rotation.x = 2.08;
@@ -1302,22 +1789,25 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     }
   }
   if (gesture === 'fistbump') {
-    const punch = Math.pow(Math.max(0, Math.sin(Math.min(beat, 1.2) * Math.PI / 1.2)), .7);
+    const punch = Math.pow(Math.max(0, Math.sin(Math.min(beat, 1.3) * Math.PI / 1.3)), .75);
     const bumpArm = actor.arms[1];
-    actor.spine.rotation.x = -.05 - punch * .06;
-    bumpArm.rotation.set(.9 + punch * .55, 0, -.06);
-    bumpArm.userData.forearm.rotation.x = .9 - punch * .72;
+    actor.spine.rotation.set(-.06 * punch, .18 * punch, 0);
+    actor.legs[0].leg.rotation.x = .16 * punch;
+    actor.legs[1].leg.rotation.x = -.14 * punch;
+    bumpArm.rotation.set(.92 + punch * .52, .18 * punch, 0);
+    bumpArm.userData.forearm.rotation.x = 1.18 - punch * .96;
   }
   if (gesture === 'selfie') {
     const phoneArm = actor.arms[0];
     const peace = actor.arms[1];
-    actor.spine.rotation.z = .07;
-    actor.spine.rotation.y = .1;
-    actor.node.position.y = Math.abs(Math.sin(beat * 2.2)) * .015;
-    phoneArm.rotation.set(2.05, 0, -.42);
+    actor.spine.rotation.set(-.04, .12, .06);
+    actor.node.position.y = Math.abs(Math.sin(beat * 2.2)) * .014;
+    actor.legs[1].leg.rotation.set(.14, 0, .07);
+    actor.legs[1].knee.rotation.x = -.28;
+    phoneArm.rotation.set(1.86, -.14, -.26);
     phoneArm.userData.forearm.rotation.x = .38;
-    peace.rotation.set(.34, 0, .58 + Math.sin(beat * 3) * .03);
-    peace.userData.forearm.rotation.x = 2.05;
+    peace.rotation.set(.42, .22, .34 + Math.sin(beat * 3) * .04);
+    peace.userData.forearm.rotation.x = 1.88;
   }
   if (gesture === 'laugh') {
     const shake = Math.sin(beat * 17) * .5 + .5;
@@ -1330,56 +1820,65 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
   }
   if (gesture === 'pair') hand.rotation.z = side * .19;
   if (gesture === 'hug') {
-    actor.spine.rotation.x = -.11;
-    actor.spine.rotation.z = side * .05;
-    for (const [i, arm] of actor.arms.entries()) {
-      arm.rotation.set(1.24, 0, (i ? -1 : 1) * .30);
-      arm.userData.forearm.rotation.x = .98;
-    }
+    const squeeze = Math.min(1, beat * 2.2), pulse = Math.sin(beat * 2.8) * .03;
+    const s = side >= 0 ? 1 : -1;
+    actor.spine.rotation.set((-.14 - pulse) * squeeze, .14 * s * squeeze, .13 * s * squeeze);
+    actor.arms[0].rotation.set(1.38 * squeeze, -.44 * squeeze, -.12);
+    actor.arms[0].userData.forearm.rotation.x = .94;
+    actor.arms[1].rotation.set(1.56 * squeeze, .48 * squeeze, .16);
+    actor.arms[1].userData.forearm.rotation.x = .98;
+    actor.legs[0].leg.rotation.set(-.06, 0, -.04);
+    actor.legs[1].leg.rotation.set(.08, 0, .04);
   }
   if (gesture === 'kiss') {
-    const lean = Math.min(1, beat * 1.4);
-    actor.spine.rotation.set(-.18 * lean, .05 * side, .12 * lean * side);
-    actor.arms[0].rotation.set(1.12, 0, -.26);
-    actor.arms[0].userData.forearm.rotation.x = 1.05;
-    actor.arms[1].rotation.set(.95, 0, .28);
-    actor.arms[1].userData.forearm.rotation.x = 1.15;
+    const lean = Math.min(1, beat * 1.5), s = side >= 0 ? 1 : -1;
+    if (actor.lids && beat > .25) for (const lid of actor.lids) lid.visible = true;
+    actor.spine.rotation.set(-.22 * lean, .14 * lean * s, .15 * lean * s);
+    actor.arms[0].rotation.set(1.18 * lean, -.38 * lean, -.08);
+    actor.arms[0].userData.forearm.rotation.x = 1.06;
+    actor.arms[1].rotation.set(1.62 * lean, .42 * lean, .12);
+    actor.arms[1].userData.forearm.rotation.x = 1.48;
   }
   if (gesture === 'propose') {
-    actor.spine.position.y -= .32;
-    actor.spine.rotation.x = -.08;
-    actor.legs[0].leg.position.y = actor.base - .30;
-    actor.legs[0].leg.rotation.x = 1.38;
-    actor.legs[0].knee.rotation.x = -1.45;
-    actor.legs[1].leg.position.y = actor.base - .30;
-    actor.legs[1].leg.rotation.x = -.18;
-    actor.legs[1].knee.rotation.x = -1.45;
-    actor.arms[1].rotation.set(1.25, 0, -.08);
+    actor.spine.position.y = actor.base - .36;
+    actor.spine.rotation.set(.07, -.08, 0);
+    actor.legs[0].leg.position.y = actor.base - .34;
+    actor.legs[0].leg.rotation.set(1.50, 0, -.04);
+    actor.legs[0].knee.rotation.set(-1.50, 0, 0);
+    actor.legs[1].leg.position.y = actor.base - .34;
+    actor.legs[1].leg.rotation.set(-.12, 0, .06);
+    actor.legs[1].knee.rotation.set(-1.46, 0, 0);
+    actor.arms[1].rotation.set(1.42, .18, .05);
     actor.arms[1].userData.forearm.rotation.x = .32;
-    actor.arms[0].rotation.set(.25, 0, -.12);
-    actor.arms[0].userData.forearm.rotation.x = .45;
+    actor.arms[0].rotation.set(.58, -.10, -.12);
+    actor.arms[0].userData.forearm.rotation.x = .42;
     return;
   }
   if (gesture === 'punch') {
-    const snap = Math.sin(Math.min(1, beat * 4.2) * Math.PI);
-    actor.spine.rotation.set(-.14 * snap, .42 * snap, -.06 * snap);
-    actor.arms[0].rotation.set(1.25, 0, -.18);
-    actor.arms[0].userData.forearm.rotation.x = 1.55;
-    actor.arms[1].rotation.set(1.55 + .22 * snap, 0, .06);
-    actor.arms[1].userData.forearm.rotation.x = 1.15 - 1.05 * snap;
-    actor.legs[0].leg.rotation.x = .32;
-    actor.legs[1].leg.rotation.x = -.32;
+    const snap = Math.sin(Math.min(1, beat * 4.4) * Math.PI);
+    actor.spine.rotation.set(-.12 * snap, -.22 + .72 * snap, -.04 * snap);
+    actor.arms[0].rotation.set(1.38, -.32, -.10);
+    actor.arms[0].userData.forearm.rotation.x = 1.72;
+    actor.arms[1].rotation.set(1.48 + .18 * snap, .22 * snap, .05);
+    actor.arms[1].userData.forearm.rotation.x = 1.35 - 1.26 * snap;
+    actor.legs[0].leg.rotation.x = .34;
+    actor.legs[0].knee.rotation.x = -.22;
+    actor.legs[1].leg.rotation.x = -.28;
+    actor.legs[1].knee.rotation.x = -.18;
   }
   if (gesture === 'kick') {
-    const snap = Math.sin(Math.min(1, beat * 3.5) * Math.PI);
-    actor.spine.rotation.set(.18 * snap, -.26 * snap, -.14 * snap);
-    actor.legs[1].leg.rotation.set(1.55 * snap, 0, .12 * snap);
-    actor.legs[1].knee.rotation.x = -.18 * (1 - snap);
+    const p = Math.min(1, beat * 3.8);
+    const snap = Math.sin(p * Math.PI);
+    const ext = Math.max(0, Math.sin(Math.max(0, p - .15) / .75 * Math.PI));
+    actor.spine.rotation.set(.20 * snap, -.30 * snap, -.14 * snap);
+    actor.legs[1].leg.rotation.set(1.52 * snap, 0, .08 * snap);
+    actor.legs[1].knee.rotation.x = -1.25 * (1 - ext) * snap - .06;
     actor.legs[0].leg.rotation.x = -.12 * snap;
-    actor.arms[0].rotation.set(1.15, 0, -.25);
-    actor.arms[0].userData.forearm.rotation.x = 1.35;
-    actor.arms[1].rotation.set(.95, 0, .35);
-    actor.arms[1].userData.forearm.rotation.x = .95;
+    actor.legs[0].knee.rotation.x = -.12 * snap;
+    actor.arms[0].rotation.set(1.25, -.25, -.18);
+    actor.arms[0].userData.forearm.rotation.x = 1.48;
+    actor.arms[1].rotation.set(1.05, .22, .25);
+    actor.arms[1].userData.forearm.rotation.x = 1.40;
   }
   if (gesture === 'hit') {
     const recoil = Math.sin(Math.min(1, beat * 3.2) * Math.PI);
@@ -1391,6 +1890,7 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     }
   }
   if (gesture === 'ko') {
+    if (actor.lids) for (const lid of actor.lids) lid.visible = true;
     actor.node.position.y = .14;
     actor.spine.position.y = actor.base - .72;
     actor.spine.rotation.set(1.38, 0, .18);
@@ -1404,40 +1904,41 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     return;
   }
   if (gesture === 'carry-host') {
-    actor.arms[0].rotation.set(1.42, 0, -.32);
-    actor.arms[0].userData.forearm.rotation.x = 1.38;
+    actor.spine.rotation.x = -.08;
+    actor.arms[1].rotation.set(.92, .34, .12);
+    actor.arms[1].userData.forearm.rotation.x = 1.25;
   }
   if (gesture === 'carry-back') {
-    actor.spine.rotation.x = -.16;
+    actor.spine.rotation.x = -.14;
     for (const [i, arm] of actor.arms.entries()) {
-      arm.rotation.set(-.45, 0, (i ? 1 : -1) * .18);
-      arm.userData.forearm.rotation.x = 1.05;
+      arm.rotation.set(-.58, 0, (i ? 1 : -1) * .22);
+      arm.userData.forearm.rotation.x = 1.38;
     }
   }
   if (gesture === 'carried-shoulder') {
-    actor.node.position.set(0, 1.34, 0);
+    actor.node.position.set(0, .42, 0);
     actor.spine.position.y = actor.base;
-    actor.spine.rotation.set(1.48, 0, 0);
+    actor.spine.rotation.set(1.52, 0, -.06);
     for (const [i, { leg, knee }] of actor.legs.entries()) {
       leg.position.y = actor.base;
-      leg.rotation.set(.35, 0, (i ? 1 : -1) * .08);
-      knee.rotation.x = -1.15;
-      actor.arms[i].rotation.set(-.35, 0, (i ? 1 : -1) * .15);
-      actor.arms[i].userData.forearm.rotation.x = .25;
+      leg.rotation.set(.95, 0, (i ? 1 : -1) * .06);
+      knee.rotation.set(-1.08, 0, 0);
+      actor.arms[i].rotation.set(-.22, 0, (i ? 1 : -1) * .12);
+      actor.arms[i].userData.forearm.rotation.x = .28;
     }
     return;
   }
   if (gesture === 'piggyback') {
-    actor.node.position.set(0, .52, 0);
+    actor.node.position.set(0, .14, 0);
     actor.spine.position.y = actor.base;
-    actor.spine.rotation.set(-.22, 0, 0);
+    actor.spine.rotation.set(-.18, 0, 0);
     for (const [i, { leg, knee }] of actor.legs.entries()) {
       const sideSign = i ? 1 : -1;
       leg.position.y = actor.base;
-      leg.rotation.set(1.15, 0, sideSign * .48);
-      knee.rotation.x = -1.45;
-      actor.arms[i].rotation.set(1.18, 0, -sideSign * .22);
-      actor.arms[i].userData.forearm.rotation.x = 1.15;
+      leg.rotation.set(1.16, 0, sideSign * .28);
+      knee.rotation.set(-1.36, 0, -sideSign * .16);
+      actor.arms[i].rotation.set(1.22, -sideSign * .28, -sideSign * .12);
+      actor.arms[i].userData.forearm.rotation.x = 1.05;
     }
     return;
   }
@@ -1474,7 +1975,7 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
       knee.rotation.x = -1.26;
     }
   } else {
-    for (const { leg } of actor.legs) leg.position.y = actor.base + .01;
+    for (const { leg } of actor.legs) leg.position.y = actor.base + .018;
   }
 }
 
