@@ -367,10 +367,12 @@ test('sanitizes GTA-RP emotes, combat/carry interactions, beards, and walk-carry
     const pose = sanitizePose({ x: 1, z: 2, yaw: .5, speed: 0, mode: 'walk', riding: { hostId: 'web-host', seat } });
     assert.equal(pose?.riding?.seat, seat);
   }
-  for (const kind of ['kiss', 'propose', 'propose-accept', 'propose-reject', 'slap', 'gift', 'punch', 'kick', 'hit', 'ko', 'revive', 'carry-request', 'carry-accept', 'carry-decline', 'carry-drop']) {
+  for (const kind of ['kiss', 'propose', 'propose-accept', 'propose-reject', 'slap', 'veh', 'gift', 'punch', 'kick', 'hit', 'ko', 'revive', 'carry-request', 'carry-accept', 'carry-decline', 'carry-drop']) {
     const evt = sanitizeInteraction({ id: 'e1', kind, fromId: 'web-a', fromName: 'A', targetId: 'web-b', targetName: 'B', label: seatOrAmt(kind) });
     assert.equal(evt?.kind, kind, kind + ' interaction accepted');
   }
+  assert.equal(sanitizePose({ x: 0, z: 0, yaw: 0, speed: 5, mode: 'car', vid: 'vehicle-0' })?.vid, 'vehicle-0');
+  assert.equal(sanitizePose({ x: 0, z: 0, yaw: 0, speed: 5, mode: 'car', vid: '../../bad' }), null);
   function seatOrAmt(kind) { return kind === 'gift' ? '50' : kind.startsWith('carry') ? 'piggyback' : ''; }
 
   const shoulder = seatOffset({ x: 10, z: 20, y: 2.5, yaw: 0, mode: 'walk' }, 'shoulder');

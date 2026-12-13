@@ -176,6 +176,30 @@ test('parked campus vehicles can be entered, parked, and picked up again', () =>
   }
 });
 
+test('spawns identical default fleet across players and syncs remote drive/park coordinates', () => {
+  const fleetA = new StreetFleet(new THREE.Scene(), campus, home);
+  const fleetB = new StreetFleet(new THREE.Scene(), campus, home);
+  assert.equal(fleetA.vehicles.length, fleetB.vehicles.length);
+  for (let i = 0; i < Math.min(12, fleetA.vehicles.length); i++) {
+    assert.equal(fleetA.vehicles[i].id, fleetB.vehicles[i].id);
+    assert.equal(fleetA.vehicles[i].x, fleetB.vehicles[i].x);
+    assert.equal(fleetA.vehicles[i].z, fleetB.vehicles[i].z);
+  }
+  const starterB = fleetB.vehicles[0];
+  fleetB.update({ x: starterB.x, z: starterB.z });
+  assert.equal(starterB.mesh.visible, true);
+  fleetB.applyRemoteVehicle({ id: 'vehicle-0', action: 'b', x: 10, z: 20, yaw: 1.2, driverId: 'web-a' });
+  assert.equal(starterB.driverId, 'web-a');
+  assert.equal(starterB.mesh.visible, false, 'parked mesh hides once remote driver boards');
+  assert.equal(fleetB.nearby({ x: 10, z: 20 }), null);
+  fleetB.applyRemoteVehicle({ id: 'vehicle-0', action: 'p', x: 55, z: 75, yaw: .5, driverId: 'web-a' });
+  assert.equal(starterB.driverId, null);
+  fleetB.update({ x: 55, z: 75 });
+  assert.equal(starterB.mesh.visible, true, 'parked car appears at remote player drop-off spot');
+  assert.equal(starterB.x, 55);
+  assert.equal(starterB.z, 75);
+});
+
 test('walking follows the camera and vehicle steering responds to motion and speed', () => {
   const flat = { surface: () => ({ name: 'ROAD' }), inside: () => true, blocked: () => false };
   const player = new Player(new THREE.Scene(), { x: 0, z: 0, yaw: 0 });

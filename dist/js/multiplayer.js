@@ -853,6 +853,7 @@ export class Multiplayer {
       mode: player.mode, emote: player.emote || 'none', riding: riding || null
     };
     if (Number.isInteger(player.color) && player.color >= 0 && player.color <= 0xffffff) pose.color = player.color;
+    if (player.vehicleId && player.mode !== 'walk') pose.vid = player.vehicleId;
     this.lastPose = pose;
     const key = discreteKey(pose);
     if (key !== this.lastKey) {

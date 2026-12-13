@@ -74,7 +74,7 @@ const stops = [
 ];
 
 export class StreetFleet {
-  constructor(scene, campus, home, seed = Date.now()) {
+  constructor(scene, campus, home, seed = 20260815) {
     this.scene = scene;
     this.campus = campus;
     this.vehicles = [];
@@ -97,7 +97,7 @@ export class StreetFleet {
   }
 
   add(mode, point, place, color = colors[Math.floor(this.random() * colors.length)]) {
-    const vehicle = { ...point, mode, place, color, id: 'vehicle-' + this.vehicles.length };
+    const vehicle = { ...point, mode, place, color, driverId: null, id: 'vehicle-' + this.vehicles.length };
     this.vehicles.push(vehicle);
     return vehicle;
   }
@@ -115,7 +115,7 @@ export class StreetFleet {
     let chosen = null;
     let range = maximum;
     for (const ride of this.vehicles) {
-      if (ride === this.current || (mode && ride.mode !== mode)) continue;
+      if (ride === this.current || ride.driverId || (mode && ride.mode !== mode)) continue;
       const distance = Math.hypot(point.x - ride.x, point.z - ride.z);
       if (distance >= range) continue;
       chosen = ride;
@@ -130,7 +130,7 @@ export class StreetFleet {
 
   collides(x, z, radius, ignore = null) {
     for (const ride of this.vehicles) {
-      if (ride === this.current || ride === ignore) continue;
+      if (ride === this.current || ride === ignore || ride.driverId) continue;
       if (Math.abs(ride.x - x) > 3.6 + radius || Math.abs(ride.z - z) > 3.6 + radius) continue;
       const length = ride.mode === 'car' ? 1.36 : .61;
       const ax = Math.sin(ride.yaw) * length, az = -Math.cos(ride.yaw) * length;
@@ -152,9 +152,11 @@ export class StreetFleet {
   }
 
   board(ride, player) {
-    if (this.current || !ride || !this.vehicles.includes(ride) || player.mode !== 'walk') return false;
+    if (this.current || !ride || ride.driverId || !this.vehicles.includes(ride) || player.mode !== 'walk') return false;
     if (Math.hypot(player.x - ride.x, player.z - ride.z) >= 3.25) return false;
     this.current = ride;
+    ride.driverId = 'self';
+    player.vehicleId = ride.localOnly ? null : ride.id;
     if (ride.mesh) ride.mesh.visible = false;
     player.setMode(ride.mode, ride.color);
     player.moveTo(ride);
@@ -167,8 +169,38 @@ export class StreetFleet {
     parked.x = player.x;
     parked.z = player.z;
     parked.yaw = player.yaw;
+    parked.driverId = null;
+    player.vehicleId = null;
     this.current = null;
     return parked;
+  }
+
+  applyRemoteVehicle({ id, action, x, z, yaw, driverId }) {
+    const ride = this.vehicles.find(v => v.id === id);
+    if (!ride || ride === this.current || ride.localOnly) return false;
+    if (Number.isFinite(x) && Number.isFinite(z)) { ride.x = x; ride.z = z; }
+    if (Number.isFinite(yaw)) ride.yaw = yaw;
+    ride.driverId = action === 'b' ? (driverId || 'peer') : null;
+    if (ride.driverId && ride.mesh) ride.mesh.visible = false;
+    return true;
+  }
+
+  releaseDriver(driverId, parkPose = null) {
+    for (const ride of this.vehicles) {
+      if (ride === this.current || ride.driverId !== driverId) continue;
+      ride.driverId = null;
+      if (parkPose && Number.isFinite(parkPose.x) && Number.isFinite(parkPose.z)) {
+        ride.x = parkPose.x;
+        ride.z = parkPose.z;
+        if (Number.isFinite(parkPose.yaw)) ride.yaw = parkPose.yaw;
+      }
+    }
+  }
+
+  releaseAllRemoteDrivers() {
+    for (const ride of this.vehicles) {
+      if (ride !== this.current && ride.driverId && ride.driverId !== 'self') ride.driverId = null;
+    }
   }
 
   exit(player) {
@@ -202,6 +234,7 @@ export class StreetFleet {
   trialCar(player, point) {
     if (this.current) this.park(player);
     const ride = this.trialRide || this.add('car', point, 'Time trial', 0xdf9634);
+    ride.localOnly = true;
     this.trialRide = ride;
     Object.assign(ride, point);
     player.setMode('walk');
@@ -212,13 +245,13 @@ export class StreetFleet {
   update(player) {
     const visibleLimit = 115;
     const focus = this.vehicles.filter(ride => {
-      if (ride === this.current) return false;
+      if (ride === this.current || ride.driverId) return false;
       ride.distance = Math.hypot(ride.x - player.x, ride.z - player.z);
       return ride.distance < visibleLimit;
     }).sort((a, b) => a.distance - b.distance);
     const visible = new Set(focus.slice(0, 22));
     for (const ride of this.vehicles) {
-      if (!visible.has(ride)) {
+      if (!visible.has(ride) || ride.driverId) {
         if (ride.mesh) ride.mesh.visible = false;
         continue;
       }
@@ -233,7 +266,7 @@ export class StreetFleet {
   }
 
   mapPins() {
-    return this.vehicles.filter(ride => ride !== this.current && ride !== this.trialRide);
+    return this.vehicles.filter(ride => ride !== this.current && ride !== this.trialRide && !ride.driverId);
   }
 }
 

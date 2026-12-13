@@ -19,7 +19,7 @@ const emotes = new Set([
 ]);
 export const interactionKinds = new Set([
   'wave', 'highfive', 'hug', 'kiss', 'propose', 'propose-accept', 'propose-reject', 'slap',
-  'dance', 'fistbump', 'namaste', 'selfie', 'chai', 'gift',
+  'dance', 'fistbump', 'namaste', 'selfie', 'chai', 'gift', 'veh',
   'punch', 'kick', 'hit', 'ko', 'revive',
   'carry-request', 'carry-accept', 'carry-decline', 'carry-drop',
   'ride-request', 'ride-leave', 'race-invite', 'race-accept', 'race-decline', 'race-finish',
@@ -102,6 +102,10 @@ export function sanitizePose(raw) {
   if (raw.emote !== undefined) {
     if (!emotes.has(raw.emote)) return null;
     pose.emote = raw.emote;
+  }
+  if (raw.vid !== undefined && raw.vid !== null) {
+    if (typeof raw.vid !== 'string' || !/^vehicle-\d{1,4}$/.test(raw.vid)) return null;
+    pose.vid = raw.vid;
   }
   if (raw.away !== undefined) {
     if (typeof raw.away !== 'boolean') return null;

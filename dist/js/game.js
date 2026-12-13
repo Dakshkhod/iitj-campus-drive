@@ -326,6 +326,9 @@ async function start() {
   };
   const basePhaseNow = (((Date.now() / 1000) % DAY_CYCLE_SECONDS) + DAY_CYCLE_SECONDS) % DAY_CYCLE_SECONDS / DAY_CYCLE_SECONDS;
   let waypoint = null, target = null, route = [], trial = null, dayOffsetSec = (realWorldPhase() - basePhaseNow) * DAY_CYCLE_SECONDS;
+  let lastTrackedVehicle = null;
+  const syncedVehicles = new Map();
+  const knownPeers = new Set();
   let activePanel = '', toastTimer = 0, drag = null, forceCamera = true, contextLost = false;
   let lookHintShown = false, lookReleasedAt = -Infinity;
   let passportGuidance = false;
@@ -474,7 +477,39 @@ async function start() {
     view.walkYaw = player.yaw;
   }
 
+  function broadcastVehicleState(ride, action) {
+    if (!ride || ride.localOnly) return;
+    const snap = {
+      id: ride.id, action,
+      x: Number(ride.x.toFixed(2)), z: Number(ride.z.toFixed(2)), yaw: Number(ride.yaw.toFixed(2))
+    };
+    syncedVehicles.delete(ride.id);
+    syncedVehicles.set(ride.id, snap);
+    if (syncedVehicles.size > 6) syncedVehicles.delete(syncedVehicles.keys().next().value);
+    if (!network.session) return;
+    const label = `${snap.id},${snap.action},${snap.x},${snap.z},${snap.yaw}`;
+    network.sendInteraction('all', 'veh', label).catch(() => {});
+  }
+
+  function syncFleetToRoom() {
+    if (!network.session) return;
+    for (const snap of syncedVehicles.values()) {
+      const live = snap.id === fleet.current?.id
+        ? { id: snap.id, action: 'b', x: Number(player.x.toFixed(2)), z: Number(player.z.toFixed(2)), yaw: Number(player.yaw.toFixed(2)) }
+        : snap;
+      network.sendInteraction('all', 'veh', `${live.id},${live.action},${live.x},${live.z},${live.yaw}`).catch(() => {});
+    }
+  }
+
   function afterVehicleChange() {
+    if (fleet.current && !fleet.current.localOnly) {
+      broadcastVehicleState(fleet.current, 'b');
+      lastTrackedVehicle = fleet.current;
+    } else if (lastTrackedVehicle) {
+      if (fleet.current?.localOnly) broadcastVehicleState(lastTrackedVehicle, 'p');
+      else broadcastVehicleState(lastTrackedVehicle, 'p');
+      lastTrackedVehicle = null;
+    }
     resetInput();
     rideTarget = null;
     const first = view.type === 'first';
@@ -1187,6 +1222,8 @@ async function start() {
       voice.stopMic();
       voice.closeAllPeers();
       renderVoiceSpeakers();
+      knownPeers.clear();
+      fleet.releaseAllRemoteDrivers();
       if (riding) stopRiding(false);
       if (carrying) dropCarried(false);
     } else if (!roomWelcomed) {
@@ -1210,6 +1247,20 @@ async function start() {
     voice.syncPeers(network.peers);
     updateVoiceUi();
     syncTagBadges();
+    let addedPeer = false;
+    for (const pid of network.peers.keys()) {
+      if (!knownPeers.has(pid)) { knownPeers.add(pid); addedPeer = true; }
+    }
+    for (const pid of [...knownPeers]) {
+      if (!network.peers.has(pid)) {
+        knownPeers.delete(pid);
+        fleet.releaseDriver(pid);
+      }
+    }
+    if (addedPeer && syncedVehicles.size) {
+      syncFleetToRoom();
+      setTimeout(() => syncFleetToRoom(), 800);
+    }
     if (panel.open && activePanel === 'map') renderMapPlayers(true);
     $('room-link').value = network.invite;
     const activeCode = (session?.room || $('room-code').value || '').trim().toUpperCase();
@@ -1539,6 +1590,16 @@ async function start() {
       say(evt.fromName + ' hopped on with you!');
     } else if (evt.kind === 'ride-leave' && evt.targetId === me) {
       addChatLine('', evt.fromName + ' hopped off.', true);
+    } else if (evt.kind === 'veh' && !isMine && evt.label) {
+      const [id, action, xs, zs, yaws] = evt.label.split(',');
+      const x = Number(xs), z = Number(zs), yaw = Number(yaws);
+      if (/^vehicle-\d{1,4}$/.test(id || '') && (action === 'b' || action === 'p') &&
+        Number.isFinite(x) && Number.isFinite(z) && campus.inside(x, z)) {
+        fleet.applyRemoteVehicle({ id, action, x, z, yaw, driverId: evt.fromId });
+        if (action === 'p') syncedVehicles.delete(id);
+        fleet.update(player);
+        updateRidePrompt();
+      }
     } else if (evt.kind === 'race-invite' && evt.targetId === me) {
       const dest = points.get(evt.label) || campus.destinations[0];
       pendingInvite = { kind: 'race', fromId: evt.fromId, fromName: evt.fromName, dest, expires: performance.now() + 18_000 };
@@ -2594,6 +2655,15 @@ async function start() {
         refreshRoute();
       }
       network.tick(time, dt, player, riding ? { hostId: riding.hostId, seat: riding.seat } : null);
+      for (const state of network.peers.values()) {
+        const p = state.peer?.pose;
+        if (!p) continue;
+        if (p.vid && p.mode !== 'walk') {
+          fleet.applyRemoteVehicle({ id: p.vid, action: 'b', x: p.x, z: p.z, yaw: p.yaw, driverId: state.peer.id });
+        } else {
+          fleet.releaseDriver(state.peer.id, p);
+        }
+      }
       if (voice.updateSpatial(player, cameraHeading(), network.peers, time) && !$('voice-dock').hidden) updateVoiceUi();
       renderVoiceSpeakers();
       fleet.update(player);
