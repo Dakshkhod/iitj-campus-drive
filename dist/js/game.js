@@ -161,7 +161,7 @@ async function start() {
   ]);
   downloads.catch(() => {});
   // Paint the surface textures while the campus is still downloading, instead of after.
-  const { World, lighting, prepareSurfaces } = await import('./scene.js');
+  const { World, DAY_CYCLE_SECONDS, prepareSurfaces } = await import('./scene.js');
   const surfaces = prepareSurfaces();
   const [{ Player, modes, characterOptions, defaultProfile, normalizeProfile, randomProfile },
     { StreetFleet, travelIcons }, { Students }, data, details, models, packed, footprints, facadePlans] = await downloads;
@@ -233,7 +233,7 @@ async function start() {
     location: $('location-name'), coords: $('coordinates'), heading: $('heading'), ticks: $('compass-ticks'),
     marker: $('world-label')
   };
-  let waypoint = null, target = null, route = [], trial = null, lightIndex = 0;
+  let waypoint = null, target = null, route = [], trial = null, dayOffsetSec = 0;
   let activePanel = '', toastTimer = 0, drag = null, forceCamera = true, contextLost = false;
   let lookHintShown = false, lookReleasedAt = -Infinity;
   let passportGuidance = false;
@@ -959,9 +959,21 @@ async function start() {
     say({ chase: 'Chase camera', first: 'First-person camera', scenic: 'Scenic camera' }[view.type]);
   }
 
+  const dayPhaseNow = () => (((Date.now() / 1000 + dayOffsetSec) % DAY_CYCLE_SECONDS) + DAY_CYCLE_SECONDS) % DAY_CYCLE_SECONDS / DAY_CYCLE_SECONDS;
+  function formatClock(phase) {
+    const mins = Math.floor((((phase * 24 + 6) % 24) * 60 + 1440) % 1440);
+    const h24 = Math.floor(mins / 60), m = mins % 60;
+    const h12 = h24 % 12 || 12;
+    return h12 + ':' + String(m).padStart(2, '0') + (h24 >= 12 ? ' PM' : ' AM');
+  }
+  const dayStops = [.14, .32, .52, .61, .76];
   function changeLight() {
-    lightIndex = (lightIndex + 1) % lighting.length;
-    say(world.setLight(lightIndex));
+    const cur = dayPhaseNow();
+    const next = dayStops.find(s => s > cur + .04) ?? dayStops[0];
+    const base = (((Date.now() / 1000) % DAY_CYCLE_SECONDS) + DAY_CYCLE_SECONDS) % DAY_CYCLE_SECONDS / DAY_CYCLE_SECONDS;
+    dayOffsetSec = (next - base) * DAY_CYCLE_SECONDS;
+    const label = world.setDayPhase(dayPhaseNow());
+    say(label + ' · ' + formatClock(dayPhaseNow()) + ' (28m cycle)');
   }
 
   function openPanel(kind) {
@@ -2240,7 +2252,7 @@ async function start() {
     }
     if (hudCache.loc !== locStr) { hudCache.loc = locStr; UI.location.textContent = locStr; }
     const [lng, lat] = unproject(player.x, player.z);
-    const coordStr = lat.toFixed(4) + '° N · ' + lng.toFixed(4) + '° E';
+    const coordStr = lat.toFixed(4) + '° N · ' + lng.toFixed(4) + '° E · ' + formatClock(dayPhaseNow());
     if (hudCache.coords !== coordStr) { hudCache.coords = coordStr; UI.coords.textContent = coordStr; }
     const yaw = player.mode === 'walk' ? view.walkYaw + view.orbit : player.yaw;
     const azimuth = ((yaw * 180 / Math.PI % 360) + 360) % 360;
@@ -2284,6 +2296,7 @@ async function start() {
     // Finish start-up work in spare frames: far-off scenery, then the avatars not in use yet.
     if (time - shownAt > 400) { if (world.deferred.length) world.finishBuilding(); else player.prepare(); }
     if (creatorOpen) {
+      world.setDayPhase(.24);
       player.emoteBeat += dt;
       player.sync(0, 0, false);
       students.update(dt, player, world.night);
@@ -2295,6 +2308,7 @@ async function start() {
       world.drawPreview(player, previewOrbit, time / 1000, previewFocus());
       return;
     }
+    world.setDayPhase(dayPhaseNow());
     const paused = panel.open || document.hidden;
     if (!paused) {
       if (koUntil > time) {

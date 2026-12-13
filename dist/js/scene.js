@@ -15,6 +15,19 @@ const T = globalThis.THREE;
 const paint = (color, options = {}) => new T.MeshStandardMaterial({ color, roughness: .94, ...options });
 const boxGeometry = new T.BoxGeometry(1, 1, 1);
 
+export const DAY_CYCLE_SECONDS = 28 * 60;
+const DAY_STOPS = [
+  { p: .00, name: 'Sunrise', az: 1.25, sky: 0x277fc4, horizon: 0xffc182, fog: 0xbaac9d, dust: 0xcf985b, sun: 0xffdfaa, ambient: 0xc0ddff, ground: 0xa66d48, power: 1.85, fill: .94, altitude: .22, glow: 1.0, stars: 0, night: false },
+  { p: .14, name: 'Morning', az: .55, sky: 0x258fd3, horizon: 0xc9e9f4, fog: 0xbacbd3, dust: 0xdab678, sun: 0xffefcf, ambient: 0xd4edff, ground: 0xb08153, power: 2.04, fill: 1.02, altitude: .62, glow: 1.0, stars: 0, night: false },
+  { p: .32, name: 'Daylight', az: -.10, sky: 0x258fd3, horizon: 0xc9e9f4, fog: 0xbacbd3, dust: 0xdab678, sun: 0xffefcf, ambient: 0xd4edff, ground: 0xb08153, power: 2.08, fill: 1.04, altitude: .84, glow: 1.0, stars: 0, night: false },
+  { p: .52, name: 'Golden hour', az: -1.15, sky: 0x277fc4, horizon: 0xffc182, fog: 0xbaac9d, dust: 0xcf985b, sun: 0xffdfaa, ambient: 0xc0ddff, ground: 0xa66d48, power: 2.05, fill: .94, altitude: .28, glow: 1.0, stars: 0, night: false },
+  { p: .61, name: 'Blue hour', az: -1.55, sky: 0x233875, horizon: 0xde92a6, fog: 0x6e7ba5, dust: 0xb98b6e, sun: 0xffa580, ambient: 0x9abcfb, ground: 0x78657c, power: .77, fill: .97, altitude: .12, glow: .36, stars: .18, night: false },
+  { p: .67, name: 'Night', az: -1.85, sky: 0x111936, horizon: 0x35476c, fog: 0x35465d, dust: 0x9b826d, sun: 0xb3cffd, ambient: 0xb3d0fd, ground: 0x7a7b91, power: .31, fill: .54, altitude: .58, glow: .13, stars: .70, night: true },
+  { p: .93, name: 'Night', az: .85, sky: 0x111936, horizon: 0x35476c, fog: 0x35465d, dust: 0x9b826d, sun: 0xb3cffd, ambient: 0xb3d0fd, ground: 0x7a7b91, power: .31, fill: .54, altitude: .64, glow: .13, stars: .70, night: true },
+  { p: .97, name: 'Dawn', az: 1.45, sky: 0x233875, horizon: 0xde92a6, fog: 0x6e7ba5, dust: 0xb98b6e, sun: 0xffa580, ambient: 0x9abcfb, ground: 0x78657c, power: .82, fill: .94, altitude: .12, glow: .42, stars: .12, night: false },
+  { p: 1.0, name: 'Sunrise', az: 1.25, sky: 0x277fc4, horizon: 0xffc182, fog: 0xbaac9d, dust: 0xcf985b, sun: 0xffdfaa, ambient: 0xc0ddff, ground: 0xa66d48, power: 1.85, fill: .94, altitude: .22, glow: 1.0, stars: 0, night: false }
+];
+
 export const lighting = [
   { name: 'Golden hour', sky: 0x277fc4, horizon: 0xffc182, fog: 0xbaac9d, dust: 0xcf985b, sun: 0xffdfaa, ambient: 0xc0ddff, ground: 0xa66d48, power: 2.12, fill: .94, altitude: .39 },
   { name: 'Daylight', sky: 0x258fd3, horizon: 0xc9e9f4, fog: 0xbacbd3, dust: 0xdab678, sun: 0xffefcf, ambient: 0xd4edff, ground: 0xb08153, power: 2.04, fill: 1.02, altitude: .74 },
@@ -655,6 +668,9 @@ export class World {
       .map(place => project([place.lng, place.lat]));
     this.scene.add(this.marker.node, this.headlight, this.headlight.target, this.pool, this.indoorLight);
     this.shadowAt = new T.Vector3(Infinity, 0, Infinity);
+    this._sunDirLast = new T.Vector3();
+    this._c0 = new T.Color();
+    this._c1 = new T.Color();
     this.cameraTarget = new T.Vector3();
     this.look = new T.Vector3();
     this.temp = new T.Vector3();
@@ -740,6 +756,7 @@ export class World {
     this.sky.material.uniforms.glow.value = light.night ? .13 : index === 2 ? .35 : 1;
     this.sky.material.uniforms.stars.value = light.night ? .70 : 0;
     this.sunDirection = direction;
+    this._sunDirLast?.copy(direction);
     this.scene.fog.color.set(light.fog);
     this.ground.color.set(light.dust);
     this.sun.color.set(light.sun);
@@ -749,6 +766,47 @@ export class World {
     this.hemi.intensity = light.fill;
     this.shadowAt.set(Infinity, 0, Infinity);
     return light.name;
+  }
+
+  setDayPhase(rawPhase) {
+    const p = ((rawPhase % 1) + 1) % 1;
+    let a = DAY_STOPS[0], b = DAY_STOPS[1];
+    for (let i = 0; i < DAY_STOPS.length - 1; i++) {
+      if (p <= DAY_STOPS[i + 1].p) { a = DAY_STOPS[i]; b = DAY_STOPS[i + 1]; break; }
+    }
+    const u = Math.max(0, Math.min(1, (p - a.p) / (b.p - a.p || 1)));
+    const mixCol = (target, hexA, hexB) => target.copy(this._c0.set(hexA)).lerp(this._c1.set(hexB), u);
+    const mixNum = (va, vb) => va + (vb - va) * u;
+    const alt = mixNum(a.altitude, b.altitude), az = mixNum(a.az, b.az);
+    const cosA = Math.sqrt(Math.max(.05, 1 - alt * alt));
+    const direction = this.temp.set(Math.sin(az) * cosA, alt, Math.cos(az) * cosA).normalize();
+    mixCol(this.sky.material.uniforms.top.value, a.sky, b.sky);
+    mixCol(this.sky.material.uniforms.horizon.value, a.horizon, b.horizon);
+    mixCol(this.sky.material.uniforms.sun.value, a.sun, b.sun);
+    this.sky.material.uniforms.direction.value.copy(direction);
+    this.sky.material.uniforms.glow.value = mixNum(a.glow, b.glow);
+    this.sky.material.uniforms.stars.value = mixNum(a.stars, b.stars);
+    mixCol(this.scene.fog.color, a.fog, b.fog);
+    mixCol(this.ground.color, a.dust, b.dust);
+    mixCol(this.sun.color, a.sun, b.sun);
+    this.sun.intensity = mixNum(a.power, b.power);
+    mixCol(this.hemi.color, a.ambient, b.ambient);
+    mixCol(this.hemi.groundColor, a.ground, b.ground);
+    this.hemi.intensity = mixNum(a.fill, b.fill);
+    this.sunDirection.copy(direction);
+    if (this.sunDirection.angleTo(this._sunDirLast) > .012) {
+      this._sunDirLast.copy(this.sunDirection);
+      this.shadowAt.set(Infinity, 0, Infinity);
+    }
+    const nextNight = p >= .635 && p <= .955;
+    if (nextNight !== this.night) {
+      this.night = nextNight;
+      this.shamiyana?.setNight(this.night);
+      this.roadside?.setNight(this.night);
+      this.facades?.setNight(this.night);
+      this.openVenues?.setNight(this.night);
+    }
+    return a.name;
   }
 
   draw(player, view, time, dt, now = false) {

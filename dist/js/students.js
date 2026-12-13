@@ -276,7 +276,10 @@ export class Students {
       z += Math.cos(angle) * radius;
       yaw = heading(pose.x - x, pose.z - z);
     }
-    const clear = standClear(this.campus, x, z, pose);
+    let clear = standClear(this.campus, x, z, pose);
+    if (clear === pose && Math.hypot(x - pose.x, z - pose.z) > .2) {
+      clear = standClear(this.campus, (x + pose.x) * .5, (z + pose.z) * .5, pose);
+    }
     x = clear.x;
     z = clear.z;
     const distance = Math.hypot(x - player.x, z - player.z);

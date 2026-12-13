@@ -1707,7 +1707,7 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
   const twist = moving ? Math.sin(phase) * (.045 + run * .05) : 0;
   actor.spine.rotation.set(moving ? -.03 - run * .13 : 0, sway * .65 + twist, moving ? Math.cos(phase) * (.036 - run * .012) : sway);
   actor.spine.position.y = actor.base + (moving ? 0 : Math.sin(beat * 2.3) * .009);
-  actor.node.position.set(0, moving ? Math.abs(Math.cos(phase)) * (.035 + run * .05) : 0, 0);
+  actor.node.position.y = moving ? Math.abs(Math.cos(phase)) * (.035 + run * .05) : 0;
   for (const [i, { leg, knee }] of actor.legs.entries()) {
     const swing = moving ? Math.sin(phase + i * Math.PI) * Math.min(.67 + run * .26, motion * .38) : 0;
     leg.rotation.set(swing, 0, 0);
@@ -1916,7 +1916,7 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     }
   }
   if (gesture === 'carried-shoulder') {
-    actor.node.position.set(0, .42, 0);
+    actor.node.position.y = .42;
     actor.spine.position.y = actor.base;
     actor.spine.rotation.set(1.52, 0, -.06);
     for (const [i, { leg, knee }] of actor.legs.entries()) {
@@ -1929,7 +1929,7 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     return;
   }
   if (gesture === 'piggyback') {
-    actor.node.position.set(0, .14, 0);
+    actor.node.position.y = .14;
     actor.spine.position.y = actor.base;
     actor.spine.rotation.set(-.18, 0, 0);
     for (const [i, { leg, knee }] of actor.legs.entries()) {

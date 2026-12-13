@@ -211,6 +211,9 @@ test('adult student groups occupy campus routes and night-only pairs appear afte
   for (let frame = 0; frame < 20 && !students.active.includes(couple); frame++) students.update(.3, couple.point, true);
   assert.ok(students.active.includes(couple));
   assert.ok(couple.members.every(member => member.mesh?.node.visible));
+  const [m0, m1] = couple.members.map(m => m.mesh.node.position);
+  assert.ok(Math.hypot(m0.x - couple.point.x, m0.z - couple.point.z) < 8, 'NPC student stayed at group site rather than origin');
+  assert.ok(Math.hypot(m0.x - m1.x, m0.z - m1.z) > .2, 'paired NPC students do not overlap at same coordinates');
   students.update(.016, couple.point, false);
   assert.ok(couple.members.every(member => !member.mesh.node.visible));
 });
@@ -306,6 +309,12 @@ test('builds and updates the 3D scene with the shipped geometry', () => {
   assert.equal(world.setLight(2), 'Blue hour');
   assert.equal(world.setLight(3), 'Night');
   assert.equal(world.night, true);
+  world.setDayPhase(.25);
+  assert.equal(world.night, false);
+  world.setDayPhase(.75);
+  assert.equal(world.night, true);
+  world.setDayPhase(.02);
+  assert.equal(world.night, false);
   world.draw(player, { type: 'chase', orbit: 0, pitch: 0 }, 1, .016, true);
   assert.equal(world.renderer.frames, 1);
   assert.ok(world.scene.getObjectByName('Brain Tree'));
