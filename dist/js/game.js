@@ -50,11 +50,11 @@ function readProgress() {
       best: data.best && typeof data.best === 'object' ? data.best : {},
       cash: Number.isFinite(data.cash) ? Math.max(0, Math.round(data.cash)) : 500,
       xp: Number.isFinite(data.xp) ? Math.max(0, Math.round(data.xp)) : 0,
-      autoOpenServer: data.autoOpenServer !== false,
+      autoOpenServer: !!data.autoJoinServer,
       passive: !!data.passive
     };
   } catch {
-    return { stamps: new Set(), distance: 0, best: {}, cash: 500, xp: 0, autoOpenServer: true, passive: false };
+    return { stamps: new Set(), distance: 0, best: {}, cash: 500, xp: 0, autoOpenServer: false, passive: false };
   }
 }
 
@@ -161,7 +161,7 @@ async function start() {
   ]);
   downloads.catch(() => {});
   // Paint the surface textures while the campus is still downloading, instead of after.
-  const [{ World, DAY_CYCLE_SECONDS, prepareSurfaces }, { VoiceChat }] = await Promise.all([
+  const [{ World, DAY_CYCLE_SECONDS, realWorldPhase, prepareSurfaces }, { VoiceChat }] = await Promise.all([
     import('./scene.js'),
     import('./voice.js')
   ]);
@@ -244,14 +244,16 @@ async function start() {
     $('voice-vol').value = String(voice.masterVolume);
     $('voice-vol-val').textContent = Math.round(voice.masterVolume * 100) + '%';
     $('voice-deafen').checked = voice.deafened;
-    const peerCount = voice.conns.size;
-    $('voice-status').textContent = voice.deafened
-      ? 'Speakers deafened — incoming voices muted.'
-      : !voice.micTrack
-        ? `Ready (${peerCount} peer${peerCount === 1 ? '' : 's'}). Click Mic or press Z to talk.`
-        : voice.ptt
-          ? (voice.pttHeld ? 'Transmitting (Push-to-Talk)...' : 'Push-to-Talk armed — hold Z to speak.')
-          : (voice.micMuted ? 'Mic muted — press Z or click Mic to unmute.' : 'Mic open — speaking sends live audio.');
+    const peerCount = voice.conns.size, liveLinks = voice.connectedPeerCount();
+    $('voice-status').textContent = voice.hasBlockedAudio()
+      ? 'Click or press any key to unlock voice playback.'
+      : voice.deafened
+        ? 'Speakers deafened — incoming voices muted.'
+        : !voice.micTrack
+          ? `Connected ${liveLinks}/${peerCount} peer${peerCount === 1 ? '' : 's'}. Click Mic or press Z to talk.`
+          : voice.ptt
+            ? `Connected ${liveLinks}/${peerCount} · ${voice.pttHeld ? 'Transmitting (Push-to-Talk)...' : 'Push-to-Talk armed — hold Z.'}`
+            : `Connected ${liveLinks}/${peerCount} · ${voice.micMuted ? 'Mic muted (Z).' : 'Mic live — sending audio.'}`;
   }
   function renderVoiceSpeakers() {
     const strip = $('voice-speakers');
@@ -322,7 +324,8 @@ async function start() {
     location: $('location-name'), coords: $('coordinates'), heading: $('heading'), ticks: $('compass-ticks'),
     marker: $('world-label')
   };
-  let waypoint = null, target = null, route = [], trial = null, dayOffsetSec = 0;
+  const basePhaseNow = (((Date.now() / 1000) % DAY_CYCLE_SECONDS) + DAY_CYCLE_SECONDS) % DAY_CYCLE_SECONDS / DAY_CYCLE_SECONDS;
+  let waypoint = null, target = null, route = [], trial = null, dayOffsetSec = (realWorldPhase() - basePhaseNow) * DAY_CYCLE_SECONDS;
   let activePanel = '', toastTimer = 0, drag = null, forceCamera = true, contextLost = false;
   let lookHintShown = false, lookReleasedAt = -Infinity;
   let passportGuidance = false;
@@ -375,7 +378,7 @@ async function start() {
     try {
       localStorage.setItem(storageKey, JSON.stringify({
         stamps: [...save.stamps], distance: save.distance + player.travel, best: save.best,
-        cash: save.cash, xp: save.xp, autoOpenServer: save.autoOpenServer, passive: save.passive
+        cash: save.cash, xp: save.xp, autoJoinServer: !!save.autoOpenServer, passive: save.passive
       }));
     } catch { /* Play can continue when local storage is disabled. */ }
   }
@@ -1357,9 +1360,9 @@ async function start() {
   const pairedMoves = {
     highfive: { verb: 'high-fived', ideal: .82, mirror: true, ms: 2400 },
     fistbump: { verb: 'fist-bumped', ideal: .76, mirror: true, ms: 2200 },
-    hug: { verb: 'hugged', ideal: .34, mirror: true, ms: 2600 },
-    kiss: { verb: 'kissed', ideal: .28, mirror: true, ms: 2200 },
-    propose: { verb: 'proposed to', ideal: .72, mirror: false, ms: 3400 },
+    hug: { verb: 'hugged', ideal: .38, mirror: true, ms: 2600 },
+    kiss: { verb: 'kissed', ideal: .44, mirror: true, ms: 2200 },
+    propose: { verb: 'proposed to', ideal: .88, mirror: false, ms: 4800 },
     namaste: { verb: 'greeted', ideal: 1.25, mirror: true, ms: 2600 },
     wave: { verb: 'waved at', ideal: 0, mirror: false, ms: 2500 },
     dance: { verb: 'invited to dance with', ideal: 0, mirror: false, ms: 5000 },
@@ -1405,12 +1408,49 @@ async function start() {
         if (evt.kind === 'propose') {
           spawnFloatFx('💐 💍', '#ffcb55');
           if (evt.targetId === me) {
-            say('💐 ' + evt.fromName + ' proposed to you!');
-            if (player.mode === 'walk' && !riding && !carrying) triggerEmote('cheer', 2800);
+            pendingInvite = { kind: 'propose', fromId: evt.fromId, fromName: evt.fromName, expires: performance.now() + 25_000 };
+            audio.chime();
+            say('💍 ' + evt.fromName + ' proposed to you! Accept, Reject, or Slap?');
           }
           if (isMine || evt.targetId === me) awardRp(0, 20, '');
         }
       }
+    } else if (evt.kind === 'propose-accept' && evt.targetId === me) {
+      spawnFloatFx('💍 ❤️ Accepted!', '#ff8fb8');
+      awardRp(0, 35, '❤️ +35 RP');
+      audio.chime();
+      if (player.mode === 'walk' && !riding && !carrying) triggerEmote('hug', 2600);
+      say('❤️ ' + evt.fromName + ' accepted your proposal!');
+      addChatLine('', evt.fromName + ' accepted your proposal! 💍❤️', true);
+    } else if (evt.kind === 'propose-reject' && evt.targetId === me) {
+      if (player.emote === 'propose') player.setEmote('none');
+      spawnFloatFx('💔 Rejected', '#b8c4cc');
+      audio.bump(2.5);
+      say('💔 ' + evt.fromName + ' turned down your proposal.');
+      addChatLine('', evt.fromName + ' turned down your proposal. 💔', true);
+    } else if (evt.kind === 'slap' && evt.targetId === me) {
+      if (player.emote === 'propose') player.setEmote('none');
+      const attacker = livePeer(evt.fromId);
+      if (!save.passive && koUntil <= performance.now()) {
+        hp = Math.max(1, hp - 10);
+        lastHitAt = performance.now();
+        if (attacker && player.mode === 'walk') {
+          const dx = player.x - attacker.pose.x, dz = player.z - attacker.pose.z;
+          const dist = Math.hypot(dx, dz) || 1;
+          const nx = player.x + dx / dist * .42, nz = player.z + dz / dist * .42;
+          if (!campus.blocked(nx, nz, .35, player.elevation) && !player.obstacleAt?.(nx, nz, .35)) {
+            player.x = nx; player.z = nz;
+          }
+        }
+        triggerEmote('hit', 520);
+        audio.bump(7.0);
+        spawnFloatFx('👋 SLAPPED! -10 ❤️', '#ff7b7b');
+      } else {
+        audio.bump(5.0);
+        spawnFloatFx('👋 SLAP!', '#ff9282');
+      }
+      say('👋 ' + evt.fromName + ' slapped you!');
+      addChatLine('', '👋 ' + evt.fromName + ' slapped ' + (evt.targetName || 'you') + '!', true);
     } else if (evt.kind === 'gift' && evt.targetId === me) {
       const amt = Math.max(10, Math.min(200, Number(evt.label) || 50));
       awardRp(amt, 15, '+₹' + amt + ' Gift 🎁');
@@ -1564,6 +1604,16 @@ async function start() {
     const pose = livePeer(peer.id)?.pose || peer.pose;
     if (kind === 'ride') { hopOnPeer(peer); return; }
     if (kind === 'punch' || kind === 'kick') { triggerMelee(kind); return; }
+    if (kind === 'slap') {
+      if (player.mode !== 'walk' || riding || carrying) { say('Step out on foot first.'); return; }
+      if (pose) player.walkDirection = player.yaw = heading(pose.x - player.x, pose.z - player.z);
+      triggerEmote('slap', 600);
+      audio.bump(6.0);
+      spawnFloatFx('👋 SLAP!', '#ff8577');
+      network.sendInteraction(peer.id, 'slap').catch(() => {});
+      say('👋 Slapped ' + peer.name + '!');
+      return;
+    }
     if (kind === 'carry-shoulder' || kind === 'carry-piggyback') {
       if (player.mode !== 'walk' || riding || carrying) { say('Step out on foot first to carry someone.'); return; }
       if (pose?.mode !== 'walk') { say(peer.name + ' needs to be on foot.'); return; }
@@ -1620,8 +1670,39 @@ async function start() {
     network.sendInteraction(peer.id, kind).catch(() => {});
   }
 
+  function respondToProposal(kind) {
+    if (!pendingInvite || pendingInvite.kind !== 'propose') return;
+    const inv = pendingInvite;
+    pendingInvite = null;
+    const fromPose = livePeer(inv.fromId)?.pose;
+    if (player.mode === 'walk' && !riding && !carrying && fromPose) {
+      player.walkDirection = player.yaw = heading(fromPose.x - player.x, fromPose.z - player.z);
+    }
+    if (kind === 'propose-accept') {
+      if (player.mode === 'walk' && !riding && !carrying) triggerEmote('hug', 2600);
+      awardRp(0, 30, '💍 ❤️ Engaged! +30 RP');
+      audio.chime();
+      say('❤️ You accepted ' + inv.fromName + '\'s proposal!');
+      addChatLine('', 'You accepted ' + inv.fromName + '\'s proposal! 💍❤️', true);
+    } else if (kind === 'propose-reject') {
+      if (player.mode === 'walk' && !riding && !carrying) triggerEmote('wave', 1400);
+      audio.bump(2.5);
+      say('💔 Turned down ' + inv.fromName + '\'s proposal.');
+      addChatLine('', 'You turned down ' + inv.fromName + '\'s proposal. 💔', true);
+    } else if (kind === 'slap') {
+      if (player.mode === 'walk' && !riding && !carrying) triggerEmote('slap', 600);
+      audio.bump(6.5);
+      spawnFloatFx('👋 SLAP!', '#ff8577');
+      say('👋 Slapped ' + inv.fromName + '!');
+      addChatLine('', '👋 You slapped ' + inv.fromName + '!', true);
+    }
+    network.sendInteraction(inv.fromId, kind).catch(() => {});
+    updatePeerPrompt();
+  }
+
   function acceptPendingInvite() {
     if (!pendingInvite) return;
+    if (pendingInvite.kind === 'propose') { respondToProposal('propose-accept'); return; }
     const inv = pendingInvite;
     pendingInvite = null;
     if (inv.kind === 'race') {
@@ -1665,6 +1746,14 @@ async function start() {
       key = 'riding:' + riding.hostId + ':' + riding.seat;
       label = (isCarry ? 'Carried by ' : 'Riding with ') + riding.hostName;
       actions = [{ text: isCarry ? 'Get down (F)' : 'Hop off (F)', primary: true, run: () => stopRiding() }];
+    } else if (pendingInvite?.kind === 'propose') {
+      key = 'inv:propose:' + pendingInvite.fromId;
+      label = '💍 ' + pendingInvite.fromName + ' proposed to you!';
+      actions = [
+        { text: 'Accept ❤️ (F)', primary: true, run: () => respondToProposal('propose-accept') },
+        { text: 'Reject 💔', run: () => respondToProposal('propose-reject') },
+        { text: 'Slap! 👋', run: () => respondToProposal('slap') }
+      ];
     } else if (pendingInvite) {
       key = 'inv:' + pendingInvite.kind + ':' + pendingInvite.fromId;
       const inviteLabels = {
@@ -1717,6 +1806,7 @@ async function start() {
           { group: 'Greet', text: 'Fist bump', run: () => sendPeerAction(peer, 'fistbump') },
           { group: 'Greet', text: 'Hug 🤗', run: () => sendPeerAction(peer, 'hug') },
           { group: 'Greet', text: 'Namaste', run: () => sendPeerAction(peer, 'namaste') },
+          { group: 'Spar', text: 'Slap 👋', run: () => sendPeerAction(peer, 'slap') },
           { group: 'RP', text: 'Kiss ❤️', run: () => sendPeerAction(peer, 'kiss') },
           { group: 'RP', text: 'Propose 💐', run: () => sendPeerAction(peer, 'propose') },
           ...(bothFoot ? [
@@ -1803,10 +1893,10 @@ async function start() {
     const now = performance.now();
     if (koUntil > now) { say('Still recovering from knockout!'); return; }
     if (now < meleeCooldownUntil) return;
-    meleeCooldownUntil = now + (kind === 'kick' ? 560 : 420);
+    meleeCooldownUntil = now + (kind === 'kick' ? 620 : 520);
     if (energy < 6) { say('Out of stamina! Grab chai or rest.'); return; }
     energy = Math.max(0, energy - 6);
-    triggerEmote(kind, kind === 'kick' ? 650 : 520);
+    triggerEmote(kind, kind === 'kick' ? 620 : 540);
     audio.bump(3.5);
     const near = network.nearestPeer(player, 2.65);
     if (!near || near.pose?.mode !== 'walk') return;
@@ -2691,6 +2781,7 @@ async function start() {
   $('more').onclick = event => { event.stopPropagation(); setMore(moreMenu.hidden); };
   moreMenu.addEventListener('click', event => { if (event.target.closest('button') && event.target.closest('#sound') === null) setMore(false); });
   document.addEventListener('pointerdown', event => {
+    voice?.unlockPlayback();
     if (!moreMenu.hidden && !event.target.closest('.more-wrap')) setMore(false);
     if (!$('voice-dock').hidden && !event.target.closest('#voice-dock, #voice-mode-btn')) toggleVoiceDock(false);
   });
@@ -2707,8 +2798,8 @@ async function start() {
     toggleChat();
     if (chatVisible) $('chat-input').focus();
   };
-  $('toggle-voice').onclick = () => voice.toggleMic();
-  $('voice-mode-btn').onclick = event => { event.stopPropagation(); toggleVoiceDock(); };
+  $('toggle-voice').onclick = () => { voice.unlockPlayback(); voice.toggleMic(); };
+  $('voice-mode-btn').onclick = event => { event.stopPropagation(); voice.unlockPlayback(); toggleVoiceDock(); };
   $('voice-dock-close').onclick = () => toggleVoiceDock(false);
   for (const pill of document.querySelectorAll('[data-vmode]')) {
     pill.onclick = () => voice.setMode(pill.dataset.vmode);
@@ -2892,6 +2983,8 @@ async function start() {
       localStorage.setItem(profileKey, JSON.stringify(identity));
     } catch {}
     const wasFirst = firstStart;
+    voice?.unlockPlayback();
+    if (!soundMutedByUser && !audio.enabled) audio.toggle().then(() => syncSoundUi()).catch(() => {});
     closeCreator();
     updateRpHud();
     say('Welcome to IITJ, ' + chosenName + '!');
@@ -2906,12 +2999,17 @@ async function start() {
       }
     }
   };
+  let soundMutedByUser = false;
+  function syncSoundUi(enabled = audio.enabled) {
+    $('sound').setAttribute('aria-pressed', String(enabled));
+    $('sound').setAttribute('aria-label', enabled ? 'Mute game audio' : 'Enable game audio');
+    $('sound').innerHTML = vectorIcon(enabled ? 'sound' : 'mute') + '<span>' + (enabled ? 'Sound on' : 'Sound off') + '</span>';
+  }
   $('sound').onclick = async () => {
     try {
       const enabled = await audio.toggle();
-      $('sound').setAttribute('aria-pressed', String(enabled));
-      $('sound').setAttribute('aria-label', enabled ? 'Mute game audio' : 'Enable game audio');
-      $('sound').innerHTML = vectorIcon(enabled ? 'sound' : 'mute') + '<span>' + (enabled ? 'Sound on' : 'Sound off') + '</span>';
+      soundMutedByUser = !enabled;
+      syncSoundUi(enabled);
     } catch { say('Game audio is unavailable in this browser.'); }
   };
   $('ride-action').onclick = () => interactWithVehicle();
@@ -3226,6 +3324,7 @@ async function start() {
     $('retry').hidden = false;
   });
   window.addEventListener('keydown', event => {
+    voice?.unlockPlayback();
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     const { code } = event;
     if (code === 'Escape' && creatorOpen && !firstStart) {
@@ -3320,6 +3419,7 @@ async function start() {
   });
 
   selectTarget();
+  world.setDayPhase(dayPhaseNow());
   fleet.update(player);
   students.update(0, player, world.night);
   // Compile every shader now, while the loading screen is up, instead of hitching mid-drive the first

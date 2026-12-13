@@ -274,7 +274,7 @@ export function seatOffset(hostPose, seat) {
   const sin = Math.sin(hostPose.yaw), cos = Math.cos(hostPose.yaw);
   const y = hostPose.y || hostPose.elevation || 0;
   if (seat === 'shoulder') {
-    return { x: hostPose.x + cos * .18 + sin * .02, z: hostPose.z + sin * .18 - cos * .02, y, yaw: hostPose.yaw, gesture: 'carried-shoulder' };
+    return { x: hostPose.x + cos * .17 + sin * .03, z: hostPose.z + sin * .17 - cos * .03, y, yaw: hostPose.yaw, gesture: 'carried-shoulder' };
   }
   if (seat === 'piggyback') {
     return { x: hostPose.x - sin * .21, z: hostPose.z + cos * .21, y, yaw: hostPose.yaw, gesture: 'piggyback' };
@@ -342,6 +342,7 @@ export class Multiplayer {
     this.motion = { x: null, z: null, vx: 0, vz: 0 };
     this.badges = new Map();
     this.speaking = new Set();
+    this.pendingSignals = new Map();
     this.recentEvents = new Set();
     this.limits = new Map();
     this.onVisibility = () => {
@@ -517,6 +518,16 @@ export class Multiplayer {
         const state = this.peers.get(id);
         if (state) state.peer = existing;
       }
+      const queued = this.pendingSignals.get(id);
+      if (queued) {
+        this.pendingSignals.delete(id);
+        for (const item of queued) {
+          if (now - item.at < 5000 && this.allow(item.sig.fromId, 'signal')) {
+            item.sig.fromName = existing.name;
+            this.receiveSignal(item.sig);
+          }
+        }
+      }
       if (pose) this.peers.get(id)?.track.push(pose, now);
       if (data.type === 'hello' && !data.ack) {
         this.profileDirty = true;
@@ -545,8 +556,15 @@ export class Multiplayer {
       this.receiveInteraction(payload);
     } else if (data.type === 'signal') {
       const clean = sanitizeSignal({ ...data.payload, fromId: data.senderId, fromName: this.busPeers.get(data.senderId)?.name || 'Explorer' });
-      if (!clean || !this.busPeers.has(clean.fromId)) return;
+      if (!clean) return;
       if (clean.toId !== 'all' && clean.toId !== this.session.id) return;
+      if (!this.busPeers.has(clean.fromId)) {
+        const list = this.pendingSignals.get(clean.fromId) || [];
+        list.push({ sig: clean, at: now });
+        if (list.length > 16) list.shift();
+        this.pendingSignals.set(clean.fromId, list);
+        return;
+      }
       if (!this.allow(clean.fromId, 'signal')) return;
       this.receiveSignal(clean);
     } else if (data.type === 'ping' && validId(data.from) && Number.isFinite(data.t)) {
@@ -926,6 +944,7 @@ export class Multiplayer {
     this.motion = { x: null, z: null, vx: 0, vz: 0 };
     this.badges.clear();
     this.speaking.clear();
+    this.pendingSignals.clear();
     for (const state of this.peers.values()) this.destroyAvatar(state);
     this.peers.clear();
     if (session && transport === 'lan') post('leave', { session }, true).catch(() => {});

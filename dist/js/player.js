@@ -92,7 +92,7 @@ const rod = twin(new T.CylinderGeometry(1, 1, 1, 18), () => new T.CylinderGeomet
 const taper = twin(new T.CylinderGeometry(1, .80, 1, 20), () => new T.CylinderGeometry(1, .80, 1, 8));
 const flare = twin(new T.CylinderGeometry(.82, 1, 1, 20), () => new T.CylinderGeometry(.82, 1, 1, 8));
 // A skirt with rings down its length, so its hem can bend with the legs (see skirtWeights).
-const skirtShape = twin(new T.CylinderGeometry(.84, 1.02, 1, 34, 8, true), () => new T.CylinderGeometry(.84, 1.02, 1, 14, 3, true));
+const skirtShape = twin(new T.CylinderGeometry(.86, .98, 1, 32, 8, true), () => new T.CylinderGeometry(.86, .98, 1, 14, 3, true));
 const ring = twin(new T.TorusGeometry(1, .26, 12, 26), () => new T.TorusGeometry(1, .26, 6, 10));
 const lathe = (points, depth = 1, segments = 32) => {
   const make = count => {
@@ -1333,9 +1333,9 @@ function skirtWeights(spine, left, right) {
   return (x, y) => {
     // The hips pivot a little below the waistband; from there down the skirt soon moves with the thigh,
     // whose top rises as it swings forward.
-    const down = Math.min(1, Math.max(0, (.5 - y - .12) / .42));
-    const follow = .96 * down * down * (3 - 2 * down);
-    const s = Math.min(1, Math.max(0, (x + .2) / .4));
+    const down = Math.min(1, Math.max(0, (.5 - y - .14) / .42));
+    const follow = .78 * down * down * (3 - 2 * down);
+    const s = Math.min(1, Math.max(0, (x + .32) / .64));
     const toRight = s * s * (3 - 2 * s);
     const blend = [[spine, 1 - follow]];
     if (follow * (1 - toRight) > 0) blend.push([left, follow * (1 - toRight)]);
@@ -1374,11 +1374,11 @@ function person(pose = 'walk', rawProfile = {}, lod = false) {
 
   // Seamless anatomical pelvis matching waist cleanly without hip step/overhang.
   block(spine, skirt || outfit === 'kurti' ? bottom : bottom, 0, 0, .004, 1, 1, 1, pelvis);
-  let skirtMesh = null;
+  let skirtMesh = null, kurtiMesh = null;
   if (skirt) {
-    skirtMesh = block(spine, bottom, 0, -.06, .006, .162, .25, .124, skirtShape);
-    block(spine, bottom, 0, .02, .006, .142, .006, .106, rod);
-    block(spine, bottom, 0, .068, .006, .128, .024, .094, rod);
+    skirtMesh = block(spine, bottom, 0, -.055, .005, .142, .23, .096, skirtShape);
+    block(spine, bottom, 0, .02, .006, .134, .006, .096, rod);
+    block(spine, bottom, 0, .068, .006, .124, .024, .090, rod);
   } else if (outfit === 'jacket' || outfit === 'hoodie') {
     block(spine, black, 0, .064, .002, hipW * .98, .024, girl ? .079 : .076, rod);
     block(spine, chrome, 0, .064, torsoFront(girl, .064) - .004, .028, .020, .009, box);
@@ -1442,7 +1442,7 @@ function person(pose = 'walk', rawProfile = {}, lod = false) {
       block(spine, chrome, sign * .026, .309, torsoFront(girl, .312) - .0045, .0045, .010, .0045, rod);
     }
   } else if (outfit === 'kurti') {
-    if (!skirt) block(spine, top, 0, -.075, .006, girl ? .166 : .158, .28, girl ? .122 : .116, flare);
+    if (!skirt) kurtiMesh = block(spine, top, 0, -.055, .005, girl ? .138 : .134, .23, girl ? .092 : .088, skirtShape);
     patch(trim, .30, .445, F - .07, F + .07, .004);
     for (const y of [.33, .37, .41]) block(spine, chrome, 0, y, torsoFront(girl, y) - .004, .0045, .0045, .003, ball);
     block(spine, trim, 0, neckY + .008, -.005, girl ? .054 : .062, .028, girl ? .052 : .058, rod);
@@ -1578,7 +1578,10 @@ function person(pose = 'walk', rawProfile = {}, lod = false) {
     }
     addShoe(knee, shoeMat, girl);
     legs.push({ leg, knee });
-    if (skirtMesh && sign > 0) skirtMesh.userData.weights = skirtWeights(spine, legs[0].leg, leg);
+    if (sign > 0) {
+      if (skirtMesh) skirtMesh.userData.weights = skirtWeights(spine, legs[0].leg, leg);
+      if (kurtiMesh) kurtiMesh.userData.weights = skirtWeights(spine, legs[0].leg, leg);
+    }
 
     // Seamless anatomical continuous arm-to-elbow-to-wrist geometry (tucked smoothly into shoulder socket).
     const armX = sign * shoulderW;
@@ -1672,12 +1675,12 @@ function person(pose = 'walk', rawProfile = {}, lod = false) {
 
     const rArm = arms[1].userData.forearm;
     const ringBox = new T.Group();
-    block(ringBox, material(0x5b1224, .55), 0, 0, 0, .038, .018, .038);
-    block(ringBox, material(0x450b19, .55), 0, .017, .016, .038, .022, .008).rotation.x = -.45;
-    block(ringBox, material(0xf6d365, .25, .85), 0, .011, 0, .014, .014, .006, ring);
-    block(ringBox, new T.MeshBasicMaterial({ color: 0xeaf9ff }), 0, .019, 0, .007, .007, .007, ball);
-    ringBox.position.set(0, -.242, -.026);
-    ringBox.rotation.x = .28;
+    block(ringBox, material(0x74142b, .52), 0, 0, 0, .048, .020, .048);
+    block(ringBox, material(0x520b1c, .55), 0, .020, .020, .048, .028, .009).rotation.x = -.48;
+    block(ringBox, material(0xf7d66b, .22, .88), 0, .014, -.002, .018, .018, .008, ring);
+    block(ringBox, new T.MeshBasicMaterial({ color: 0xf0fcff }), 0, .026, -.002, .009, .009, .009, ball);
+    ringBox.position.set(0, -.250, -.030);
+    ringBox.rotation.x = .22;
     ringBox.visible = false;
     rArm.add(ringBox);
     props.propose = ringBox;
@@ -1831,82 +1834,112 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     actor.legs[1].leg.rotation.set(.08, 0, .04);
   }
   if (gesture === 'kiss') {
-    const lean = Math.min(1, beat * 1.5), s = side >= 0 ? 1 : -1;
-    if (actor.lids && beat > .25) for (const lid of actor.lids) lid.visible = true;
-    actor.spine.rotation.set(-.22 * lean, .14 * lean * s, .15 * lean * s);
-    actor.arms[0].rotation.set(1.18 * lean, -.38 * lean, -.08);
-    actor.arms[0].userData.forearm.rotation.x = 1.06;
-    actor.arms[1].rotation.set(1.62 * lean, .42 * lean, .12);
-    actor.arms[1].userData.forearm.rotation.x = 1.48;
+    const lean = Math.sin(Math.min(1, beat / 2.2) * Math.PI);
+    const s = side >= 0 ? 1 : -1;
+    if (actor.lids && lean > .28) for (const lid of actor.lids) lid.visible = true;
+    actor.node.position.y = .020 * lean;
+    actor.spine.rotation.set(-.22 * lean, -.06 * lean * s, .08 * lean * s);
+    actor.legs[0].leg.rotation.set(.08 * lean, 0, -.03);
+    actor.legs[1].leg.rotation.set(-.06 * lean, 0, .03);
+    actor.arms[0].rotation.set(.86 * lean, -.44 * lean, -.16 * lean);
+    actor.arms[0].userData.forearm.rotation.x = .68 * lean;
+    actor.arms[1].rotation.set(1.24 * lean, .38 * lean, .14 * lean);
+    actor.arms[1].userData.forearm.rotation.x = .82 * lean;
   }
   if (gesture === 'propose') {
-    actor.spine.position.y = actor.base - .36;
-    actor.spine.rotation.set(.07, -.08, 0);
-    actor.legs[0].leg.position.y = actor.base - .34;
-    actor.legs[0].leg.rotation.set(1.50, 0, -.04);
-    actor.legs[0].knee.rotation.set(-1.50, 0, 0);
-    actor.legs[1].leg.position.y = actor.base - .34;
-    actor.legs[1].leg.rotation.set(-.12, 0, .06);
-    actor.legs[1].knee.rotation.set(-1.46, 0, 0);
-    actor.arms[1].rotation.set(1.42, .18, .05);
-    actor.arms[1].userData.forearm.rotation.x = .32;
-    actor.arms[0].rotation.set(.58, -.10, -.12);
-    actor.arms[0].userData.forearm.rotation.x = .42;
+    const p = Math.min(1, beat / .28);
+    const e = p * p * (3 - 2 * p);
+    actor.spine.position.y = actor.base - .37 * e;
+    actor.spine.rotation.set(-.08 * e, -.08 * e, 0);
+    actor.legs[0].leg.position.y = actor.base - .38 * e;
+    actor.legs[0].leg.rotation.set(1.48 * e, -.06 * e, -.04 * e);
+    actor.legs[0].knee.rotation.set(-1.48 * e, 0, 0);
+    actor.legs[1].leg.position.y = actor.base - .38 * e;
+    actor.legs[1].leg.rotation.set(-.18 * e, 0, .05 * e);
+    actor.legs[1].knee.rotation.set(-1.36 * e, 0, 0);
+    actor.arms[1].rotation.set(1.18 * e, .14 * e, -.06 * e);
+    actor.arms[1].userData.forearm.rotation.x = .34 * e;
+    actor.arms[0].rotation.set(.74 * e, -.16 * e, -.08 * e);
+    actor.arms[0].userData.forearm.rotation.x = .78 * e;
     return;
   }
   if (gesture === 'punch') {
-    const snap = Math.sin(Math.min(1, beat * 4.4) * Math.PI);
-    actor.spine.rotation.set(-.12 * snap, -.22 + .72 * snap, -.04 * snap);
-    actor.arms[0].rotation.set(1.38, -.32, -.10);
-    actor.arms[0].userData.forearm.rotation.x = 1.72;
-    actor.arms[1].rotation.set(1.48 + .18 * snap, .22 * snap, .05);
-    actor.arms[1].userData.forearm.rotation.x = 1.35 - 1.26 * snap;
-    actor.legs[0].leg.rotation.x = .34;
-    actor.legs[0].knee.rotation.x = -.22;
-    actor.legs[1].leg.rotation.x = -.28;
-    actor.legs[1].knee.rotation.x = -.18;
+    const t = Math.min(1, beat / .50);
+    const wind = Math.sin(clamp(t / .24, 0, 1) * Math.PI);
+    const snap = Math.sin(clamp((t - .14) / .44, 0, 1) * Math.PI);
+    const fade = 1 - clamp((t - .68) / .32, 0, 1);
+    actor.spine.rotation.set(-.08 * fade - .14 * snap, -.34 * wind + .66 * snap, -.06 * snap);
+    actor.arms[0].rotation.set(1.28 * fade, -.38 * fade, -.16 * fade);
+    actor.arms[0].userData.forearm.rotation.x = 1.62 * fade;
+    actor.arms[1].rotation.set((.95 - .45 * wind) * fade + .72 * snap, -.24 * wind + .26 * snap, .12 * fade);
+    actor.arms[1].userData.forearm.rotation.x = (1.52 - 1.44 * snap) * fade;
+    actor.legs[0].leg.rotation.x = (.28 + .08 * snap) * fade;
+    actor.legs[0].knee.rotation.x = -.20 * fade;
+    actor.legs[1].leg.rotation.x = (-.24 - .06 * snap) * fade;
+    actor.legs[1].knee.rotation.x = -.20 * fade;
   }
   if (gesture === 'kick') {
-    const p = Math.min(1, beat * 3.8);
-    const snap = Math.sin(p * Math.PI);
-    const ext = Math.max(0, Math.sin(Math.max(0, p - .15) / .75 * Math.PI));
-    actor.spine.rotation.set(.20 * snap, -.30 * snap, -.14 * snap);
-    actor.legs[1].leg.rotation.set(1.52 * snap, 0, .08 * snap);
-    actor.legs[1].knee.rotation.x = -1.25 * (1 - ext) * snap - .06;
+    const t = Math.min(1, beat / .58);
+    const chamber = Math.sin(clamp(t / .36, 0, 1) * Math.PI);
+    const snap = Math.pow(Math.sin(clamp((t - .12) / .52, 0, 1) * Math.PI), .82);
+    const fade = 1 - clamp((t - .68) / .32, 0, 1);
+    actor.spine.rotation.set(.22 * snap, -.40 * snap, .22 * snap);
+    actor.legs[1].leg.rotation.set(1.66 * snap + .64 * chamber * (1 - snap), -.16 * snap, .20 * snap);
+    actor.legs[1].knee.rotation.x = -1.46 * chamber * (1 - snap * .92) - .06 * fade;
     actor.legs[0].leg.rotation.x = -.12 * snap;
-    actor.legs[0].knee.rotation.x = -.12 * snap;
-    actor.arms[0].rotation.set(1.25, -.25, -.18);
-    actor.arms[0].userData.forearm.rotation.x = 1.48;
-    actor.arms[1].rotation.set(1.05, .22, .25);
-    actor.arms[1].userData.forearm.rotation.x = 1.40;
+    actor.legs[0].knee.rotation.x = -.16 * snap;
+    actor.arms[0].rotation.set(1.22 * fade, -.28 * fade, -.20 * fade);
+    actor.arms[0].userData.forearm.rotation.x = 1.45 * fade;
+    actor.arms[1].rotation.set(.96 * fade, .20 * fade, (.26 + .18 * snap) * fade);
+    actor.arms[1].userData.forearm.rotation.x = 1.38 * fade;
+  }
+  if (gesture === 'slap') {
+    const t = Math.min(1, beat / .52);
+    const wind = Math.sin(clamp(t / .28, 0, 1) * Math.PI);
+    const whip = Math.sin(clamp((t - .16) / .44, 0, 1) * Math.PI);
+    const fade = 1 - clamp((t - .66) / .34, 0, 1);
+    actor.spine.rotation.set(-.10 * whip, -.34 * wind + .64 * whip, .08 * whip);
+    actor.arms[0].rotation.set(.78 * fade, -.22 * fade, -.18 * fade);
+    actor.arms[0].userData.forearm.rotation.x = 1.15 * fade;
+    actor.arms[1].rotation.set(1.26 * fade, -.58 * wind + .96 * whip, .68 * wind - .24 * whip);
+    actor.arms[1].userData.forearm.rotation.x = (.74 - .58 * whip) * fade;
+    actor.legs[0].leg.rotation.x = .22 * fade;
+    actor.legs[1].leg.rotation.x = -.18 * fade;
   }
   if (gesture === 'hit') {
-    const recoil = Math.sin(Math.min(1, beat * 3.2) * Math.PI);
-    actor.spine.rotation.set(.28 * recoil, -.15 * recoil, .10 * recoil);
+    const recoil = Math.sin(Math.min(1, beat / .44) * Math.PI);
+    actor.spine.rotation.set(.36 * recoil, .24 * recoil, .16 * recoil);
     actor.node.position.y = -.04 * recoil;
+    actor.legs[0].leg.rotation.x = -.20 * recoil;
+    actor.legs[1].leg.rotation.x = .24 * recoil;
+    actor.legs[1].knee.rotation.x = -.24 * recoil;
     for (const [i, arm] of actor.arms.entries()) {
-      arm.rotation.set(.85 * recoil, 0, (i ? 1 : -1) * .45);
-      arm.userData.forearm.rotation.x = 1.3;
+      arm.rotation.set(.94 * recoil, 0, (i ? 1 : -1) * .52 * recoil);
+      arm.userData.forearm.rotation.x = 1.24 * recoil;
     }
   }
   if (gesture === 'ko') {
-    if (actor.lids) for (const lid of actor.lids) lid.visible = true;
-    actor.node.position.y = .14;
-    actor.spine.position.y = actor.base - .72;
-    actor.spine.rotation.set(1.38, 0, .18);
+    const f = Math.min(1, beat / .40);
+    const ease = f * f * (3 - 2 * f);
+    if (actor.lids && ease > .35) for (const lid of actor.lids) lid.visible = true;
+    actor.node.position.y = .14 * ease;
+    actor.spine.position.y = actor.base - .74 * ease;
+    actor.spine.rotation.set(1.46 * ease, 0, .14 * ease);
     for (const [i, { leg, knee }] of actor.legs.entries()) {
-      leg.position.y = actor.base - .70;
-      leg.rotation.set(1.42, 0, (i ? 1 : -1) * .18);
-      knee.rotation.x = -.22;
-      actor.arms[i].rotation.set(1.1, 0, (i ? 1 : -1) * .68);
-      actor.arms[i].userData.forearm.rotation.x = .32;
+      leg.position.y = actor.base - .72 * ease;
+      leg.rotation.set(1.42 * ease, 0, (i ? 1 : -1) * .20 * ease);
+      knee.rotation.x = -.26 * ease;
+      actor.arms[i].rotation.set(.18 * ease, 0, (i ? 1 : -1) * 1.26 * ease);
+      actor.arms[i].userData.forearm.rotation.x = .24 * ease;
     }
     return;
   }
   if (gesture === 'carry-host') {
-    actor.spine.rotation.x = -.08;
-    actor.arms[1].rotation.set(.92, .34, .12);
-    actor.arms[1].userData.forearm.rotation.x = 1.25;
+    actor.spine.rotation.x = -.06;
+    actor.arms[0].rotation.set(.18, 0, -.14);
+    actor.arms[0].userData.forearm.rotation.x = .38;
+    actor.arms[1].rotation.set(.08, .68, .45);
+    actor.arms[1].userData.forearm.rotation.x = 1.32;
   }
   if (gesture === 'carry-back') {
     actor.spine.rotation.x = -.14;
@@ -1916,15 +1949,15 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     }
   }
   if (gesture === 'carried-shoulder') {
-    actor.node.position.y = .42;
+    actor.node.position.y = .43;
     actor.spine.position.y = actor.base;
-    actor.spine.rotation.set(1.52, 0, -.06);
+    actor.spine.rotation.set(1.56, 0, -.05);
     for (const [i, { leg, knee }] of actor.legs.entries()) {
       leg.position.y = actor.base;
-      leg.rotation.set(.95, 0, (i ? 1 : -1) * .06);
-      knee.rotation.set(-1.08, 0, 0);
-      actor.arms[i].rotation.set(-.22, 0, (i ? 1 : -1) * .12);
-      actor.arms[i].userData.forearm.rotation.x = .28;
+      leg.rotation.set(.54, 0, (i ? 1 : -1) * .04);
+      knee.rotation.set(-.64, 0, 0);
+      actor.arms[i].rotation.set(-.28, 0, (i ? 1 : -1) * .12);
+      actor.arms[i].userData.forearm.rotation.x = .38;
     }
     return;
   }
@@ -2372,7 +2405,7 @@ export class Player {
     const holdingDrink = ['tea', 'coffee', 'snack'].includes(this.emote);
     if (onFoot && moved > 0) {
       this.stride += dt * (4.2 + Math.abs(this.speed) * 1.15);
-      if (this.emote !== 'none' && !holdingDrink && Math.abs(this.speed) > .35) this.emote = 'none';
+      if (this.emote !== 'none' && !holdingDrink && Math.abs(this.speed) > .20) this.emote = 'none';
       if (holdingDrink) this.emoteBeat += dt;
     } else if (this.emote !== 'none' || onFoot) {
       this.emoteBeat += dt;
@@ -2426,8 +2459,9 @@ export class Player {
     }
     blink(asset.rider || asset.driver);
     if (this.mode === 'walk') {
-      const pose = this.gesture || (this.emote !== 'none' ? this.emote : 'idle');
+      const stationaryPose = this.emote === 'propose' || this.emote === 'sit';
       const motion = moved ? Math.abs(this.speed) : 0;
+      const pose = this.gesture || (this.emote !== 'none' && !(motion > .35 && stationaryPose) ? this.emote : 'idle');
       const key = pose + (motion > .06 ? (motion > 4.4 ? ':run' : ':walk') : ':still');
       if (key !== this.poseKey) {
         // Cross-fade between poses (start/stop walking, emotes, sitting) instead of snapping.

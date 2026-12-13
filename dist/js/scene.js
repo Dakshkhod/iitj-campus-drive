@@ -16,6 +16,14 @@ const paint = (color, options = {}) => new T.MeshStandardMaterial({ color, rough
 const boxGeometry = new T.BoxGeometry(1, 1, 1);
 
 export const DAY_CYCLE_SECONDS = 28 * 60;
+export function realWorldPhase(now = new Date()) {
+  const h = now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600;
+  if (h >= 6 && h < 17.5) return (h - 6) / 11.5 * .48;
+  if (h >= 17.5 && h < 18.75) return .48 + (h - 17.5) / 1.25 * .16;
+  if (h >= 18.75) return .67 + (h - 18.75) / 10.5 * .26;
+  if (h < 5.25) return .67 + (h + 5.25) / 10.5 * .26;
+  return .95 + (h - 5.25) / .75 * .05;
+}
 const DAY_STOPS = [
   { p: .00, name: 'Sunrise', az: 1.25, sky: 0x277fc4, horizon: 0xffc182, fog: 0xbaac9d, dust: 0xcf985b, sun: 0xffdfaa, ambient: 0xc0ddff, ground: 0xa66d48, power: 1.85, fill: .94, altitude: .22, glow: 1.0, stars: 0, night: false },
   { p: .14, name: 'Morning', az: .55, sky: 0x258fd3, horizon: 0xc9e9f4, fog: 0xbacbd3, dust: 0xdab678, sun: 0xffefcf, ambient: 0xd4edff, ground: 0xb08153, power: 2.04, fill: 1.02, altitude: .62, glow: 1.0, stars: 0, night: false },

@@ -48,7 +48,7 @@ globalThis.document = {
   })
 };
 const { Player, modes, defaultProfile, characterOptions } = await import('../dist/js/player.js');
-const { World, planModelFacades } = await import('../dist/js/scene.js');
+const { World, planModelFacades, realWorldPhase } = await import('../dist/js/scene.js');
 const { StreetFleet } = await import('../dist/js/street.js');
 const { Students } = await import('../dist/js/students.js');
 const { Wildlife } = await import('../dist/js/animals.js');
@@ -540,7 +540,7 @@ test('supports facial hair profiles and runs GTA-RP combat, romance, and carry a
       assert.ok(Number.isFinite(pos.getX(i)) && Number.isFinite(pos.getY(i)) && Number.isFinite(pos.getZ(i)));
     }
   });
-  for (const emote of ['kiss', 'propose', 'punch', 'kick', 'hit', 'ko']) {
+  for (const emote of ['kiss', 'propose', 'punch', 'kick', 'slap', 'hit', 'ko']) {
     actor.gesture = null;
     actor.setEmote(emote);
     actor.emoteBeat = .45;
@@ -548,6 +548,36 @@ test('supports facial hair profiles and runs GTA-RP combat, romance, and carry a
     assert.equal(actor.emote, emote);
     assert.ok(Number.isFinite(actor.assets.walk.node.position.y));
   }
+  // Verify propose kneel foot rests cleanly on ground & carry-host hand sits clear of carried pelvis
+  actor.gesture = null;
+  actor.setEmote('propose');
+  actor.emoteBeat = .6;
+  actor.sync(0, 0, null);
+  actor.blendFrom = null;
+  actor.sync(0, 0, null);
+  actor.root.updateMatrixWorld(true);
+  const propSole = new THREE.Vector3(0, -.473, -.02).applyMatrix4(actor.assets.walk.legs[0].knee.matrixWorld);
+  assert.ok(propSole.y > -.02 && propSole.y < .06, 'propose supporting shoe stays grounded (' + propSole.y + ')');
+
+  actor.setEmote('none');
+  actor.gesture = 'carry-host';
+  actor.sync(0, 0, null);
+  actor.blendFrom = null;
+  actor.sync(0, 0, null);
+  actor.root.updateMatrixWorld(true);
+  const carryHand = actor.assets.walk.node.worldToLocal(
+    new THREE.Vector3(0, -.24, 0).applyMatrix4(actor.assets.walk.arms[1].userData.forearm.matrixWorld)
+  );
+  assert.ok(carryHand.y < 1.12 && carryHand.z < -.25, 'carry-host hand wraps around front of knees below pelvis (' + carryHand.y.toFixed(3) + ',' + carryHand.z.toFixed(3) + ')');
+
+  // Verify realWorldPhase maps local wall-clock night/day accurately
+  const atHour = (h, m = 0) => new Date(2026, 11, 13, h, m, 0);
+  const noon = realWorldPhase(atHour(12, 30));
+  const lateNight = realWorldPhase(atHour(22, 15));
+  const earlyAm = realWorldPhase(atHour(2, 0));
+  assert.ok(noon >= .1 && noon <= .45, 'noon maps to daylight phase');
+  assert.ok(lateNight >= .67 && lateNight <= .93, '10:15 PM maps to night phase');
+  assert.ok(earlyAm >= .67 && earlyAm <= .93, '2:00 AM maps to night phase');
   actor.setEmote('none');
   for (const gesture of ['carry-host', 'carry-back', 'carried-shoulder', 'piggyback']) {
     actor.gesture = gesture;

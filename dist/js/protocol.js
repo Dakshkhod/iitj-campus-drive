@@ -15,10 +15,11 @@ export const roomPattern = /^[A-Z0-9-]{2,16}$/;
 const modes = new Set(['walk', 'cycle', 'scooter', 'car']);
 const emotes = new Set([
   'none', 'wave', 'dance', 'cheer', 'sit', 'tea', 'coffee', 'snack', 'hug', 'highfive',
-  'namaste', 'clap', 'fistbump', 'selfie', 'laugh', 'kiss', 'propose', 'punch', 'kick', 'hit', 'ko'
+  'namaste', 'clap', 'fistbump', 'selfie', 'laugh', 'kiss', 'propose', 'punch', 'kick', 'slap', 'hit', 'ko'
 ]);
 export const interactionKinds = new Set([
-  'wave', 'highfive', 'hug', 'kiss', 'propose', 'dance', 'fistbump', 'namaste', 'selfie', 'chai', 'gift',
+  'wave', 'highfive', 'hug', 'kiss', 'propose', 'propose-accept', 'propose-reject', 'slap',
+  'dance', 'fistbump', 'namaste', 'selfie', 'chai', 'gift',
   'punch', 'kick', 'hit', 'ko', 'revive',
   'carry-request', 'carry-accept', 'carry-decline', 'carry-drop',
   'ride-request', 'ride-leave', 'race-invite', 'race-accept', 'race-decline', 'race-finish',

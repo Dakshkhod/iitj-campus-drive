@@ -359,7 +359,7 @@ test('sanitizes GTA-RP emotes, combat/carry interactions, beards, and walk-carry
   const cleanBoy = sanitizeProfile({ gender: 'boy', beard: 'wizard' });
   assert.equal(cleanBoy.beard, undefined);
 
-  for (const emote of ['kiss', 'propose', 'punch', 'kick', 'hit', 'ko']) {
+  for (const emote of ['kiss', 'propose', 'punch', 'kick', 'slap', 'hit', 'ko']) {
     const pose = sanitizePose({ x: 0, z: 0, yaw: 0, speed: 0, mode: 'walk', emote });
     assert.equal(pose?.emote, emote, emote + ' pose accepted');
   }
@@ -367,7 +367,7 @@ test('sanitizes GTA-RP emotes, combat/carry interactions, beards, and walk-carry
     const pose = sanitizePose({ x: 1, z: 2, yaw: .5, speed: 0, mode: 'walk', riding: { hostId: 'web-host', seat } });
     assert.equal(pose?.riding?.seat, seat);
   }
-  for (const kind of ['kiss', 'propose', 'gift', 'punch', 'kick', 'hit', 'ko', 'revive', 'carry-request', 'carry-accept', 'carry-decline', 'carry-drop']) {
+  for (const kind of ['kiss', 'propose', 'propose-accept', 'propose-reject', 'slap', 'gift', 'punch', 'kick', 'hit', 'ko', 'revive', 'carry-request', 'carry-accept', 'carry-decline', 'carry-drop']) {
     const evt = sanitizeInteraction({ id: 'e1', kind, fromId: 'web-a', fromName: 'A', targetId: 'web-b', targetName: 'B', label: seatOrAmt(kind) });
     assert.equal(evt?.kind, kind, kind + ' interaction accepted');
   }
@@ -418,18 +418,26 @@ test('validates WebRTC voice signals, computes GTA-RP proximity vs Valorant room
   assert.equal(computeSpatialMix(me, 0, { x: 1, z: 0, y: 0 }, { mode: 'all', peerMuted: true }).audible, false);
   assert.equal(computeSpatialMix(me, 0, { x: 1, z: 0, y: 0 }, { mode: 'all', deafened: true }).audible, false);
 
-  // 3. Bus signal delivery & speaking state
+  // 3. Bus signal delivery, early offer buffering before hello, & speaking state
   const signals = [];
   const client = new Multiplayer(null, null, () => {}, { onSignal: sig => signals.push(sig) });
   client.session = { id: 'web-me', session: 'web-me', room: 'CAMPUS', name: 'Me' };
+  // Offer arrives slightly ahead of hello across MQTT relays -> buffered, then delivered cleanly.
+  client.handleBusMessage({
+    type: 'signal', senderId: 'web-asha',
+    payload: { kind: 'voice-offer', toId: 'web-me', payload: { type: 'offer', sdp } }
+  });
+  assert.equal(signals.length, 0);
   client.handleBusMessage({ type: 'hello', id: 'web-asha', name: 'Asha', pose: { x: 2, z: 3, yaw: 0, speed: 0, mode: 'walk' } });
+  assert.equal(signals.length, 1, 'buffered signal replays when peer hello lands');
+  assert.equal(signals[0].kind, 'voice-offer');
   client.handleBusMessage({
     type: 'signal', senderId: 'web-asha',
     payload: { kind: 'voice-state', fromId: 'admin', toId: 'all', payload: { enabled: true, muted: false, mode: 'all' } }
   });
-  assert.equal(signals.length, 1);
-  assert.equal(signals[0].fromId, 'web-asha', 'bus authenticates fromId from sender');
-  assert.equal(signals[0].payload.mode, 'all');
+  assert.equal(signals.length, 2);
+  assert.equal(signals[1].fromId, 'web-asha', 'bus authenticates fromId from sender');
+  assert.equal(signals[1].payload.mode, 'all');
   client.setSpeaking('web-asha', true);
   assert.equal(client.speaking.has('web-asha'), true);
   client.setSpeaking('web-asha', false);
