@@ -602,6 +602,17 @@ test('supports facial hair profiles and runs GTA-RP combat, romance, and carry a
   assert.ok(noon >= .1 && noon <= .45, 'noon maps to daylight phase');
   assert.ok(lateNight >= .67 && lateNight <= .93, '10:15 PM maps to night phase');
   assert.ok(earlyAm >= .67 && earlyAm <= .93, '2:00 AM maps to night phase');
+
+  // Verify punch and kick remain active while walking/sprinting
+  for (const melee of ['punch', 'kick', 'slap']) {
+    actor.gesture = null;
+    actor.setMode('walk');
+    actor.moveTo({ x: 0, z: 0, yaw: 0 });
+    actor.setEmote(melee);
+    for (let f = 0; f < 10; f++) actor.update(.02, { forward: true, boost: true }, campus);
+    assert.equal(actor.emote, melee, melee + ' stays active while sprinting');
+    assert.ok(actor.speed > 1, 'player maintains running speed during ' + melee);
+  }
   actor.setEmote('none');
   for (const gesture of ['carry-host', 'carry-back', 'carried-shoulder', 'piggyback']) {
     actor.gesture = gesture;

@@ -1868,26 +1868,47 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     const wind = Math.sin(clamp(t / .24, 0, 1) * Math.PI);
     const snap = Math.sin(clamp((t - .14) / .44, 0, 1) * Math.PI);
     const fade = 1 - clamp((t - .68) / .32, 0, 1);
-    actor.spine.rotation.set(-.08 * fade - .14 * snap, -.34 * wind + .66 * snap, -.06 * snap);
+    actor.spine.rotation.set(
+      (moving ? actor.spine.rotation.x : -.08 * fade) - .14 * snap,
+      (moving ? actor.spine.rotation.y : 0) - .34 * wind + .66 * snap,
+      (moving ? actor.spine.rotation.z : 0) - .06 * snap
+    );
     actor.arms[0].rotation.set(1.28 * fade, -.38 * fade, -.16 * fade);
     actor.arms[0].userData.forearm.rotation.x = 1.62 * fade;
     actor.arms[1].rotation.set((.95 - .45 * wind) * fade + .72 * snap, -.24 * wind + .26 * snap, .12 * fade);
     actor.arms[1].userData.forearm.rotation.x = (1.52 - 1.44 * snap) * fade;
-    actor.legs[0].leg.rotation.x = (.28 + .08 * snap) * fade;
-    actor.legs[0].knee.rotation.x = -.20 * fade;
-    actor.legs[1].leg.rotation.x = (-.24 - .06 * snap) * fade;
-    actor.legs[1].knee.rotation.x = -.20 * fade;
+    if (!moving) {
+      actor.legs[0].leg.rotation.x = (.28 + .08 * snap) * fade;
+      actor.legs[0].knee.rotation.x = -.20 * fade;
+      actor.legs[1].leg.rotation.x = (-.24 - .06 * snap) * fade;
+      actor.legs[1].knee.rotation.x = -.20 * fade;
+    }
   }
   if (gesture === 'kick') {
     const t = Math.min(1, beat / .58);
     const chamber = Math.sin(clamp(t / .36, 0, 1) * Math.PI);
     const snap = Math.pow(Math.sin(clamp((t - .12) / .52, 0, 1) * Math.PI), .82);
     const fade = 1 - clamp((t - .68) / .32, 0, 1);
-    actor.spine.rotation.set(.22 * snap, -.40 * snap, .22 * snap);
-    actor.legs[1].leg.rotation.set(1.66 * snap + .64 * chamber * (1 - snap), -.16 * snap, .20 * snap);
-    actor.legs[1].knee.rotation.x = -1.46 * chamber * (1 - snap * .92) - .06 * fade;
-    actor.legs[0].leg.rotation.x = -.12 * snap;
-    actor.legs[0].knee.rotation.x = -.16 * snap;
+    const kickBlend = moving ? clamp(Math.sin(clamp(t / .88, 0, 1) * Math.PI) * 1.45, 0, 1) : 1;
+    const baseR = actor.legs[1].leg.rotation.x, baseRK = actor.legs[1].knee.rotation.x;
+    const kickLegX = 1.66 * snap + .64 * chamber * (1 - snap);
+    const kickKneeX = -1.46 * chamber * (1 - snap * .92) - .06 * fade;
+    if (moving) actor.node.position.y += .055 * snap;
+    actor.spine.rotation.set(
+      (moving ? actor.spine.rotation.x * .5 : 0) + .22 * snap,
+      -.40 * snap,
+      .22 * snap
+    );
+    actor.legs[1].leg.rotation.set(
+      moving ? baseR + (kickLegX - baseR) * kickBlend : kickLegX,
+      -.16 * snap,
+      .20 * snap
+    );
+    actor.legs[1].knee.rotation.x = moving ? baseRK + (kickKneeX - baseRK) * kickBlend : kickKneeX;
+    if (!moving) {
+      actor.legs[0].leg.rotation.x = -.12 * snap;
+      actor.legs[0].knee.rotation.x = -.16 * snap;
+    }
     actor.arms[0].rotation.set(1.22 * fade, -.28 * fade, -.20 * fade);
     actor.arms[0].userData.forearm.rotation.x = 1.45 * fade;
     actor.arms[1].rotation.set(.96 * fade, .20 * fade, (.26 + .18 * snap) * fade);
@@ -1898,21 +1919,29 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     const wind = Math.sin(clamp(t / .28, 0, 1) * Math.PI);
     const whip = Math.sin(clamp((t - .16) / .44, 0, 1) * Math.PI);
     const fade = 1 - clamp((t - .66) / .34, 0, 1);
-    actor.spine.rotation.set(-.10 * whip, -.34 * wind + .64 * whip, .08 * whip);
+    actor.spine.rotation.set(
+      (moving ? actor.spine.rotation.x : 0) - .10 * whip,
+      -.34 * wind + .64 * whip,
+      .08 * whip
+    );
     actor.arms[0].rotation.set(.78 * fade, -.22 * fade, -.18 * fade);
     actor.arms[0].userData.forearm.rotation.x = 1.15 * fade;
     actor.arms[1].rotation.set(1.26 * fade, -.58 * wind + .96 * whip, .68 * wind - .24 * whip);
     actor.arms[1].userData.forearm.rotation.x = (.74 - .58 * whip) * fade;
-    actor.legs[0].leg.rotation.x = .22 * fade;
-    actor.legs[1].leg.rotation.x = -.18 * fade;
+    if (!moving) {
+      actor.legs[0].leg.rotation.x = .22 * fade;
+      actor.legs[1].leg.rotation.x = -.18 * fade;
+    }
   }
   if (gesture === 'hit') {
     const recoil = Math.sin(Math.min(1, beat / .44) * Math.PI);
     actor.spine.rotation.set(.36 * recoil, .24 * recoil, .16 * recoil);
-    actor.node.position.y = -.04 * recoil;
-    actor.legs[0].leg.rotation.x = -.20 * recoil;
-    actor.legs[1].leg.rotation.x = .24 * recoil;
-    actor.legs[1].knee.rotation.x = -.24 * recoil;
+    if (!moving) {
+      actor.node.position.y = -.04 * recoil;
+      actor.legs[0].leg.rotation.x = -.20 * recoil;
+      actor.legs[1].leg.rotation.x = .24 * recoil;
+      actor.legs[1].knee.rotation.x = -.24 * recoil;
+    }
     for (const [i, arm] of actor.arms.entries()) {
       arm.rotation.set(.94 * recoil, 0, (i ? 1 : -1) * .52 * recoil);
       arm.userData.forearm.rotation.x = 1.24 * recoil;
@@ -2402,11 +2431,11 @@ export class Player {
     }
     this.elevation = onFoot && campus.elevation ? campus.elevation(this.x, this.z, this.elevation) : 0;
     this.phase += moved * (this.speed < 0 ? -1 : 1);
-    const holdingDrink = ['tea', 'coffee', 'snack'].includes(this.emote);
+    const keepOnMove = ['tea', 'coffee', 'snack', 'punch', 'kick', 'slap', 'hit'].includes(this.emote);
     if (onFoot && moved > 0) {
       this.stride += dt * (4.2 + Math.abs(this.speed) * 1.15);
-      if (this.emote !== 'none' && !holdingDrink && Math.abs(this.speed) > .20) this.emote = 'none';
-      if (holdingDrink) this.emoteBeat += dt;
+      if (this.emote !== 'none' && !keepOnMove && Math.abs(this.speed) > .20) this.emote = 'none';
+      if (keepOnMove) this.emoteBeat += dt;
     } else if (this.emote !== 'none' || onFoot) {
       this.emoteBeat += dt;
     }

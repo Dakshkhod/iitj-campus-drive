@@ -1969,7 +1969,9 @@ async function start() {
       say('Passive Mode is on — turn it off in Online to spar with players.');
       return;
     }
-    player.walkDirection = player.yaw = heading(near.pose.x - player.x, near.pose.z - player.z);
+    if (Math.abs(player.speed) < 1.2) {
+      player.walkDirection = player.yaw = heading(near.pose.x - player.x, near.pose.z - player.z);
+    }
     network.sendInteraction(near.peer.id, kind).catch(() => {});
   }
 
