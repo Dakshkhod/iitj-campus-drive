@@ -27,6 +27,7 @@ const hairNames = {
 const bottomNames = {
   jeans: 'Jeans', cargos: 'Cargos', shorts: 'Shorts', skirt: 'Skirt', palazzo: 'Palazzo'
 };
+const beardNames = { none: 'Clean', stubble: 'Stubble', beard: 'Beard', mustache: 'Mustache' };
 const outfitLabels = {
   boy: { jacket: 'Varsity', hoodie: 'Hoodie', tee: 'Street Tee', kurti: 'Kurta' },
   girl: { jacket: 'Cropped', hoodie: 'Hoodie', tee: 'Fitted Top', kurti: 'Kurti' }
@@ -46,10 +47,14 @@ function readProgress() {
     return {
       stamps: new Set(Array.isArray(data.stamps) ? data.stamps : []),
       distance: Number.isFinite(data.distance) ? Math.max(0, data.distance) : 0,
-      best: data.best && typeof data.best === 'object' ? data.best : {}
+      best: data.best && typeof data.best === 'object' ? data.best : {},
+      cash: Number.isFinite(data.cash) ? Math.max(0, Math.round(data.cash)) : 500,
+      xp: Number.isFinite(data.xp) ? Math.max(0, Math.round(data.xp)) : 0,
+      autoOpenServer: data.autoOpenServer !== false,
+      passive: !!data.passive
     };
   } catch {
-    return { stamps: new Set(), distance: 0, best: {} };
+    return { stamps: new Set(), distance: 0, best: {}, cash: 500, xp: 0, autoOpenServer: true, passive: false };
   }
 }
 
@@ -240,11 +245,13 @@ async function start() {
   let recentOrder = null;
   let lanAvailability;
   let creatorOpen = false, firstStart = true, previewOrbit = .32, creatorDrag = null;
-  let riding = null, pendingInvite = null, peerRace = null, lastPeerUi = '';
+  let riding = null, carrying = null, pendingInvite = null, peerRace = null, lastPeerUi = '';
   let selfBubble = null, selfBubbleUntil = 0, emoteResetTimer = 0;
   let chatVisible = false, roomWelcomed = false, chatPeekTimer = 0, peerMenuFor = '';
   let mapSelection = null, lastMini = 0, lastFull = 0, lastTrack = 0, lastMembers = 0, mapPeerKey = '';
   let tag = null, selfie = null, pairMove = null;
+  let hp = 100, energy = 100, lastHitAt = -Infinity, koUntil = -Infinity, meleeCooldownUntil = -Infinity;
+  let delivery = null, activeActivity = null;
   const pings = new Map();
   const T3 = globalThis.THREE;
   const TAG_SECONDS = 120;
@@ -278,13 +285,53 @@ async function start() {
   function persist() {
     try {
       localStorage.setItem(storageKey, JSON.stringify({
-        stamps: [...save.stamps], distance: save.distance + player.travel, best: save.best
+        stamps: [...save.stamps], distance: save.distance + player.travel, best: save.best,
+        cash: save.cash, xp: save.xp, autoOpenServer: save.autoOpenServer, passive: save.passive
       }));
     } catch { /* Play can continue when local storage is disabled. */ }
   }
 
+  function rankTitle(xp) {
+    if (xp >= 900) return 'Lv.5 Campus Legend';
+    if (xp >= 500) return 'Lv.4 GSec';
+    if (xp >= 240) return 'Lv.3 Senior';
+    if (xp >= 90) return 'Lv.2 Sophomore';
+    return 'Lv.1 Fresher';
+  }
+
+  function updateRpHud() {
+    const rankEl = $('rp-rank'), cashEl = $('rp-cash'), enEl = $('rp-energy'), hpEl = $('rp-hp');
+    if (!rankEl) return;
+    rankEl.textContent = rankTitle(save.xp);
+    cashEl.textContent = '₹' + save.cash;
+    enEl.textContent = '⚡' + Math.round(energy);
+    enEl.classList.toggle('low', energy < 20);
+    hpEl.textContent = (koUntil > performance.now() ? '💫KO' : '❤️' + Math.round(hp));
+    hpEl.classList.toggle('low', hp < 35);
+  }
+
+  function spawnFloatFx(text, color = '#72e6c7') {
+    const host = $('rp-fx');
+    if (!host) return;
+    const node = document.createElement('div');
+    node.className = 'rp-float';
+    node.style.color = color;
+    node.textContent = text;
+    host.append(node);
+    setTimeout(() => node.remove(), 1450);
+  }
+
+  function awardRp(cashDelta, xpDelta, label = '') {
+    save.cash = Math.max(0, Math.round(save.cash + cashDelta));
+    save.xp = Math.max(0, Math.round(save.xp + xpDelta));
+    updateRpHud();
+    persist();
+    if (label) spawnFloatFx(label, cashDelta >= 0 ? '#ffca56' : '#ff9ba8');
+  }
+
   function selectTarget() {
     const next = trial ? points.get(trial.course.checkpoints[trial.index])
+      : delivery ? { id: 'delivery', name: 'Deliver · ' + delivery.dest.name, marker: delivery.dest.marker || delivery.dest, description: 'Deliver ' + delivery.item + ' for ₹' + delivery.pay }
       : rideTarget ? { id: rideTarget.id, name: modes[rideTarget.mode].name + ' near ' + rideTarget.place, marker: rideTarget }
       : waypoint || (passportGuidance ? campus.destinations.find(place => !save.stamps.has(place.id)) : null);
     target = next ? next.marker ? next : campus.placeDestination(next, player.mode) : null;
@@ -301,17 +348,20 @@ async function start() {
 
   function refreshObjective() {
     // Free roam needs no briefing: shrink the card so the view stays clear.
-    $('mission').classList.toggle('compact', !trial && !rideTarget && !waypoint && !passportGuidance && !tag);
-    UI.kicker.textContent = trial ? trial.course.name.toUpperCase() : rideTarget ? 'PARKED VEHICLE' : waypoint ? 'WAYPOINT'
+    $('mission').classList.toggle('compact', !trial && !delivery && !rideTarget && !waypoint && !passportGuidance && !tag);
+    UI.kicker.textContent = trial ? trial.course.name.toUpperCase() : delivery ? 'CAMPUS DELIVERY · ₹' + delivery.pay
+      : rideTarget ? 'PARKED VEHICLE' : waypoint ? 'WAYPOINT'
       : passportGuidance ? 'CAMPUS PASSPORT' : 'OPEN WORLD';
     UI.title.textContent = target?.name || (passportGuidance ? 'Passport complete' : 'Free roam');
     UI.detail.textContent = trial ? 'Checkpoint ' + (trial.index + 1) + ' of ' + trial.course.checkpoints.length
+      : delivery ? 'Drop ' + delivery.item + ' at ' + delivery.dest.name + ' to earn ₹' + delivery.pay
       : rideTarget ? (isTouch() ? 'Walk up to the vehicle and tap Enter to get in.' : 'Walk up to the vehicle and press Enter to get in.')
       : waypoint ? 'Follow the marker or use the campus map.'
       : target?.description || 'Explore on foot or find a parked ride.';
     readObjectiveDistance();
     UI.progress.style.width = (trial ? trial.index / trial.course.checkpoints.length
       : save.stamps.size / campus.destinations.length) * 100 + '%';
+    updateRpHud();
   }
 
   function readObjectiveDistance() {
@@ -342,6 +392,7 @@ async function start() {
 
   function interactWithVehicle(preferredMode) {
     if (trial) { say('End the time trial to get out.'); return; }
+    if (koUntil > performance.now()) { say('Recovering from knockout…'); return; }
     if (riding) { stopRiding(); return; }
     if (fleet.current) {
       if (Math.abs(player.speed) > 1.1) { say('Brake before getting out.'); return; }
@@ -353,7 +404,23 @@ async function start() {
     if (!available) {
       if (player.mode === 'walk') {
         if (campus.activeInterior) {
-          if (campus.interiors.nearExitDoor(campus.activeInterior, player.x, player.z) || !campus.activeInterior.items) {
+          if (campus.interiors.nearExitDoor(campus.activeInterior, player.x, player.z)) {
+            exitBuildingPortal();
+            return;
+          }
+          if (campus.activeInterior.kind === 'library' || campus.activeInterior.kind === 'lhc') {
+            startCampusActivity('quiz');
+            return;
+          }
+          if (campus.activeInterior.kind === 'sports') {
+            startCampusActivity('badminton');
+            return;
+          }
+          if (campus.activeInterior.kind === 'phc') {
+            healAtPhc();
+            return;
+          }
+          if (!campus.activeInterior.items) {
             exitBuildingPortal();
             return;
           }
@@ -447,16 +514,22 @@ async function start() {
     if (campus.activeInterior) {
       const portal = campus.activeInterior;
       const atDoor = campus.interiors.nearExitDoor(portal, player.x, player.z);
+      const actText = portal.kind === 'library' || portal.kind === 'lhc' ? 'Study Quiz · +₹120'
+        : portal.kind === 'sports' ? 'Badminton Drill · +₹110'
+        : portal.kind === 'phc' ? 'Full Checkup · ₹30' : '';
       const canOrder = !!portal.items && !atDoor;
-      const keyHint = 'E';
-      const text = canOrder ? 'Order · ' + portal.name : 'Exit ' + portal.name;
-      const label = text + ':' + keyHint;
+      const text = !atDoor && actText ? actText : canOrder ? 'Order · ' + portal.name : 'Exit ' + portal.name;
+      const label = text + ':E';
       button.hidden = false;
-      button.onclick = () => canOrder ? openStorePanel(portal) : exitBuildingPortal();
+      button.onclick = () => {
+        if (!atDoor && actText) interactWithVehicle();
+        else if (canOrder) openStorePanel(portal);
+        else exitBuildingPortal();
+      };
       if (label === lastStoreLabel) return;
       lastStoreLabel = label;
       button.setAttribute('aria-label', text);
-      button.innerHTML = vectorIcon(canOrder ? 'cup' : 'pin') + '<span></span><kbd>E</kbd>';
+      button.innerHTML = vectorIcon(canOrder || (!atDoor && actText) ? 'cup' : 'pin') + '<span></span><kbd>E</kbd>';
       button.querySelector('span').textContent = text;
       return;
     }
@@ -560,10 +633,132 @@ async function start() {
       card.append(top, note, foot);
       itemsHost.append(card);
     }
+    if (canServeHere && !delivery) {
+      const gigCard = document.createElement('article');
+      gigCard.className = 'store-item';
+      gigCard.innerHTML = '<div class="store-item-top"><b>Campus Delivery Gig</b><span class="store-badge">₹140</span></div><p>Grab a hot parcel here and ride across campus to deliver it!</p><div class="store-item-foot"><span class="store-price">+45 RP</span><button type="button" class="action store-order-btn">Accept Gig</button></div>';
+      gigCard.querySelector('button').onclick = () => startDeliveryGig(current);
+      itemsHost.append(gigCard);
+    }
     $('store-order-status').textContent = recentOrder
       ? 'Last order: ' + recentOrder.item + ' from ' + recentOrder.store + ' (₹' + recentOrder.price + ')'
       : canServeHere ? 'Order tea, coffee, or snacks and stroll around while holding it!'
         : 'Walk up to this store counter to order fresh.';
+  }
+
+  function startDeliveryGig(store) {
+    if (trial) { say('Finish the time trial first.'); return; }
+    const candidates = campus.destinations.filter(d => Math.hypot(d.x - player.x, d.z - player.z) > 120);
+    const dest = candidates[Math.floor(Math.random() * candidates.length)] || campus.destinations[0];
+    const sampleItem = store.items?.[0]?.name || 'Hot Tiffin Parcel';
+    const dist = Math.hypot(dest.x - player.x, dest.z - player.z);
+    const pay = Math.round(90 + Math.min(110, dist * .12));
+    delivery = { storeName: store.name, item: sampleItem, dest, pay, startedAt: performance.now() };
+    rideTarget = null;
+    waypoint = null;
+    panel.close();
+    selectTarget();
+    audio.chime();
+    triggerEmote('snack', 9000);
+    say('Delivery accepted: ' + sampleItem + ' -> ' + dest.name + ' (₹' + pay + ')');
+    if (network.session) network.sendChat('Heading out to deliver ' + sampleItem + ' to ' + dest.name + '!').catch(() => {});
+  }
+
+  const QUIZ_BANK = [
+    { q: 'Which architectural material defines IIT Jodhpur\'s sandstone facade?', a: ['Jodhpur Pink/Buff Sandstone', 'Italian Marble', 'Bamboo Slate', 'Basalt'], ok: 0 },
+    { q: 'What famous student cafe plaza sits near the sports & residential hub?', a: ['Tapri II', 'Shamiyana Institute Café', 'O-Lane Piazza', 'Clockhouse'], ok: 1 },
+    { q: 'Which IITJ hostel block is also named after the Ashok tree?', a: ['Hostel B2', 'Hostel G1', 'Hostel Y3', 'Hostel O4'], ok: 1 },
+    { q: 'In 3D graphics & shaders, what does PBR stand for?', a: ['Pixel Buffer Rendering', 'Physically Based Rendering', 'Perspective Bound Ray', 'Path Blend Ratio'], ok: 1 },
+    { q: 'Which sports venue on campus houses wooden badminton & squash courts?', a: ['LHC Auditorium', 'New Mess', 'Akash Complex', 'Basic Lab'], ok: 2 },
+    { q: 'What national highway passes right along IIT Jodhpur\'s main gate?', a: ['NH 44', 'NH 62 (Nagaur Road)', 'NH 8', 'NH 27'], ok: 1 }
+  ];
+
+  function healAtPhc() {
+    if (hp >= 100 && energy >= 100) { say('You\'re already at full health & energy!'); return; }
+    if (save.cash < 30 && hp < 100) {
+      hp = 100; energy = Math.max(energy, 85);
+      spawnFloatFx('❤️ Treated Free (Student Care)', '#72e6c7');
+      say('PHC Free Student Care restored 100 HP!');
+      updateRpHud();
+      return;
+    }
+    if (save.cash < 30) { say('Need ₹30 for PHC checkup (earn via Library Quiz or Delivery).'); return; }
+    awardRp(-30, 15, '❤️ Healed 100 HP');
+    hp = 100; energy = 100;
+    audio.chime();
+    say('PHC Checkup complete · Full HP & Energy!');
+  }
+
+  function closeActivity() {
+    activeActivity = null;
+    $('activity-card').hidden = true;
+    resetInput();
+  }
+
+  function startCampusActivity(kind) {
+    releaseLook();
+    resetInput();
+    const card = $('activity-card'), choices = $('act-choices');
+    choices.replaceChildren();
+    activeActivity = kind;
+    if (kind === 'quiz') {
+      const pick = QUIZ_BANK[Math.floor(Math.random() * QUIZ_BANK.length)];
+      $('act-kicker').textContent = (campus.activeInterior?.name || 'CAMPUS') + ' · STUDY SESSION';
+      $('act-title').textContent = 'Campus & Tech Quiz (+₹120)';
+      $('act-prompt').textContent = pick.q;
+      pick.a.forEach((opt, i) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = opt;
+        btn.onclick = () => {
+          closeActivity();
+          energy = Math.max(5, energy - 15);
+          if (i === pick.ok) {
+            awardRp(120, 40, '+₹120 Study Stipend!');
+            audio.chime();
+            say('Correct! Earned ₹120 stipend & +40 RP.');
+          } else {
+            awardRp(25, 10, '+₹25 Effort RP');
+            say('Nice try! +₹25 & +10 RP for attending.');
+          }
+        };
+        choices.append(btn);
+      });
+    } else if (kind === 'badminton') {
+      let score = 0, round = 0;
+      const total = 4;
+      const shots = ['Smash Left 🏸', 'Drop Net 🏸', 'Clear Backhand 🏸'];
+      const nextRally = () => {
+        if (round >= total) {
+          closeActivity();
+          energy = 100; hp = Math.min(100, hp + 25);
+          const cashWon = 70 + score * 15;
+          awardRp(cashWon, 30 + score * 8, '+₹' + cashWon + ' Akash Winner!');
+          audio.chime();
+          triggerEmote('cheer', 2400);
+          say('Badminton Drill complete! Earned ₹' + cashWon + ' & Energy refilled.');
+          return;
+        }
+        const targetShot = shots[Math.floor(Math.random() * shots.length)];
+        $('act-kicker').textContent = 'AKASH SPORTS COMPLEX · RALLY ' + (round + 1) + '/' + total;
+        $('act-title').textContent = 'Return the Shuttle!';
+        $('act-prompt').textContent = 'Coach calls: ' + targetShot + ' — hit the matching return!';
+        choices.replaceChildren();
+        for (const s of shots) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = s;
+          btn.onclick = () => {
+            if (s === targetShot) { score++; audio.chime(); } else audio.bump(4);
+            round++;
+            nextRally();
+          };
+          choices.append(btn);
+        }
+      };
+      nextRally();
+    }
+    card.hidden = false;
   }
 
   function placeRefreshmentOrder(store, item, canServeHere = true) {
@@ -581,13 +776,21 @@ async function start() {
       say('Park and step off your ride to order.');
       return;
     }
+    if (save.cash < item.price) {
+      panel.close();
+      say('Not enough ₹ (' + item.price + ' needed). Earn cash via Library Quiz, Delivery Gig, or Akash Drill!');
+      return;
+    }
     recentOrder = { store: store.name, item: item.name, price: item.price };
     panel.close();
     audio.chime();
+    hp = Math.min(100, hp + (item.prop === 'snack' ? 35 : 22));
+    energy = Math.min(100, energy + (item.prop === 'snack' ? 45 : 35));
+    awardRp(-item.price, 12, '⚡ +Energy & ❤️ Heal');
     triggerEmote(item.prop || 'tea', 32000);
     const bubbleText = (item.prop === 'tea' ? 'Sipping ' : item.prop === 'coffee' ? 'Enjoying ' : 'Grabbed ') + item.name + '!';
     showSelfBubble(bubbleText);
-    say('Ordered ' + item.name + ' at ' + store.name + ' · ₹' + item.price);
+    say('Ordered ' + item.name + ' at ' + store.name + ' · -₹' + item.price);
     if (network.session) {
       network.sendChat('Ordered ' + item.name + ' from ' + store.name + '!').catch(() => {});
     }
@@ -627,6 +830,18 @@ async function start() {
       say('You reached ' + finishedDest.name + ' first!');
       if (player.mode === 'walk') triggerEmote('cheer', 2600);
       network.sendInteraction('all', 'race-finish', finishedDest.id).catch(() => {});
+    }
+    if (delivery) {
+      const dm = delivery.dest.marker || delivery.dest;
+      if (Math.hypot(player.x - dm.x, player.z - dm.z) <= 13 || Math.hypot(player.x - delivery.dest.x, player.z - delivery.dest.z) <= 16) {
+        const done = delivery;
+        delivery = null;
+        awardRp(done.pay, 45, '+₹' + done.pay + ' Delivered!');
+        audio.chime();
+        say('Delivered ' + done.item + ' to ' + done.dest.name + '! +₹' + done.pay + ' & +45 RP');
+        if (player.mode === 'walk' && !riding) triggerEmote('cheer', 2200);
+        collected = true;
+      }
     }
     if (!trial) {
       const reach = waypoint?.trackId ? Math.min(9, Math.hypot(player.x - waypoint.x, player.z - waypoint.z)) : Infinity;
@@ -817,9 +1032,25 @@ async function start() {
     }
     const local = await lanAvailability;
     const canOnline = local || typeof WebSocket !== 'undefined' || typeof BroadcastChannel !== 'undefined';
-    $('lan-setup').hidden = local;
+    $('lan-setup').hidden = !canOnline;
     $('lan-guide').hidden = !local;
     $('join-room').hidden = !canOnline;
+    if ($('auto-open-server')) $('auto-open-server').checked = !!save.autoOpenServer;
+    if ($('passive-mode')) $('passive-mode').checked = !!save.passive;
+  }
+
+  async function joinRoomByCode(code, silent = false) {
+    const clean = (code || 'CAMPUS').trim().toUpperCase();
+    $('room-code').value = clean;
+    const name = $('player-name').value.trim() || identity.name || 'Explorer';
+    identity.name = name;
+    try {
+      localStorage.setItem('iitj-campus-drive-name', name);
+      localStorage.setItem(profileKey, JSON.stringify({ name, profile: player.profile }));
+    } catch {}
+    const transport = (await lanAvailability) ? 'lan' : (typeof WebSocket !== 'undefined' ? 'cloud' : 'local');
+    await network.join(clean, name, player.profile, transport);
+    if (!silent) say('Connected to server ' + clean);
   }
 
   function updateRoom(error) {
@@ -836,6 +1067,7 @@ async function start() {
       $('chat-dock').hidden = true;
       $('toggle-chat').setAttribute('aria-pressed', 'false');
       if (riding) stopRiding(false);
+      if (carrying) dropCarried(false);
     } else if (!roomWelcomed) {
       roomWelcomed = true;
       $('chat-log').replaceChildren();
@@ -857,6 +1089,10 @@ async function start() {
     syncTagBadges();
     if (panel.open && activePanel === 'map') renderMapPlayers(true);
     $('room-link').value = network.invite;
+    const activeCode = (session?.room || $('room-code').value || '').trim().toUpperCase();
+    for (const btn of document.querySelectorAll('[data-server]')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.server === activeCode && online));
+    }
     updatePeerPrompt();
   }
 
@@ -965,12 +1201,24 @@ async function start() {
   function stopRiding(notify = true) {
     if (!riding) return;
     const prev = riding;
+    const isCarry = prev.seat === 'shoulder' || prev.seat === 'piggyback';
     riding = null;
     view.ridingMode = null;
     player.gesture = null;
     player.roll = 0;
-    player.moveTo(fleet.spawnClear(player, 'walk', player.yaw));
-    if (notify) network.sendInteraction(prev.hostId, 'ride-leave').catch(() => {});
+    const clearPt = fleet.spawnClear(player, 'walk', player.yaw);
+    clearPt.elevation = isCarry ? (livePeer(prev.hostId)?.pose?.elevation || 0) : 0;
+    player.moveTo(clearPt);
+    if (notify) network.sendInteraction(prev.hostId, isCarry ? 'carry-drop' : 'ride-leave').catch(() => {});
+    updatePeerPrompt();
+  }
+
+  function dropCarried(notify = true) {
+    if (!carrying) return;
+    const prev = carrying;
+    carrying = null;
+    if (!riding && (player.gesture === 'carry-host' || player.gesture === 'carry-back')) player.gesture = null;
+    if (notify) network.sendInteraction(prev.guestId, 'carry-drop').catch(() => {});
     updatePeerPrompt();
   }
 
@@ -990,6 +1238,8 @@ async function start() {
     highfive: { verb: 'high-fived', ideal: .95, mirror: true, ms: 2400 },
     fistbump: { verb: 'fist-bumped', ideal: .85, mirror: true, ms: 2200 },
     hug: { verb: 'hugged', ideal: .5, mirror: true, ms: 2600 },
+    kiss: { verb: 'kissed', ideal: .42, mirror: true, ms: 2200 },
+    propose: { verb: 'proposed to', ideal: .82, mirror: false, ms: 3400 },
     namaste: { verb: 'greeted', ideal: 1.35, mirror: true, ms: 2600 },
     wave: { verb: 'waved at', ideal: 0, mirror: false, ms: 2500 },
     dance: { verb: 'invited to dance with', ideal: 0, mirror: false, ms: 5000 },
@@ -1028,7 +1278,102 @@ async function start() {
         if (evt.kind === 'dance') {
           pendingInvite = { kind: 'dance', fromId: evt.fromId, fromName: evt.fromName, expires: performance.now() + 10_000 };
         }
+        if (evt.kind === 'hug' || evt.kind === 'kiss') {
+          spawnFloatFx(evt.kind === 'kiss' ? '❤️ 💋' : '❤️', '#ff94b8');
+          if (isMine || evt.targetId === me) awardRp(0, 10, '');
+        }
+        if (evt.kind === 'propose') {
+          spawnFloatFx('💐 💍', '#ffcb55');
+          if (evt.targetId === me) {
+            say('💐 ' + evt.fromName + ' proposed to you!');
+            if (player.mode === 'walk' && !riding && !carrying) triggerEmote('cheer', 2800);
+          }
+          if (isMine || evt.targetId === me) awardRp(0, 20, '');
+        }
       }
+    } else if (evt.kind === 'gift' && evt.targetId === me) {
+      const amt = Math.max(10, Math.min(200, Number(evt.label) || 50));
+      awardRp(amt, 15, '+₹' + amt + ' Gift 🎁');
+      audio.chime();
+      say(evt.fromName + ' gifted you ₹' + amt + '!');
+      addChatLine('', evt.fromName + ' gifted you ₹' + amt + '!', true);
+    } else if (evt.kind === 'carry-request' && evt.targetId === me) {
+      const seat = evt.label === 'piggyback' ? 'piggyback' : 'shoulder';
+      if (riding || carrying || player.mode !== 'walk') {
+        network.sendInteraction(evt.fromId, 'carry-decline').catch(() => {});
+      } else {
+        pendingInvite = { kind: 'carry', seat, fromId: evt.fromId, fromName: evt.fromName, expires: performance.now() + 18_000 };
+        say(evt.fromName + ' wants to give you a ' + (seat === 'piggyback' ? 'piggyback' : 'shoulder') + ' ride!' + (isTouch() ? ' Tap Hop on.' : ' Press F to hop on.'));
+        addChatLine('', evt.fromName + ' offered a ' + (seat === 'piggyback' ? 'piggyback' : 'carry') + '.', true);
+      }
+    } else if (evt.kind === 'carry-accept' && evt.targetId === me) {
+      const seat = evt.label === 'piggyback' ? 'piggyback' : 'shoulder';
+      carrying = { guestId: evt.fromId, guestName: evt.fromName, seat };
+      awardRp(0, 10, '🤝 Carrying!');
+      audio.chime();
+      say('Carrying ' + evt.fromName + (isTouch() ? ' · Tap Set down.' : ' · Press F to set down.'));
+      addChatLine('', 'Now carrying ' + evt.fromName + '.', true);
+    } else if (evt.kind === 'carry-decline' && evt.targetId === me) {
+      say(evt.fromName + ' declined the carry invite.');
+    } else if (evt.kind === 'carry-drop') {
+      if (riding && riding.hostId === evt.fromId && evt.targetId === me) {
+        stopRiding(false);
+        say(evt.fromName + ' set you down.');
+      } else if (carrying && carrying.guestId === evt.fromId) {
+        dropCarried(false);
+        say(evt.fromName + ' hopped off.');
+      }
+    } else if ((evt.kind === 'punch' || evt.kind === 'kick') && evt.targetId === me) {
+      const attacker = livePeer(evt.fromId);
+      if (save.passive) {
+        say(evt.fromName + ' threw a ' + evt.kind + ' (blocked by Passive Mode).');
+      } else if (koUntil <= performance.now() && (!attacker || Math.hypot(attacker.pose.x - player.x, attacker.pose.z - player.z) < 4.5)) {
+        if (riding) stopRiding(true);
+        if (carrying) dropCarried(true);
+        const dmg = evt.kind === 'kick' ? 22 : 14;
+        hp = Math.max(0, hp - dmg);
+        lastHitAt = performance.now();
+        audio.bump(6.5);
+        if (attacker && player.mode === 'walk') {
+          const dx = player.x - attacker.pose.x, dz = player.z - attacker.pose.z;
+          const dist = Math.hypot(dx, dz) || 1;
+          const nx = player.x + dx / dist * .45, nz = player.z + dz / dist * .45;
+          if (!campus.blocked(nx, nz, .35, player.elevation) && !player.obstacleAt?.(nx, nz, .35)) {
+            player.x = nx; player.z = nz;
+          }
+        }
+        spawnFloatFx('-' + dmg + ' ❤️', '#ff8b7d');
+        if (hp <= 0) {
+          koUntil = performance.now() + 8500;
+          triggerEmote('ko', 8600);
+          network.sendInteraction(evt.fromId, 'ko').catch(() => {});
+          say('Knocked out by ' + evt.fromName + '! Recovering in 8s (or get revived!).');
+          addChatLine('', evt.fromName + ' knocked you out!', true);
+        } else {
+          triggerEmote('hit', 420);
+          network.sendInteraction(evt.fromId, 'hit', String(dmg)).catch(() => {});
+          say(evt.fromName + ' landed a ' + evt.kind + ' (-' + dmg + ' HP)!');
+        }
+      }
+    } else if (evt.kind === 'hit' && evt.targetId === me) {
+      const dmg = Number(evt.label) || 14;
+      spawnFloatFx('💥 HIT -' + dmg, '#ffd478');
+      awardRp(0, 8, '');
+      audio.bump(4.5);
+    } else if (evt.kind === 'ko' && evt.targetId === me) {
+      spawnFloatFx('🥊 KNOCKOUT! +₹60', '#ffd478');
+      awardRp(60, 45, '');
+      audio.chime();
+      say('Knocked out ' + evt.fromName + '! +₹60 & +45 RP');
+      addChatLine('', 'Knocked out ' + evt.fromName + ' in a campus brawl!', true);
+    } else if (evt.kind === 'revive' && evt.targetId === me) {
+      hp = Math.max(hp, 55);
+      koUntil = -Infinity;
+      if (player.emote === 'ko') player.setEmote('none');
+      spawnFloatFx('🩹 Revived +55 ❤️', '#72e6c7');
+      audio.chime();
+      say(evt.fromName + ' helped you up!');
+      addChatLine('', evt.fromName + ' revived you!', true);
     } else if (evt.kind === 'ride-request' && evt.targetId === me) {
       addChatLine('', evt.fromName + ' hopped on with you!', true);
       say(evt.fromName + ' hopped on with you!');
@@ -1098,6 +1443,31 @@ async function start() {
     if (!peer) return;
     const pose = livePeer(peer.id)?.pose || peer.pose;
     if (kind === 'ride') { hopOnPeer(peer); return; }
+    if (kind === 'punch' || kind === 'kick') { triggerMelee(kind); return; }
+    if (kind === 'carry-shoulder' || kind === 'carry-piggyback') {
+      if (player.mode !== 'walk' || riding || carrying) { say('Step out on foot first to carry someone.'); return; }
+      if (pose?.mode !== 'walk') { say(peer.name + ' needs to be on foot.'); return; }
+      const seat = kind === 'carry-piggyback' ? 'piggyback' : 'shoulder';
+      network.sendInteraction(peer.id, 'carry-request', seat).catch(() => {});
+      say('Invited ' + peer.name + ' for a ' + (seat === 'piggyback' ? 'piggyback' : 'shoulder') + ' carry.');
+      return;
+    }
+    if (kind === 'revive') {
+      network.sendInteraction(peer.id, 'revive').catch(() => {});
+      awardRp(20, 20, '+₹20 +20 RP Rescued!');
+      audio.chime();
+      say('Revived ' + peer.name + '!');
+      return;
+    }
+    if (kind === 'gift') {
+      if (save.cash < 50) { say('Need ₹50 to gift.'); return; }
+      awardRp(-50, 25, '-₹50 🎁 Gifted');
+      network.sendInteraction(peer.id, 'gift', '50').catch(() => {});
+      audio.chime();
+      say('Sent ₹50 gift to ' + peer.name + ' (+25 RP)!');
+      addChatLine('', 'Gifted ₹50 to ' + peer.name + '.', true);
+      return;
+    }
     if (kind === 'race') {
       const dest = campus.destinations.find(d => Math.hypot(d.x - player.x, d.z - player.z) > 180) || campus.destinations[0];
       network.sendInteraction(peer.id, 'race-invite', dest.id).catch(() => {});
@@ -1141,6 +1511,21 @@ async function start() {
     } else if (inv.kind === 'dance') {
       triggerEmote('dance', 5000);
       network.sendInteraction(inv.fromId, 'dance').catch(() => {});
+    } else if (inv.kind === 'carry') {
+      const host = livePeer(inv.fromId);
+      if (!host || host.pose.mode !== 'walk' || player.mode !== 'walk') {
+        say('Carry host moved away or switched vehicles.');
+      } else {
+        if (carrying) dropCarried(true);
+        const seat = inv.seat === 'piggyback' ? 'piggyback' : 'shoulder';
+        riding = { hostId: inv.fromId, hostName: inv.fromName, mode: 'walk', seat };
+        player.setMode('walk');
+        player.gesture = seat === 'piggyback' ? 'piggyback' : 'carried-shoulder';
+        player.elevation = (host.pose.y || 0) + (seat === 'piggyback' ? .55 : .92);
+        view.ridingMode = null;
+        network.sendInteraction(inv.fromId, 'carry-accept', seat).catch(() => {});
+        say('Hopped on ' + inv.fromName + '!' + (isTouch() ? ' Tap Hop off to get down.' : ' Press F or Enter to get down.'));
+      }
     }
     updatePeerPrompt();
   }
@@ -1151,18 +1536,24 @@ async function start() {
     if (pendingInvite && now > pendingInvite.expires) pendingInvite = null;
     if (!network.session) { box.hidden = true; return; }
     let key = 'none', label = '', actions = [];
-    if (riding) {
-      key = 'riding:' + riding.hostId;
-      label = 'Riding with ' + riding.hostName;
-      actions = [{ text: 'Hop off (F)', primary: true, run: () => stopRiding() }];
+    if (carrying) {
+      key = 'carrying:' + carrying.guestId;
+      label = 'Carrying ' + carrying.guestName;
+      actions = [{ text: 'Set down (F)', primary: true, run: () => dropCarried() }];
+    } else if (riding) {
+      const isCarry = riding.seat === 'shoulder' || riding.seat === 'piggyback';
+      key = 'riding:' + riding.hostId + ':' + riding.seat;
+      label = (isCarry ? 'Carried by ' : 'Riding with ') + riding.hostName;
+      actions = [{ text: isCarry ? 'Get down (F)' : 'Hop off (F)', primary: true, run: () => stopRiding() }];
     } else if (pendingInvite) {
       key = 'inv:' + pendingInvite.kind + ':' + pendingInvite.fromId;
       const inviteLabels = {
         race: pendingInvite.fromName + ' · Race to ' + pendingInvite.dest?.name,
         tag: pendingInvite.fromName + ' wants to play tag',
-        dance: pendingInvite.fromName + ' is dancing!'
+        dance: pendingInvite.fromName + ' is dancing!',
+        carry: pendingInvite.fromName + ' · ' + (pendingInvite.seat === 'piggyback' ? 'Piggyback' : 'Shoulder carry')
       };
-      const acceptLabels = { race: 'Accept race (F)', tag: 'Play tag (F)', dance: 'Join dance (F)' };
+      const acceptLabels = { race: 'Accept race (F)', tag: 'Play tag (F)', dance: 'Join dance (F)', carry: 'Hop on (F)' };
       label = inviteLabels[pendingInvite.kind];
       actions = [
         { text: acceptLabels[pendingInvite.kind], primary: true, run: acceptPendingInvite },
@@ -1171,6 +1562,7 @@ async function start() {
           run: () => {
             if (pendingInvite?.kind === 'race') network.sendInteraction(pendingInvite.fromId, 'race-decline').catch(() => {});
             if (pendingInvite?.kind === 'tag') network.sendInteraction(pendingInvite.fromId, 'tag-decline').catch(() => {});
+            if (pendingInvite?.kind === 'carry') network.sendInteraction(pendingInvite.fromId, 'carry-decline').catch(() => {});
             pendingInvite = null;
             updatePeerPrompt();
           }
@@ -1187,8 +1579,13 @@ async function start() {
       } else if (near) {
         const { peer, pose } = near;
         const canRide = player.mode === 'walk' && rideSeats.has(pose?.mode);
-        key = 'near:' + peer.id + ':' + (canRide ? pose.mode : 'foot') + ':' + (tag ? 'tag' : '');
+        const bothFoot = player.mode === 'walk' && (!pose || pose.mode === 'walk');
+        const isKo = pose?.emote === 'ko';
+        key = 'near:' + peer.id + ':' + (pose?.mode || 'walk') + ':' + (isKo ? 'ko' : '') + ':' + (tag ? 'tag' : '') + ':' + (save.passive ? 'p' : '');
         label = peer.name;
+        if (isKo && player.mode === 'walk') {
+          actions.push({ group: 'RP', text: 'Revive 🩹', primary: true, run: () => sendPeerAction(peer, 'revive') });
+        }
         if (canRide) {
           const rideText = pose.mode === 'car' ? 'Hop in car (F)'
             : pose.mode === 'scooter' ? 'Sit behind scooty (F)' : 'Sit on cycle (F)';
@@ -1196,10 +1593,21 @@ async function start() {
         }
         actions.push(
           { group: 'Greet', text: 'Wave', run: () => sendPeerAction(peer, 'wave') },
-          { group: 'Greet', text: 'High-five', primary: !canRide, run: () => sendPeerAction(peer, 'highfive') },
+          { group: 'Greet', text: 'High-five', primary: !canRide && !isKo, run: () => sendPeerAction(peer, 'highfive') },
           { group: 'Greet', text: 'Fist bump', run: () => sendPeerAction(peer, 'fistbump') },
-          { group: 'Greet', text: 'Hug', run: () => sendPeerAction(peer, 'hug') },
+          { group: 'Greet', text: 'Hug 🤗', run: () => sendPeerAction(peer, 'hug') },
           { group: 'Greet', text: 'Namaste', run: () => sendPeerAction(peer, 'namaste') },
+          { group: 'RP', text: 'Kiss ❤️', run: () => sendPeerAction(peer, 'kiss') },
+          { group: 'RP', text: 'Propose 💐', run: () => sendPeerAction(peer, 'propose') },
+          ...(bothFoot ? [
+            { group: 'RP', text: 'Carry', run: () => sendPeerAction(peer, 'carry-shoulder') },
+            { group: 'RP', text: 'Piggyback', run: () => sendPeerAction(peer, 'carry-piggyback') }
+          ] : []),
+          { group: 'RP', text: 'Gift ₹50', run: () => sendPeerAction(peer, 'gift') },
+          ...(bothFoot ? [
+            { group: 'Spar', text: 'Punch (J)', run: () => sendPeerAction(peer, 'punch') },
+            { group: 'Spar', text: 'Kick (K)', run: () => sendPeerAction(peer, 'kick') }
+          ] : []),
           { group: 'Hang out', text: 'Selfie', run: () => sendPeerAction(peer, 'selfie') },
           { group: 'Hang out', text: 'Share chai', run: () => sendPeerAction(peer, 'chai') },
           { group: 'Hang out', text: 'Dance', run: () => sendPeerAction(peer, 'dance') },
@@ -1260,6 +1668,7 @@ async function start() {
 
   function triggerPrimaryPeerAction() {
     if (!network.session) return false;
+    if (carrying) { dropCarried(); return true; }
     if (riding) { stopRiding(); return true; }
     if (pendingInvite) { acceptPendingInvite(); return true; }
     const near = network.nearestPeer(player, 6.2);
@@ -1267,6 +1676,34 @@ async function start() {
     peerMenuFor = peerMenuFor === near.peer.id ? '' : near.peer.id;
     updatePeerPrompt();
     return true;
+  }
+
+  function triggerMelee(kind = 'punch') {
+    if (creatorOpen || panel.open || activeActivity) return;
+    if (player.mode !== 'walk' || riding || carrying) {
+      say('Step onto your feet before sparring.');
+      return;
+    }
+    const now = performance.now();
+    if (koUntil > now) { say('Still recovering from knockout!'); return; }
+    if (now < meleeCooldownUntil) return;
+    meleeCooldownUntil = now + (kind === 'kick' ? 560 : 420);
+    if (energy < 6) { say('Out of stamina! Grab chai or rest.'); return; }
+    energy = Math.max(0, energy - 6);
+    triggerEmote(kind, kind === 'kick' ? 650 : 520);
+    audio.bump(3.5);
+    const near = network.nearestPeer(player, 2.65);
+    if (!near || near.pose?.mode !== 'walk') return;
+    if (near.pose?.emote === 'ko') {
+      say(near.peer.name + ' is already knocked out! Press F to Revive.');
+      return;
+    }
+    if (save.passive) {
+      say('Passive Mode is on — turn it off in Online to spar with players.');
+      return;
+    }
+    player.walkDirection = player.yaw = heading(near.pose.x - player.x, near.pose.z - player.z);
+    network.sendInteraction(near.peer.id, kind).catch(() => {});
   }
 
   function cameraHeading() {
@@ -1700,6 +2137,9 @@ async function start() {
       if (player.mode === 'walk') motion = clamp(motion - stick.y, -1, 1);
       else if (Math.abs(stick.y) > .55) motion = clamp(motion - Math.sign(stick.y), -1, 1);
     }
+    if (koUntil > performance.now() || activeActivity) {
+      return { forward: false, back: false, left: false, right: false, brake: false, boost: false, motion: 0, steer: 0 };
+    }
     state.motion = motion;
     state.steer = steer;
     return state;
@@ -1797,6 +2237,7 @@ async function start() {
       }
     }
     readObjectiveDistance();
+    updateRpHud();
   }
 
   function updateMarker() {
@@ -1839,22 +2280,38 @@ async function start() {
     }
     const paused = panel.open || document.hidden;
     if (!paused) {
+      if (koUntil > time) {
+        if (player.emote !== 'ko') player.setEmote('ko');
+      } else if (hp <= 0) {
+        hp = 50;
+        if (player.emote === 'ko') player.setEmote('none');
+        spawnFloatFx('Recovered ❤️', '#72e6c7');
+      } else if (time - lastHitAt > 7000 && hp < 100) {
+        hp = Math.min(100, hp + dt * 1.8);
+      }
+      if (carrying && !network.peers.has(carrying.guestId)) {
+        dropCarried(false);
+        say('Carried friend disconnected.');
+      }
       if (riding) {
         const hostState = network.peers.get(riding.hostId);
         const hostPose = hostState?.peer?.pose;
-        if (!hostPose || !rideSeats.has(hostPose.mode)) {
+        const isCarry = riding.seat === 'shoulder' || riding.seat === 'piggyback';
+        const validHost = hostPose && (isCarry ? hostPose.mode === 'walk' : rideSeats.has(hostPose.mode));
+        if (!validHost) {
           stopRiding(false);
-          say('Your ride ended.');
+          say(isCarry ? 'Set down on the ground.' : 'Your ride ended.');
         } else {
           const hostRef = hostState?.avatar
-            ? { x: hostState.avatar.x, z: hostState.avatar.z, yaw: hostState.avatar.yaw, mode: hostPose.mode }
+            ? { x: hostState.avatar.x, z: hostState.avatar.z, y: hostState.avatar.elevation || hostPose.y || 0, yaw: hostState.avatar.yaw, mode: hostPose.mode }
             : hostPose;
           const seat = seatOffset(hostRef, riding.seat);
           riding.mode = hostPose.mode;
-          riding.seat = hostPose.mode === 'scooter' ? 'pillion' : hostPose.mode;
-          view.ridingMode = hostPose.mode;
+          riding.seat = isCarry ? riding.seat : (hostPose.mode === 'scooter' ? 'pillion' : hostPose.mode);
+          view.ridingMode = isCarry ? null : hostPose.mode;
           player.x = seat.x;
           player.z = seat.z;
+          player.elevation = isCarry ? (seat.y || 0) : 0;
           player.yaw = seat.yaw;
           player.speed = hostPose.speed || 0;
           player.gesture = seat.gesture;
@@ -1863,7 +2320,18 @@ async function start() {
           player.sync(0, 0, null);
         }
       }
+      if (!riding) {
+        player.gesture = carrying ? (carrying.seat === 'piggyback' ? 'carry-back' : 'carry-host') : null;
+      }
       const input = inputState();
+      if (player.mode === 'walk' && !riding) {
+        const sprinting = input.boost && Math.abs(input.motion) > .05 && energy > 2;
+        if (sprinting) energy = Math.max(0, energy - dt * 11);
+        else energy = Math.min(100, energy + dt * (Math.abs(input.motion) < .05 ? 11 : 4.5));
+        if (energy <= 2) input.boost = false;
+      } else {
+        energy = Math.min(100, energy + dt * 6);
+      }
       const motionInput = input.motion;
       const steerInput = input.steer;
       const lookIdle = time - view.lastLook;
@@ -2032,6 +2500,27 @@ async function start() {
     const transport = (await lanAvailability) ? 'lan' : (typeof WebSocket !== 'undefined' ? 'cloud' : 'local');
     await network.join(room, name, player.profile, transport);
   };
+  for (const btn of document.querySelectorAll('[data-server]')) {
+    btn.onclick = () => {
+      joinRoomByCode(btn.dataset.server).catch(() => say('Could not switch server.'));
+    };
+  }
+  if ($('auto-open-server')) {
+    $('auto-open-server').onchange = e => {
+      save.autoOpenServer = !!e.target.checked;
+      persist();
+      say(save.autoOpenServer ? 'Auto-join Open Campus Server enabled.' : 'Auto-join disabled.');
+    };
+  }
+  if ($('passive-mode')) {
+    $('passive-mode').onchange = e => {
+      save.passive = !!e.target.checked;
+      persist();
+      updatePeerPrompt();
+      say(save.passive ? 'Passive Mode ON (no PvP hits).' : 'Passive Mode OFF (campus brawls allowed!).');
+    };
+  }
+  if ($('act-close')) $('act-close').onclick = closeActivity;
   $('leave-room').onclick = () => {
     network.leave();
     $('room-status').textContent = 'You left the room.';
@@ -2121,6 +2610,13 @@ async function start() {
     }
     for (const btn of document.querySelectorAll('[data-eyewear]')) {
       btn.setAttribute('aria-pressed', String(btn.dataset.eyewear === draftProfile.eyewear));
+    }
+    const beardGroup = $('beard-group');
+    if (beardGroup) {
+      beardGroup.hidden = draftProfile.gender !== 'boy';
+      for (const btn of beardGroup.querySelectorAll('[data-beard]')) {
+        btn.setAttribute('aria-pressed', String(btn.dataset.beard === (draftProfile.beard || 'none')));
+      }
     }
     const hairList = $('hair-list');
     hairList.replaceChildren();
@@ -2216,6 +2712,9 @@ async function start() {
   for (const btn of document.querySelectorAll('[data-eyewear]')) {
     btn.onclick = () => { draftProfile.eyewear = btn.dataset.eyewear; applyDraft(); };
   }
+  for (const btn of document.querySelectorAll('[data-beard]')) {
+    btn.onclick = () => { draftProfile.beard = btn.dataset.beard; applyDraft(); };
+  }
   $('creator-random').onclick = () => {
     draftProfile = randomProfile(draftProfile.gender);
     applyDraft();
@@ -2238,11 +2737,18 @@ async function start() {
     } catch {}
     const wasFirst = firstStart;
     closeCreator();
+    updateRpHud();
     say('Welcome to IITJ, ' + chosenName + '!');
     if (wasFirst && isTouch()) {
       if (innerHeight > innerWidth) setTimeout(() => say('Tip: turn your phone sideways for a wider view'), 3400);
     }
-    if (wasFirst && invitedRoom && $('room-code').value === invitedRoom) openPanel('online');
+    if (wasFirst) {
+      const targetRoom = invitedRoom || (save.autoOpenServer ? ($('room-code').value.trim().toUpperCase() || 'CAMPUS') : '');
+      if (targetRoom && !network.session) {
+        joinRoomByCode(targetRoom, !invitedRoom).catch(() => {});
+        if (invitedRoom) openPanel('online');
+      }
+    }
   };
   $('sound').onclick = async () => {
     try {
@@ -2618,8 +3124,11 @@ async function start() {
       KeyY: () => { if (network.session) { toggleChat(true); $('chat-input').focus(); } else openPanel('online'); },
       Slash: () => { if (network.session) { toggleChat(true); $('chat-input').focus(); } },
       KeyF: () => { if (!triggerPrimaryPeerAction()) say('Walk closer to another player to interact.'); },
+      KeyJ: () => triggerMelee('punch'),
+      KeyK: () => triggerMelee('kick'),
       KeyC: camera, KeyT: changeLight, KeyR: recover,
       Escape: () => {
+        if (activeActivity) { closeActivity(); return; }
         if (peerMenuFor) { peerMenuFor = ''; updatePeerPrompt(); return; }
         if (performance.now() - lookReleasedAt > 250) resetLook(false);
       },

@@ -224,6 +224,28 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 @media(max-width:455px){.compass{display:none}.topbar{grid-template-columns:1fr auto}.sound-tool{display:none}.mission{width:198px}.mission p{display:none}.mission-foot{margin-top:8px}.mission-actions{gap:4px}.text-button{font-size:.69rem}.text-button svg{width:12px;height:12px}.mode-list button{min-width:42px;flex-direction:column;gap:2px;padding-inline:2px}.speed{width:65px}.speed-row{gap:4px}.speed-row strong{font-size:1.43rem}.speed-row span,.speed-meta{font-size:.48rem}.minimap{width:66px}.mini-tag{font-size:.51rem}.map-options{flex-wrap:wrap}.select-wrap{flex-basis:100%}.panel-head,.panel-body{padding:12px}.stamp-grid{gap:5px}.stamp{padding:8px}}
 @media(max-width:352px){.hud{inset-inline:6px;gap:4px}.mode-list button{min-width:39px;font-size:.65rem}.speed{width:59px}.minimap{width:57px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:0s!important}}
+/* Student RP status strip, open server presets, activity quiz & floating RP FX */
+.rp-hud{display:flex;flex-wrap:wrap;align-items:center;gap:5px 7px;margin-bottom:8px;padding-bottom:7px;border-bottom:1px solid var(--line);font:650 .69rem var(--mono);color:#dce8e3}
+.rp-rank{background:#72e6c720;border:1px solid #72e6c766;color:var(--mint);padding:2px 6px;border-radius:6px}
+.rp-cash{color:var(--yellow);font-weight:800}
+.rp-stat{color:#bfe6f4}
+.rp-hp{color:#ff9ba8}
+.rp-hud .low{color:#ff5b6c;animation:rpblink 1s ease infinite}
+@keyframes rpblink{50%{opacity:.55}}
+.server-presets{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 10px}
+.server-pill{font-size:.77rem;padding:6px 10px}
+.rp-toggles{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:12px;font-size:.81rem;color:#c9dde0}
+.rp-fx{position:absolute;inset:0;pointer-events:none;z-index:5;overflow:hidden}
+.rp-float{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);font:800 1.25rem Inter,sans-serif;text-shadow:0 2px 10px #06131a;animation:rpfloat 1.4s cubic-bezier(.16,.85,.32,1) forwards;white-space:nowrap}
+@keyframes rpfloat{0%{opacity:0;transform:translate(-50%,-10%) scale(.7)}18%{opacity:1;transform:translate(-50%,-45%) scale(1.12)}100%{opacity:0;transform:translate(-50%,-165%) scale(.96)}}
+.activity-card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:6;width:min(410px,calc(100% - 32px));border-radius:16px;padding:18px;display:grid;gap:10px}
+.activity-card h3{margin:0;font-size:1.2rem;letter-spacing:-.02em}
+.activity-card p#act-prompt{margin:0;color:#d6e4e8;font-size:.9rem;line-height:1.45}
+.act-choices{display:grid;gap:7px}
+.act-choices button{text-align:left;padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:#ffffff10;color:#f5f2e6;font:650 .86rem Inter,sans-serif}
+.act-choices button:hover{background:#72e6c728;border-color:var(--mint)}
+.act-close{justify-self:end;min-height:34px;padding:6px 12px;font-size:.78rem}
+.touch .rp-hud{display:none}
 /* Multiplayer peer actions, grouped */
 .peer-buttons{display:grid;gap:5px;justify-items:center}
 .peer-row{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:5px}

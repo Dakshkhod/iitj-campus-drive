@@ -120,6 +120,12 @@
     </header>
 
     <section id="mission" class="mission glass" aria-label="Current objective">
+      <div id="rp-hud" class="rp-hud" aria-label="Student status">
+        <span id="rp-rank" class="rp-rank">Lv.1 Fresher</span>
+        <span id="rp-cash" class="rp-cash">₹500</span>
+        <span id="rp-energy" class="rp-stat" title="Energy — eat/drink at Tapri or Shamiyana to refill">⚡100</span>
+        <span id="rp-hp" class="rp-stat rp-hp" title="Health — visit PHC or drink Chai to heal">❤️100</span>
+      </div>
       <div class="mission-top">
         <span class="mission-icon"><svg><use href="#i-pin"/></svg></span>
         <div><div id="objective-kicker" class="eyebrow">OPEN WORLD</div><h2 id="objective-title">Free roam</h2></div>
@@ -150,6 +156,14 @@
       </form>
     </aside>
 
+    <div id="rp-fx" class="rp-fx" aria-hidden="true"></div>
+    <aside id="activity-card" class="activity-card glass" hidden aria-live="polite">
+      <p id="act-kicker" class="eyebrow">CAMPUS ACTIVITY</p>
+      <h3 id="act-title">Campus Challenge</h3>
+      <p id="act-prompt"></p>
+      <div id="act-choices" class="act-choices"></div>
+      <button type="button" id="act-close" class="secondary act-close">Close</button>
+    </aside>
     <div id="emote-bar" class="emote-bar glass" aria-label="Character emotes" hidden>
       <button type="button" data-emote="wave">Wave</button>
       <button type="button" data-emote="dance">Dance</button>
@@ -158,6 +172,9 @@
       <button type="button" data-emote="namaste">Namaste</button>
       <button type="button" data-emote="clap">Clap</button>
       <button type="button" data-emote="laugh">Laugh</button>
+      <button type="button" data-emote="propose">Propose</button>
+      <button type="button" data-emote="punch">Punch</button>
+      <button type="button" data-emote="kick">Kick</button>
       <button type="button" data-emote="selfie">Selfie</button>
     </div>
     <figure id="photo-card" class="photo-card glass" hidden>
@@ -257,8 +274,17 @@
       <section id="passport-panel" class="panel-body" hidden><p>Visit each landmark to earn its stamp. Select a location to set a waypoint.</p><div id="stamp-grid" class="stamp-grid"></div><button id="guide-passport" class="secondary">Guide me to the next stamp</button></section>
       <section id="circuit-panel" class="panel-body" hidden><p>Drive through every checkpoint in order to set a personal best. You can retry any course.</p><div id="course-list" class="course-list"></div><button id="stop-circuit" class="secondary" hidden>End current trial</button></section>
       <section id="online-panel" class="panel-body" hidden>
-        <div id="lan-setup" hidden>
-          <p>Enter any room code to play live with friends across different laptops or phones over the internet, then share the invite link.</p>
+        <div id="lan-setup">
+          <p>Play live on the <strong>Open Campus Server</strong> with students anywhere, or pick a hangout shard / private room code.</p>
+          <div class="server-presets" role="group" aria-label="Quick public servers">
+            <button type="button" class="pill server-pill" data-server="CAMPUS">Open Campus (CAMPUS)</button>
+            <button type="button" class="pill server-pill" data-server="SHAMIYANA">Shamiyana Hangout</button>
+            <button type="button" class="pill server-pill" data-server="TAPRI">New Tapri Grove</button>
+          </div>
+          <div class="rp-toggles">
+            <label class="look-check"><input id="auto-open-server" type="checkbox" checked> Auto-join Open Server on start</label>
+            <label class="look-check"><input id="passive-mode" type="checkbox"> Passive Mode (no sparring hits)</label>
+          </div>
         </div>
         <p id="lan-guide" hidden>Open the same game address on each device connected to your Wi-Fi, then join the same room.</p>
         <form id="join-room" class="map-options room-options">
@@ -296,7 +322,7 @@
       </section>
       <section id="help-panel" class="panel-body" hidden>
         <dl class="controls-list touch-help"><div><dt>Move</dt><dd>Drag anywhere on the left side</dd></div><div><dt>Look around</dt><dd>Drag on the right side</dd></div><div><dt>Zoom the camera</dt><dd>Pinch with two fingers</dd></div><div><dt>Run</dt><dd>Tap <b>Run</b>; it stops when you let go</dd></div><div><dt>Drive</dt><dd>Joystick steers · <b>Gas</b> / <b>Brake</b> (hold Brake to reverse)</dd></div><div><dt>Tighter turns in the car</dt><dd>Hold <b>Drift</b> while steering</dd></div><div><dt>Get in, order, interact</dt><dd>Tap the button that pops up</dd></div><div><dt>Walk / find a ride</dt><dd>Vehicle button under the map</dd></div><div><dt>Campus map</dt><dd>Tap the minimap</dd></div><div><dt>Passport, time trials, time of day</dt><dd>The ··· menu</dd></div></dl>
-        <dl class="controls-list key-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Tighter turn in the car</dt><dd>Hold <kbd>Space</kbd> while steering</dd></div><div><dt>Look around (360°)</dt><dd>Click the scene, then move the mouse · drag on touch</dd></div><div><dt>Zoom / recentre camera / free cursor</dt><dd>Mouse wheel / <kbd>V</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Get in or out near a vehicle</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Order refreshments at Shamiyana</dt><dd><kbd>E</kbd> at counter or <kbd>B</kbd> in plaza</dd></div><div><dt>Emotes / Talk in room</dt><dd><kbd>Q</kbd> / <kbd>Y</kbd></dd></div><div><dt>Interact with nearby player (greet, selfie, chai, race, tag, ride)</dt><dd><kbd>F</kbd></dd></div><div><dt>Map: pan / zoom / select / waypoint / ping</dt><dd>Drag or <kbd>WASD</kbd> / scroll or <kbd>+</kbd><kbd>−</kbd> / click / double-click or <kbd>Enter</kbd> / right-click or <kbd>P</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer / style</dt><dd><kbd>M</kbd> / <kbd>G</kbd> / <kbd>P</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
+        <dl class="controls-list key-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Tighter turn in the car</dt><dd>Hold <kbd>Space</kbd> while steering</dd></div><div><dt>Look around (360°)</dt><dd>Click the scene, then move the mouse · drag on touch</dd></div><div><dt>Zoom / recentre camera / free cursor</dt><dd>Mouse wheel / <kbd>V</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Get in/out, enter building, order or study</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Order refreshments / delivery jobs</dt><dd><kbd>E</kbd> at counter or <kbd>B</kbd> nearby</dd></div><div><dt>Emotes / Talk in open server</dt><dd><kbd>Q</kbd> / <kbd>Y</kbd></dd></div><div><dt>Interact with player (hug, kiss, carry, fight, race, gift)</dt><dd><kbd>F</kbd></dd></div><div><dt>Spar / fight on foot (Punch / Kick)</dt><dd><kbd>J</kbd> / <kbd>K</kbd></dd></div><div><dt>Map: pan / zoom / select / waypoint / ping</dt><dd>Drag or <kbd>WASD</kbd> / scroll or <kbd>+</kbd><kbd>−</kbd> / click / double-click or <kbd>Enter</kbd> / right-click or <kbd>P</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer / style</dt><dd><kbd>M</kbd> / <kbd>G</kbd> / <kbd>P</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
         <div class="look-settings">
           <label class="look-range"><span>Look sensitivity <output id="look-sensitivity-value">1.00×</output></span><input id="look-sensitivity" type="range" min="0.25" max="3" step="0.05" value="1"></label>
           <label class="look-range"><span>Steering sensitivity <output id="steer-sensitivity-value">1.00×</output></span><input id="steer-sensitivity" type="range" min="0.5" max="1.6" step="0.05" value="1"></label>
@@ -337,6 +363,15 @@
         <div class="creator-group">
           <span>Hairstyle</span>
           <div id="hair-list" class="pill-row"></div>
+        </div>
+        <div id="beard-group" class="creator-group">
+          <span>Facial hair</span>
+          <div id="beard-list" class="pill-row">
+            <button type="button" class="pill" data-beard="none">Clean</button>
+            <button type="button" class="pill" data-beard="stubble">Stubble</button>
+            <button type="button" class="pill" data-beard="beard">Beard</button>
+            <button type="button" class="pill" data-beard="mustache">Mustache</button>
+          </div>
         </div>
         <div class="creator-group">
           <span>Eyewear</span>

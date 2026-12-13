@@ -142,6 +142,7 @@ export const characterOptions = {
   outfits: ['jacket', 'hoodie', 'tee', 'kurti'],
   boyBottoms: ['jeans', 'cargos', 'shorts'],
   girlBottoms: ['skirt', 'jeans', 'palazzo'],
+  beards: ['none', 'stubble', 'beard', 'mustache'],
   eyewear: ['none', 'shades', 'glasses'],
   topColors: [0x2f6a96, 0xd44d56, 0x3a8b74, 0xe8a336, 0x6c5ca4, 0x232933, 0xe86b92, 0xf2ece1],
   bottomColors: [0x263547, 0x1b2026, 0x45586d, 0x7c6855, 0x394b40],
@@ -163,6 +164,7 @@ export function defaultProfile(gender = 'boy') {
     shoes: 0xf2efe8,
     skin: girl ? 0xcfa082 : 0xbe8566,
     eyewear: 'shades',
+    beard: 'none',
     backpack: girl ? false : 0x232933,
     height: girl ? .96 : 1.03
   };
@@ -187,6 +189,7 @@ export function normalizeProfile(raw = {}) {
     shoes: Number.isInteger(raw.shoes) ? raw.shoes : base.shoes,
     skin: Number.isInteger(raw.skin) ? raw.skin : base.skin,
     eyewear: characterOptions.eyewear.includes(raw.eyewear) ? raw.eyewear : base.eyewear,
+    beard: gender === 'boy' && characterOptions.beards.includes(raw.beard) ? raw.beard : 'none',
     backpack: raw.backpack === false ? false : Number.isInteger(raw.backpack) ? raw.backpack : base.backpack,
     height: Number.isFinite(raw.height) ? clamp(raw.height, .90, 1.12) : base.height
   };
@@ -206,6 +209,7 @@ export function randomProfile(gender, rng = Math.random) {
     shoes: pick(characterOptions.shoeColors),
     skin: pick(characterOptions.skinColors),
     eyewear: rng() < .26 ? 'shades' : rng() < .42 ? 'glasses' : 'none',
+    beard: g === 'boy' ? (rng() < .42 ? pick(['stubble', 'beard', 'mustache']) : 'none') : 'none',
     backpack: rng() < (g === 'girl' ? .45 : .70) ? pick([0x232933, 0x3b4d4a, 0x6f4a3c, 0x3d4356]) : false,
     height: g === 'girl' ? .93 + rng() * .07 : .99 + rng() * .08
   });
@@ -565,11 +569,12 @@ function hairCap(girl, style, hair, skin) {
 }
 
 function addFaceAndHair(spine, face, hair, profile, cycling, seated) {
-  const headY = .632, headZ = -.010;
+  // Realistic adult head-to-body ratio (~1:7.4) with sculpted brow, cheekbones, eyelids & facial hair
+  const headY = .622, headZ = -.012;
   const girl = profile.gender === 'girl';
   const head = new T.Group();
   head.position.set(0, headY, headZ);
-  head.scale.setScalar(1.08);
+  head.scale.setScalar(.96);
   spine.add(head);
   const skull = block(head, face, 0, 0, 0, 1, 1, 1, headShape(girl));
   skull.name = 'head';
@@ -578,63 +583,86 @@ function addFaceAndHair(spine, face, hair, profile, cycling, seated) {
   const at = (x, y, out = 0) => faceDepth(girl, Math.abs(x), y) - out;
 
   const tone = new T.Color(face.color.getHex());
-  const shade = skinMaterial(tone.clone().multiplyScalar(.86).getHex());
-  const lip = skinMaterial(tone.clone().lerp(new T.Color(girl ? 0xb04a5a : 0x9a5a4c), girl ? .5 : .32).getHex());
-  const iris = cachedMaterial('iris2', () => material(0x3d2617, .28, .05));
-  const pupil = cachedMaterial('pupil', () => material(0x0b0908, .2, .1));
+  const shade = skinMaterial(tone.clone().multiplyScalar(.84).getHex());
+  const cheek = skinMaterial(tone.clone().lerp(new T.Color(girl ? 0xc86b68 : 0xb06d58), girl ? .22 : .10).getHex());
+  const lip = skinMaterial(tone.clone().lerp(new T.Color(girl ? 0xa94a59 : 0x8f564b), girl ? .46 : .28).getHex());
+  const iris = cachedMaterial('iris2', () => material(0x2f1d12, .26, .06));
+  const pupil = cachedMaterial('pupil', () => material(0x090706, .18, .12));
   const lash = cachedMaterial('lash', () => material(0x16110f, .6));
   const sparkle = cachedMaterial('sparkle', () => new T.MeshBasicMaterial({ color: 0xffffff }));
-  const mouth = cachedMaterial('mouth2', () => material(0x5a2a26, .6));
+  const mouth = cachedMaterial('mouth2', () => material(0x522521, .6));
   const lids = [];
 
-  const eyeX = girl ? .033 : .035, eyeY = .006;
+  const eyeX = girl ? .032 : .034, eyeY = .008;
   for (const sign of [-1, 1]) {
     const x = sign * eyeX, z = at(x, eyeY);
-    // Almond eye set into the face: sclera, a large iris, pupil and a catch-light.
-    const white = part(eyeWhite, x, eyeY, z + .0042, girl ? .0182 : .0172, girl ? .0122 : .0112, .0062);
-    white.rotation.set(0, -sign * .38, sign * -.06);
-    part(iris, x, eyeY - .0005, z - .0035, .0088, .0088, .0035);
-    part(pupil, x, eyeY - .0005, z - .0062, .0044, .0044, .002);
-    part(sparkle, x + sign * -.0028, eyeY + .003, z - .0074, .0018, .0018, .001);
-    // Upper lash line frames the eye; the girl's flicks out at the corner.
-    const upper = part(lash, x, eyeY + .0102, z - .0002, girl ? .0185 : .0172, girl ? .0030 : .0022, .0052);
-    upper.rotation.z = sign * -.06;
+    // Natural realistic almond proportions with upper crease fold and subtle cheek plane warmth
+    const white = part(eyeWhite, x, eyeY, z + .0042, girl ? .0156 : .0148, girl ? .0084 : .0076, .0054);
+    white.rotation.set(0, -sign * .36, sign * -.05);
+    part(iris, x, eyeY - .0004, z - .0026, .0068, .0068, .0030);
+    part(pupil, x, eyeY - .0004, z - .0048, .0034, .0034, .0018);
+    part(sparkle, x + sign * -.0022, eyeY + .0020, z - .0058, .0014, .0014, .001);
+    const upper = part(lash, x, eyeY + .0074, z - .0004, girl ? .0160 : .0148, girl ? .0026 : .0020, .0048);
+    upper.rotation.z = sign * -.05;
+    const crease = part(shade, x, eyeY + .0116, z + .0008, .0140, .0014, .0036);
+    crease.rotation.z = sign * -.05;
     if (girl) {
-      const flick = part(lash, x + sign * .017, eyeY + .0118, z + .002, .0065, .0020, .004);
-      flick.rotation.z = sign * .45;
+      const flick = part(lash, x + sign * .0145, eyeY + .0086, z + .0018, .0055, .0016, .0036);
+      flick.rotation.z = sign * .42;
     }
-    part(shade, x, eyeY - .0118, z + .0028, .013, .0014, .004);
-    // Blink lid (hidden until it blinks).
-    const closed = part(face, x, eyeY, z + .0005, .0185, .0118, .0102);
+    part(shade, x, eyeY - .0092, z + .0028, .0115, .0012, .0036);
+    part(cheek, sign * .042, -.025, at(.042, -.025, -.001), .015, .010, .004);
+    const closed = part(face, x, eyeY, z + .0004, .0162, .0092, .0086);
     closed.visible = false;
     closed.userData.keep = true;
     lids.push(closed);
-    // Brow: one soft arc, thicker for the boy, following the curve of the brow ridge.
-    const browY = eyeY + (girl ? .024 : .022);
-    const brow = part(hair, x + sign * .002, browY - .030, at(x, browY, .0015), 1, 1, 1, girl ? browArcGirl : browArcBoy);
+    const browY = eyeY + (girl ? .021 : .019);
+    const brow = part(hair, x + sign * .002, browY - .029, at(x, browY, .0016), 1, 1, 1, girl ? browArcGirl : browArcBoy);
     brow.rotation.set(0, -sign * .32, Math.PI / 2 - .5 + sign * -.08);
-    // Ears, level between brow and nose, with an inner bowl.
-    const earX = sign * (girl ? .084 : .089);
-    const ear = part(face, earX, -.010, .006, .010, girl ? .025 : .028, .018);
+    const earX = sign * (girl ? .083 : .088);
+    const ear = part(face, earX, -.008, .006, .0095, girl ? .024 : .027, .017);
     ear.rotation.y = sign * .35;
-    part(shade, earX + sign * .002, -.010, .002, .006, .016, .010);
+    part(shade, earX + sign * .002, -.008, .002, .0055, .015, .0095);
   }
-  // Nose: slim bridge, rounded tip and soft nostril wings.
-  const noseZ = at(0, -.022);
-  const bridge = part(face, 0, -.010, at(0, -.010, .0035), .0058, .025, .0085);
-  bridge.rotation.x = -.34;
-  part(face, 0, -.0255, noseZ - .0025, girl ? .0068 : .0078, girl ? .0068 : .0076, .0072);
-  for (const sign of [-1, 1]) part(face, sign * (girl ? .0070 : .0080), -.0295, noseZ + .0022, .0042, .0038, .0055);
-  part(shade, 0, -.0335, noseZ - .0015, .0065, .0018, .005);
-  // Lips with a faint smile.
-  const mouthY = girl ? -.054 : -.057, mz = at(0, mouthY);
-  part(lip, 0, mouthY + .0042, mz + .0012, girl ? .0145 : .0150, girl ? .0036 : .0028, .0045);
-  part(lip, 0, mouthY - .0034, mz + .0010, girl ? .0128 : .0128, girl ? .0048 : .0038, .0052);
+  const noseZ = at(0, -.021);
+  const bridge = part(face, 0, -.008, at(0, -.008, .0038), .0052, .024, .0080);
+  bridge.rotation.x = -.32;
+  part(face, 0, -.0245, noseZ - .0026, girl ? .0062 : .0070, girl ? .0062 : .0068, .0068);
+  for (const sign of [-1, 1]) part(face, sign * (girl ? .0064 : .0074), -.0282, noseZ + .0022, .0038, .0034, .0050);
+  part(shade, 0, -.0320, noseZ - .0014, .0058, .0016, .0046);
+  const mouthY = girl ? -.053 : -.056, mz = at(0, mouthY);
+  part(lip, 0, mouthY + .0038, mz + .0010, girl ? .0136 : .0142, girl ? .0030 : .0024, .0042);
+  part(lip, 0, mouthY - .0030, mz + .0008, girl ? .0120 : .0122, girl ? .0042 : .0034, .0048);
   for (const sign of [-1, 1]) {
-    const corner = part(mouth, sign * .0126, mouthY + .0015, mz + .0016, .0040, .0010, .0035);
-    corner.rotation.z = sign * .35;
+    const corner = part(mouth, sign * .0118, mouthY + .0014, mz + .0014, .0036, .0009, .0032);
+    corner.rotation.z = sign * .32;
   }
-  part(mouth, 0, mouthY + .0008, mz + .0004, girl ? .0125 : .0130, .0010, .004);
+  part(mouth, 0, mouthY + .0007, mz + .0004, girl ? .0116 : .0122, .0009, .0038);
+  part(shade, 0, mouthY - .011, at(0, mouthY - .011, -.001), .010, .002, .004);
+
+  if (!girl && profile.beard && profile.beard !== 'none') {
+    const beardMat = profile.beard === 'stubble'
+      ? skinMaterial(tone.clone().lerp(hair.color, .45).getHex())
+      : hair;
+    if (profile.beard === 'mustache' || profile.beard === 'beard' || profile.beard === 'stubble') {
+      const stacheY = mouthY + .0115;
+      for (const sign of [-1, 1]) {
+        const half = part(beardMat, sign * .0095, stacheY, at(.0095, stacheY, .0015), .0105, .0036, .0045);
+        half.rotation.z = -sign * .16;
+      }
+    }
+    if (profile.beard === 'beard' || profile.beard === 'stubble') {
+      const chinY = -.086;
+      part(beardMat, 0, chinY, at(0, chinY, .003), .030, .022, .016);
+      part(beardMat, 0, mouthY - .013, at(0, mouthY - .013, .002), .018, .011, .008);
+      for (const sign of [-1, 1]) {
+        const jaw = part(beardMat, sign * .044, -.058, at(.044, -.058, .0025), .024, .028, .030);
+        jaw.rotation.set(.18, -sign * .35, sign * -.28);
+        const sideburn = part(beardMat, sign * .076, -.026, at(.076, -.026, .001), .010, .026, .022);
+        sideburn.rotation.y = sign * .2;
+      }
+    }
+  }
 
   if (profile.eyewear === 'shades' || profile.eyewear === 'glasses') {
     const shadesOn = profile.eyewear === 'shades';
@@ -1043,8 +1071,19 @@ function person(pose = 'walk', rawProfile = {}, lod = false) {
     band(trim, .050, .056, .0125);
   }
 
-  // Neck: wider where it meets the shoulders, with a hint of trapezius.
-  block(spine, face, 0, .490, -.010, girl ? .040 : .052, .120, girl ? .043 : .052, flare);
+  // Neck: natural athletic taper & IITJ Student ID Lanyard on casual outfits
+  block(spine, face, 0, .490, -.010, girl ? .038 : .049, .122, girl ? .041 : .050, flare);
+  if (outfit !== 'kurti' && !cycling && !seated) {
+    const lanyard = fabric(0x164e63, .65);
+    const idCard = clothing(0xfaf8f2, soleMat, .35);
+    const idAccent = fabric(0xe8a336, .5);
+    for (const sign of [-1, 1]) {
+      const strap = block(spine, lanyard, sign * .036, .395, chestFront + .006, .008, .125, .005);
+      strap.rotation.z = sign * .26;
+    }
+    block(spine, idCard, 0, .270, torsoFront(girl, .270) - .007, .034, .048, .005);
+    block(spine, idAccent, 0, .288, torsoFront(girl, .288) - .009, .032, .010, .004);
+  }
 
   const lids = addFaceAndHair(spine, face, hair, profile, cycling, seated);
 
@@ -1182,7 +1221,7 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
   const twist = moving ? Math.sin(phase) * (.045 + run * .05) : 0;
   actor.spine.rotation.set(moving ? -.03 - run * .13 : 0, sway * .65 + twist, moving ? Math.cos(phase) * (.036 - run * .012) : sway);
   actor.spine.position.y = actor.base + (moving ? 0 : Math.sin(beat * 2.3) * .009);
-  actor.node.position.y = moving ? Math.abs(Math.cos(phase)) * (.035 + run * .05) : 0;
+  actor.node.position.set(0, moving ? Math.abs(Math.cos(phase)) * (.035 + run * .05) : 0, 0);
   for (const [i, { leg, knee }] of actor.legs.entries()) {
     const swing = moving ? Math.sin(phase + i * Math.PI) * Math.min(.67 + run * .26, motion * .38) : 0;
     leg.rotation.set(swing, 0, 0);
@@ -1291,12 +1330,116 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
   }
   if (gesture === 'pair') hand.rotation.z = side * .19;
   if (gesture === 'hug') {
-    actor.spine.rotation.x = -.08;
-    actor.spine.rotation.z = side * .06;
+    actor.spine.rotation.x = -.11;
+    actor.spine.rotation.z = side * .05;
     for (const [i, arm] of actor.arms.entries()) {
-      arm.rotation.set(1.18, 0, (i ? -1 : 1) * .34);
-      arm.userData.forearm.rotation.x = .92;
+      arm.rotation.set(1.24, 0, (i ? -1 : 1) * .30);
+      arm.userData.forearm.rotation.x = .98;
     }
+  }
+  if (gesture === 'kiss') {
+    const lean = Math.min(1, beat * 1.4);
+    actor.spine.rotation.set(-.18 * lean, .05 * side, .12 * lean * side);
+    actor.arms[0].rotation.set(1.12, 0, -.26);
+    actor.arms[0].userData.forearm.rotation.x = 1.05;
+    actor.arms[1].rotation.set(.95, 0, .28);
+    actor.arms[1].userData.forearm.rotation.x = 1.15;
+  }
+  if (gesture === 'propose') {
+    actor.spine.position.y -= .32;
+    actor.spine.rotation.x = -.08;
+    actor.legs[0].leg.position.y = actor.base - .30;
+    actor.legs[0].leg.rotation.x = 1.38;
+    actor.legs[0].knee.rotation.x = -1.45;
+    actor.legs[1].leg.position.y = actor.base - .30;
+    actor.legs[1].leg.rotation.x = -.18;
+    actor.legs[1].knee.rotation.x = -1.45;
+    actor.arms[1].rotation.set(1.25, 0, -.08);
+    actor.arms[1].userData.forearm.rotation.x = .32;
+    actor.arms[0].rotation.set(.25, 0, -.12);
+    actor.arms[0].userData.forearm.rotation.x = .45;
+    return;
+  }
+  if (gesture === 'punch') {
+    const snap = Math.sin(Math.min(1, beat * 4.2) * Math.PI);
+    actor.spine.rotation.set(-.14 * snap, .42 * snap, -.06 * snap);
+    actor.arms[0].rotation.set(1.25, 0, -.18);
+    actor.arms[0].userData.forearm.rotation.x = 1.55;
+    actor.arms[1].rotation.set(1.55 + .22 * snap, 0, .06);
+    actor.arms[1].userData.forearm.rotation.x = 1.15 - 1.05 * snap;
+    actor.legs[0].leg.rotation.x = .32;
+    actor.legs[1].leg.rotation.x = -.32;
+  }
+  if (gesture === 'kick') {
+    const snap = Math.sin(Math.min(1, beat * 3.5) * Math.PI);
+    actor.spine.rotation.set(.18 * snap, -.26 * snap, -.14 * snap);
+    actor.legs[1].leg.rotation.set(1.55 * snap, 0, .12 * snap);
+    actor.legs[1].knee.rotation.x = -.18 * (1 - snap);
+    actor.legs[0].leg.rotation.x = -.12 * snap;
+    actor.arms[0].rotation.set(1.15, 0, -.25);
+    actor.arms[0].userData.forearm.rotation.x = 1.35;
+    actor.arms[1].rotation.set(.95, 0, .35);
+    actor.arms[1].userData.forearm.rotation.x = .95;
+  }
+  if (gesture === 'hit') {
+    const recoil = Math.sin(Math.min(1, beat * 3.2) * Math.PI);
+    actor.spine.rotation.set(.28 * recoil, -.15 * recoil, .10 * recoil);
+    actor.node.position.y = -.04 * recoil;
+    for (const [i, arm] of actor.arms.entries()) {
+      arm.rotation.set(.85 * recoil, 0, (i ? 1 : -1) * .45);
+      arm.userData.forearm.rotation.x = 1.3;
+    }
+  }
+  if (gesture === 'ko') {
+    actor.node.position.y = .14;
+    actor.spine.position.y = actor.base - .72;
+    actor.spine.rotation.set(1.38, 0, .18);
+    for (const [i, { leg, knee }] of actor.legs.entries()) {
+      leg.position.y = actor.base - .70;
+      leg.rotation.set(1.42, 0, (i ? 1 : -1) * .18);
+      knee.rotation.x = -.22;
+      actor.arms[i].rotation.set(1.1, 0, (i ? 1 : -1) * .68);
+      actor.arms[i].userData.forearm.rotation.x = .32;
+    }
+    return;
+  }
+  if (gesture === 'carry-host') {
+    actor.arms[0].rotation.set(1.42, 0, -.32);
+    actor.arms[0].userData.forearm.rotation.x = 1.38;
+  }
+  if (gesture === 'carry-back') {
+    actor.spine.rotation.x = -.16;
+    for (const [i, arm] of actor.arms.entries()) {
+      arm.rotation.set(-.45, 0, (i ? 1 : -1) * .18);
+      arm.userData.forearm.rotation.x = 1.05;
+    }
+  }
+  if (gesture === 'carried-shoulder') {
+    actor.node.position.set(0, 1.34, 0);
+    actor.spine.position.y = actor.base;
+    actor.spine.rotation.set(1.48, 0, 0);
+    for (const [i, { leg, knee }] of actor.legs.entries()) {
+      leg.position.y = actor.base;
+      leg.rotation.set(.35, 0, (i ? 1 : -1) * .08);
+      knee.rotation.x = -1.15;
+      actor.arms[i].rotation.set(-.35, 0, (i ? 1 : -1) * .15);
+      actor.arms[i].userData.forearm.rotation.x = .25;
+    }
+    return;
+  }
+  if (gesture === 'piggyback') {
+    actor.node.position.set(0, .52, 0);
+    actor.spine.position.y = actor.base;
+    actor.spine.rotation.set(-.22, 0, 0);
+    for (const [i, { leg, knee }] of actor.legs.entries()) {
+      const sideSign = i ? 1 : -1;
+      leg.position.y = actor.base;
+      leg.rotation.set(1.15, 0, sideSign * .48);
+      knee.rotation.x = -1.45;
+      actor.arms[i].rotation.set(1.18, 0, -sideSign * .22);
+      actor.arms[i].userData.forearm.rotation.x = 1.15;
+    }
+    return;
   }
   if (gesture === 'pillion' || gesture === 'cycle-pillion') {
     const onScooter = gesture === 'pillion';

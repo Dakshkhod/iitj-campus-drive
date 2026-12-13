@@ -6,8 +6,8 @@ import { createMultiplayer } from './multiplayer.mjs';
 import {
   connectRoomRelay, decodePackets, encodeConnect, encodePublish, encodeSubscribe, parsePublishBody, RecentIds
 } from '../dist/js/relay.js';
-import { Multiplayer, PoseTrack, peerColor } from '../dist/js/multiplayer.js';
-import { cleanText, parsePing, RateLimit, sanitizeChat, sanitizeInteraction, sanitizePose } from '../dist/js/protocol.js';
+import { Multiplayer, PoseTrack, peerColor, seatOffset } from '../dist/js/multiplayer.js';
+import { cleanText, parsePing, RateLimit, sanitizeChat, sanitizeInteraction, sanitizePose, sanitizeProfile } from '../dist/js/protocol.js';
 
 test('exchanges live poses across two clients, keeps rooms separate, and announces departures', async () => {
   const network = createMultiplayer(() => 'http://192.168.1.23:4173');
@@ -350,4 +350,34 @@ test('the LAN host refuses cross-site requests and paces chat', async () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+test('sanitizes GTA-RP emotes, combat/carry interactions, beards, and walk-carry seat offsets', () => {
+  const boy = sanitizeProfile({ gender: 'boy', beard: 'beard', outfit: 'hoodie', headwear: 'cap' });
+  assert.equal(boy.beard, 'beard');
+  const cleanBoy = sanitizeProfile({ gender: 'boy', beard: 'wizard' });
+  assert.equal(cleanBoy.beard, undefined);
+
+  for (const emote of ['kiss', 'propose', 'punch', 'kick', 'hit', 'ko']) {
+    const pose = sanitizePose({ x: 0, z: 0, yaw: 0, speed: 0, mode: 'walk', emote });
+    assert.equal(pose?.emote, emote, emote + ' pose accepted');
+  }
+  for (const seat of ['shoulder', 'piggyback']) {
+    const pose = sanitizePose({ x: 1, z: 2, yaw: .5, speed: 0, mode: 'walk', riding: { hostId: 'web-host', seat } });
+    assert.equal(pose?.riding?.seat, seat);
+  }
+  for (const kind of ['kiss', 'propose', 'gift', 'punch', 'kick', 'hit', 'ko', 'revive', 'carry-request', 'carry-accept', 'carry-decline', 'carry-drop']) {
+    const evt = sanitizeInteraction({ id: 'e1', kind, fromId: 'web-a', fromName: 'A', targetId: 'web-b', targetName: 'B', label: seatOrAmt(kind) });
+    assert.equal(evt?.kind, kind, kind + ' interaction accepted');
+  }
+  function seatOrAmt(kind) { return kind === 'gift' ? '50' : kind.startsWith('carry') ? 'piggyback' : ''; }
+
+  const shoulder = seatOffset({ x: 10, z: 20, y: 2.5, yaw: 0, mode: 'walk' }, 'shoulder');
+  assert.equal(shoulder.gesture, 'carried-shoulder');
+  assert.equal(shoulder.y, 2.5);
+  assert.ok(Number.isFinite(shoulder.x) && Number.isFinite(shoulder.z));
+
+  const piggy = seatOffset({ x: 10, z: 20, y: 2.5, yaw: 0, mode: 'walk' }, 'piggyback');
+  assert.equal(piggy.gesture, 'piggyback');
+  assert.equal(piggy.y, 2.5);
 });

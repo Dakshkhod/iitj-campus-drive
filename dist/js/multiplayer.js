@@ -272,15 +272,23 @@ function disposeSprite(sprite) {
 
 export function seatOffset(hostPose, seat) {
   const sin = Math.sin(hostPose.yaw), cos = Math.cos(hostPose.yaw);
+  const y = hostPose.y || hostPose.elevation || 0;
+  if (seat === 'shoulder') {
+    return { x: hostPose.x - cos * .20 + sin * .05, z: hostPose.z - sin * .20 - cos * .05, y, yaw: hostPose.yaw, gesture: 'carried-shoulder' };
+  }
+  if (seat === 'piggyback') {
+    return { x: hostPose.x - sin * .28, z: hostPose.z + cos * .28, y, yaw: hostPose.yaw, gesture: 'piggyback' };
+  }
   if (seat === 'cycle' || hostPose.mode === 'cycle') {
-    return { x: hostPose.x - sin * .52, z: hostPose.z + cos * .52, yaw: hostPose.yaw, gesture: 'cycle-pillion' };
+    return { x: hostPose.x - sin * .52, z: hostPose.z + cos * .52, y, yaw: hostPose.yaw, gesture: 'cycle-pillion' };
   }
   if (seat === 'pillion' || hostPose.mode === 'scooter') {
-    return { x: hostPose.x - sin * .56, z: hostPose.z + cos * .56, yaw: hostPose.yaw, gesture: 'pillion' };
+    return { x: hostPose.x - sin * .56, z: hostPose.z + cos * .56, y, yaw: hostPose.yaw, gesture: 'pillion' };
   }
   return {
     x: hostPose.x + cos * .42 - sin * .08,
     z: hostPose.z + sin * .42 + cos * .08,
+    y,
     yaw: hostPose.yaw,
     gesture: 'car-seat'
   };
@@ -714,12 +722,14 @@ export class Multiplayer {
         const hostId = pose.riding.hostId;
         const hostState = hostId === this.session.id ? null : this.peers.get(hostId);
         const rawHost = hostId === this.session.id ? player : hostState?.peer?.pose;
-        if (rawHost && ['cycle', 'scooter', 'car'].includes(rawHost.mode)) {
+        const carrySeat = pose.riding.seat === 'shoulder' || pose.riding.seat === 'piggyback';
+        const validHost = rawHost && (carrySeat ? rawHost.mode === 'walk' : ['cycle', 'scooter', 'car'].includes(rawHost.mode));
+        if (validHost) {
           const hostRef = hostState?.avatar
-            ? { x: hostState.avatar.x, z: hostState.avatar.z, yaw: hostState.avatar.yaw, mode: rawHost.mode }
+            ? { x: hostState.avatar.x, z: hostState.avatar.z, y: hostState.avatar.elevation || 0, yaw: hostState.avatar.yaw, mode: rawHost.mode }
             : rawHost;
           const seat = seatOffset(hostRef, pose.riding.seat);
-          pose = { ...pose, x: seat.x, z: seat.z, yaw: seat.yaw, mode: 'walk', speed: 0, vx: 0, vz: 0, steer: 0 };
+          pose = { ...pose, x: seat.x, y: seat.y || 0, z: seat.z, yaw: seat.yaw, mode: 'walk', speed: 0, vx: 0, vz: 0, steer: 0 };
           state.display = { ...state.display, x: seat.x, z: seat.z };
           gesture = seat.gesture;
           if (rawHost.mode === 'cycle' || rawHost.mode === 'scooter') {
@@ -727,6 +737,16 @@ export class Multiplayer {
             roll = hostObj?.assets?.[rawHost.mode]?.body?.rotation?.z || 0;
           }
         }
+      } else if (pose.mode === 'walk') {
+        let carrySeat = riding?.hostId === peer.id ? riding.seat : '';
+        if (carrySeat !== 'shoulder' && carrySeat !== 'piggyback') {
+          carrySeat = '';
+          for (const other of this.peers.values()) {
+            const r = other.peer?.pose?.riding;
+            if (r?.hostId === peer.id && (r.seat === 'shoulder' || r.seat === 'piggyback')) { carrySeat = r.seat; break; }
+          }
+        }
+        if (carrySeat) gesture = carrySeat === 'piggyback' ? 'carry-back' : 'carry-host';
       }
       const distance = Math.hypot(pose.x - player.x, pose.z - player.z);
       if (distance > 325) {

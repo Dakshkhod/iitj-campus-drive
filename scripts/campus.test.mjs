@@ -517,3 +517,25 @@ test('gives blank landmark walls windows and closes the campus wall beside the t
   const [, lat] = unproject(...service.points.at(-1));
   assert.ok(lat < 26.4799, 'service road stops at the perimeter road');
 });
+
+test('supports facial hair profiles and runs GTA-RP combat, romance, and carry animations cleanly', () => {
+  assert.deepEqual(characterOptions.beards, ['none', 'stubble', 'beard', 'mustache']);
+  const scene = new THREE.Scene();
+  const actor = new Player(scene, home, { ...defaultProfile('boy'), beard: 'beard', outfit: 'hoodie' });
+  actor.setMode('walk');
+  for (const emote of ['kiss', 'propose', 'punch', 'kick', 'hit', 'ko']) {
+    actor.gesture = null;
+    actor.setEmote(emote);
+    actor.emoteBeat = .45;
+    actor.sync(0, 0, null);
+    assert.equal(actor.emote, emote);
+    assert.ok(Number.isFinite(actor.assets.walk.node.position.y));
+  }
+  actor.setEmote('none');
+  for (const gesture of ['carry-host', 'carry-back', 'carried-shoulder', 'piggyback']) {
+    actor.gesture = gesture;
+    actor.emoteBeat = .5;
+    actor.sync(0, .1, null);
+    assert.ok(Number.isFinite(actor.assets.walk.node.position.y));
+  }
+});

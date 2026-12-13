@@ -15,10 +15,12 @@ export const roomPattern = /^[A-Z0-9-]{2,16}$/;
 const modes = new Set(['walk', 'cycle', 'scooter', 'car']);
 const emotes = new Set([
   'none', 'wave', 'dance', 'cheer', 'sit', 'tea', 'coffee', 'snack', 'hug', 'highfive',
-  'namaste', 'clap', 'fistbump', 'selfie', 'laugh'
+  'namaste', 'clap', 'fistbump', 'selfie', 'laugh', 'kiss', 'propose', 'punch', 'kick', 'hit', 'ko'
 ]);
 export const interactionKinds = new Set([
-  'wave', 'highfive', 'hug', 'dance', 'fistbump', 'namaste', 'selfie', 'chai',
+  'wave', 'highfive', 'hug', 'kiss', 'propose', 'dance', 'fistbump', 'namaste', 'selfie', 'chai', 'gift',
+  'punch', 'kick', 'hit', 'ko', 'revive',
+  'carry-request', 'carry-accept', 'carry-decline', 'carry-drop',
   'ride-request', 'ride-leave', 'race-invite', 'race-accept', 'race-decline', 'race-finish',
   'tag-invite', 'tag-accept', 'tag-decline', 'tag-it', 'tag-end', 'ping'
 ]);
@@ -26,8 +28,9 @@ const genders = new Set(['boy', 'girl']);
 const outfits = new Set(['jacket', 'hoodie', 'tee', 'kurti']);
 const bottoms = new Set(['jeans', 'cargos', 'shorts', 'skirt', 'palazzo']);
 const hairStyles = new Set(['fade', 'quiff', 'parted', 'curly', 'waves', 'ponytail', 'braids', 'bun']);
+const beards = new Set(['none', 'stubble', 'beard', 'mustache']);
 const eyewear = new Set(['none', 'shades', 'glasses']);
-const seats = new Set(['pillion', 'cycle', 'car']);
+const seats = new Set(['pillion', 'cycle', 'car', 'shoulder', 'piggyback']);
 
 // Control characters, bidirectional overrides and zero-width marks can disguise a name or garble the
 // chat log; ordinary text in any script passes through.
@@ -57,6 +60,7 @@ export function sanitizeProfile(raw) {
   if (outfits.has(raw.outfit)) profile.outfit = raw.outfit;
   if (bottoms.has(raw.bottomStyle)) profile.bottomStyle = raw.bottomStyle;
   if (hairStyles.has(raw.hairStyle)) profile.hairStyle = raw.hairStyle;
+  if (beards.has(raw.beard)) profile.beard = raw.beard;
   if (eyewear.has(raw.eyewear)) profile.eyewear = raw.eyewear;
   for (const field of ['top', 'bottom', 'shoes', 'skin', 'hairColor']) {
     if (isColor(raw[field])) profile[field] = raw[field];
