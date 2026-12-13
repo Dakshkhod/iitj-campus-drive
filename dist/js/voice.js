@@ -116,24 +116,34 @@ export class VoiceChat {
   }
 
   unlockPlayback() {
-    this.ensureAudioCtx();
+    const ctx = this.ensureAudioCtx();
     let retried = false;
     for (const entry of this.conns.values()) {
-      if (!entry.audioEl || !entry.autoplayBlocked) continue;
-      retried = true;
-      entry.audioEl.play?.().then(() => {
-        if (entry.autoplayBlocked) {
-          entry.autoplayBlocked = false;
-          this.onState();
-        }
-      }).catch(() => {});
+      if (ctx && entry.stream && !entry.source && ctx.state === 'running') {
+        this.ensureWebAudioGraph(entry, entry.stream);
+      }
+      if (!entry.audioEl) continue;
+      if (entry.autoplayBlocked || entry.audioEl.paused) {
+        retried = true;
+        entry.audioEl.play?.().then(() => {
+          if (entry.autoplayBlocked) {
+            entry.autoplayBlocked = false;
+            this.onState();
+          }
+        }).catch(() => {
+          entry.autoplayBlocked = true;
+        });
+      }
     }
     return retried;
   }
 
   hasBlockedAudio() {
+    const waRunning = this.audioCtx?.state === 'running';
     for (const entry of this.conns.values()) {
-      if (entry.autoplayBlocked) return true;
+      if (!entry.stream) continue;
+      const elPaused = entry.autoplayBlocked || !!entry.audioEl?.paused;
+      if (elPaused && (!waRunning || !entry.waGain)) return true;
     }
     return false;
   }
@@ -244,6 +254,7 @@ export class VoiceChat {
       this.applyMicTrackState();
       this.attachLocalTrackToPeers();
       this.syncPeers(this.network.peers);
+      this.unlockPlayback();
       this.broadcastVoiceState();
       this.onState();
       return true;
@@ -271,6 +282,7 @@ export class VoiceChat {
     }
     this.micMuted = !this.micMuted;
     if (!this.micMuted && this.deafened) this.deafened = false;
+    this.unlockPlayback();
     this.applyMicTrackState();
     this.broadcastVoiceState();
     this.onState();
@@ -331,6 +343,7 @@ export class VoiceChat {
     );
     if (trans?.sender) {
       await trans.sender.replaceTrack(this.micTrack).catch(() => {});
+      try { trans.sender.setStreams?.(this.localStream); } catch {}
       if (trans.direction !== 'sendrecv') trans.direction = 'sendrecv';
       await this.negotiatePeer(entry);
     } else {
@@ -403,6 +416,9 @@ export class VoiceChat {
       stream: null,
       audioEl: null,
       source: null,
+      filter: null,
+      panner: null,
+      waGain: null,
       analyser: null,
       speaking: false,
       lastSpeakAt: -Infinity,
@@ -414,7 +430,7 @@ export class VoiceChat {
     if (this.micTrack && this.localStream) {
       pc.addTrack(this.micTrack, this.localStream);
     } else if (typeof pc.addTransceiver === 'function') {
-      pc.addTransceiver('audio', { direction: 'recvonly' });
+      pc.addTransceiver('audio', { direction: 'sendrecv' });
     }
 
     pc.onnegotiationneeded = () => {
@@ -447,6 +463,7 @@ export class VoiceChat {
 
     pc.ontrack = event => {
       const stream = event.streams?.[0] || new MediaStream([event.track]);
+      if (event.track) event.track.onunmute = () => this.unlockPlayback();
       this.setupRemoteAudio(entry, stream);
       this.onState();
     };
@@ -455,18 +472,64 @@ export class VoiceChat {
     return entry;
   }
 
+  ensureWebAudioGraph(entry, stream) {
+    if (!stream || entry.source) return;
+    const ctx = this.audioCtx || this.ensureAudioCtx();
+    if (!ctx || typeof ctx.createMediaStreamSource !== 'function') return;
+    try {
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 18_000;
+      const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      const waGain = ctx.createGain();
+      waGain.gain.value = 0;
+      source.connect(analyser);
+      source.connect(filter);
+      if (panner) { filter.connect(panner); panner.connect(waGain); }
+      else filter.connect(waGain);
+      waGain.connect(ctx.destination);
+      Object.assign(entry, { source, filter, panner, waGain, analyser });
+    } catch {}
+  }
+
+  ensureRemoteTracksBound(entry) {
+    const receivers = entry.pc?.getReceivers?.() || [];
+    for (const rec of receivers) {
+      const track = rec.track;
+      if (!track || track.kind !== 'audio' || track.readyState !== 'live') continue;
+      if (!entry.stream || !entry.stream.getAudioTracks?.().includes(track)) {
+        track.onunmute = () => this.unlockPlayback();
+        this.setupRemoteAudio(entry, new MediaStream([track]));
+      }
+    }
+  }
+
   setupRemoteAudio(entry, stream) {
-    this.teardownAudio(entry);
+    const existingTrack = entry.stream?.getAudioTracks?.()[0];
+    const nextTrack = stream?.getAudioTracks?.()[0];
+    if (entry.audioEl && existingTrack && nextTrack && existingTrack === nextTrack) return;
+    for (const key of ['source', 'filter', 'panner', 'waGain', 'analyser']) {
+      if (entry[key]) {
+        try { entry[key].disconnect(); } catch {}
+        entry[key] = null;
+      }
+    }
     entry.stream = stream;
     if (typeof document !== 'undefined') {
-      const el = document.createElement('audio');
-      el.autoplay = true;
-      el.playsInline = true;
+      let el = entry.audioEl;
+      if (!el) {
+        el = document.createElement('audio');
+        el.autoplay = true;
+        el.playsInline = true;
+        this.ensureAudioBin()?.appendChild(el);
+        entry.audioEl = el;
+      }
       el.srcObject = stream;
       el.muted = this.deafened || this.peerMutes.has(entry.peerId);
       el.volume = clamp(this.masterVolume, 0, 1);
-      this.ensureAudioBin()?.appendChild(el);
-      entry.audioEl = el;
       const playAttempt = el.play?.();
       if (playAttempt && typeof playAttempt.then === 'function') {
         playAttempt.then(() => {
@@ -479,18 +542,7 @@ export class VoiceChat {
           this.onState();
         });
       }
-      // Passive Web Audio analyser tap only (hardware audio plays natively via <audio> above).
-      const ctx = this.audioCtx && this.audioCtx.state === 'running' ? this.audioCtx : null;
-      if (ctx && typeof ctx.createMediaStreamSource === 'function') {
-        try {
-          const source = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 256;
-          source.connect(analyser);
-          entry.source = source;
-          entry.analyser = analyser;
-        } catch {}
-      }
+      this.ensureWebAudioGraph(entry, stream);
     }
   }
 
@@ -535,6 +587,7 @@ export class VoiceChat {
               if (trans.sender?.track?.kind === 'audio' || trans.receiver?.track?.kind === 'audio' || !trans.sender?.track) {
                 if (trans.direction !== 'sendrecv') trans.direction = 'sendrecv';
                 await trans.sender.replaceTrack(this.micTrack).catch(() => {});
+                try { trans.sender.setStreams?.(this.localStream); } catch {}
               }
             }
           }
@@ -546,6 +599,7 @@ export class VoiceChat {
             }).catch(() => {});
           }
         }
+        this.ensureRemoteTracksBound(entry);
         if (pc.signalingState === 'stable' && entry.needsNegotiation) {
           entry.needsNegotiation = false;
           this.negotiatePeer(entry);
@@ -588,6 +642,9 @@ export class VoiceChat {
 
     const pollStats = time - this.lastStatsPoll > 220;
     if (pollStats) this.lastStatsPoll = time;
+    const ctx = this.audioCtx;
+    const waRunning = ctx?.state === 'running';
+    const nowT = ctx ? ctx.currentTime : 0;
     let changedTalk = false;
     for (const [peerId, entry] of this.conns) {
       const peerState = peersMap.get(peerId);
@@ -599,10 +656,21 @@ export class VoiceChat {
         deafened: this.deafened,
         peerMuted: this.peerMutes.has(peerId)
       });
+      const elPlaying = !!(entry.audioEl && !entry.audioEl.paused && !entry.autoplayBlocked);
       if (entry.audioEl) {
         const muteEl = this.deafened || this.peerMutes.has(peerId) || !mix.audible;
         if (entry.audioEl.muted !== muteEl) entry.audioEl.muted = muteEl;
         entry.audioEl.volume = mix.audible ? clamp(mix.gain, 0, 1) : 0;
+      }
+      if (!elPlaying && entry.stream && !entry.waGain && waRunning) {
+        this.ensureWebAudioGraph(entry, entry.stream);
+      }
+      if (entry.waGain && ctx) {
+        // When mobile autoplay pauses <audio>, seamlessly output through unlocked WebAudio graph.
+        const waTarget = !elPlaying && waRunning && mix.audible ? mix.gain : 0;
+        entry.waGain.gain.setTargetAtTime(waTarget, nowT, .045);
+        if (entry.filter) entry.filter.frequency.setTargetAtTime(mix.freq, nowT, .06);
+        if (entry.panner) entry.panner.pan.setTargetAtTime(mix.pan, nowT, .045);
       }
       if (mix.audible) {
         if (entry.analyser) {
@@ -653,7 +721,7 @@ export class VoiceChat {
       entry.audioEl = null;
     }
     entry.autoplayBlocked = false;
-    for (const key of ['source', 'analyser']) {
+    for (const key of ['source', 'filter', 'panner', 'waGain', 'analyser']) {
       if (entry[key]) {
         try { entry[key].disconnect(); } catch {}
         entry[key] = null;

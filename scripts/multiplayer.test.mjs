@@ -8,7 +8,7 @@ import {
 } from '../dist/js/relay.js';
 import { Multiplayer, PoseTrack, peerColor, seatOffset } from '../dist/js/multiplayer.js';
 import { cleanText, parsePing, RateLimit, sanitizeChat, sanitizeInteraction, sanitizePose, sanitizeProfile, sanitizeSignal } from '../dist/js/protocol.js';
-import { computeSpatialMix, PROXIMITY_FULL_DIST, PROXIMITY_MAX_DIST } from '../dist/js/voice.js';
+import { computeSpatialMix, PROXIMITY_FULL_DIST, PROXIMITY_MAX_DIST, VoiceChat } from '../dist/js/voice.js';
 
 test('exchanges live poses across two clients, keeps rooms separate, and announces departures', async () => {
   const network = createMultiplayer(() => 'http://192.168.1.23:4173');
@@ -515,5 +515,95 @@ test('validates WebRTC voice signals, computes GTA-RP proximity vs Valorant room
     server.closeAllConnections?.();
     await new Promise(resolve => setTimeout(resolve, 0));
     await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('opens bidirectional sendrecv WebRTC audio upfront and falls back to WebAudio when mobile autoplay pauses <audio>', async () => {
+  const PrevPC = globalThis.RTCPeerConnection;
+  const PrevMS = globalThis.MediaStream;
+  const dirs = [];
+  const replaced = [];
+  class FakePC {
+    constructor() {
+      this.signalingState = 'stable';
+      this.connectionState = 'connected';
+      this.iceConnectionState = 'connected';
+      this.currentRemoteDescription = null;
+      this.localDescription = null;
+      this.remoteDescription = null;
+      this.transceivers = [];
+    }
+    addTransceiver(kind, init) {
+      dirs.push(init?.direction);
+      const trans = {
+        direction: init?.direction,
+        sender: {
+          track: null, streams: [],
+          replaceTrack: async t => { trans.sender.track = t; replaced.push(t); },
+          setStreams: (...s) => { trans.sender.streams = s; }
+        },
+        receiver: { track: { id: 'rx-1', kind: 'audio', readyState: 'live', onunmute: null } }
+      };
+      this.transceivers.push(trans);
+      return trans;
+    }
+    addTrack(track) { return this.addTransceiver('audio', { direction: 'sendrecv' }).sender; }
+    getTransceivers() { return this.transceivers; }
+    getReceivers() { return this.transceivers.map(t => t.receiver); }
+    async createOffer() { return { type: 'offer', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv\r\n' }; }
+    async createAnswer() { return { type: 'answer', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv\r\n' }; }
+    async setLocalDescription(d) { this.localDescription = d; }
+    async setRemoteDescription(d) { this.remoteDescription = this.currentRemoteDescription = d; }
+    close() { this.signalingState = 'closed'; }
+  }
+  globalThis.RTCPeerConnection = FakePC;
+  globalThis.MediaStream = class FakeStream {
+    constructor(tracks = []) { this.tracks = tracks; }
+    getAudioTracks() { return this.tracks; }
+    getTracks() { return this.tracks; }
+  };
+  try {
+    const net = {
+      session: { id: 'web-b', name: 'Phone' },
+      peers: new Map([['web-a', { peer: { id: 'web-a', name: 'Laptop' } }]]),
+      poseOf: () => ({ x: 2, z: 0, yaw: 0 }),
+      sendSignal: async () => true
+    };
+    const voice = new VoiceChat(net);
+    const fakeParam = () => ({ val: 0, setTargetAtTime(v) { this.val = v; } });
+    const fakeGain = { gain: fakeParam(), connect() {}, disconnect() {} };
+    voice.audioCtx = { state: 'running', currentTime: 1, createGain: () => fakeGain };
+
+    voice.syncPeers(net.peers);
+    assert.deepEqual(dirs, ['sendrecv'], 'initial empty peer connection must negotiate bidirectional sendrecv');
+
+    const entry = voice.conns.get('web-a');
+    const offerSdp = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv\r\n';
+    await voice.handleSignal({ kind: 'voice-offer', fromId: 'web-a', toId: 'web-b', payload: { type: 'offer', sdp: offerSdp } });
+    assert.ok(entry.stream && entry.stream.getAudioTracks().length === 1, 'remote track bound from receiver even without ontrack');
+
+    // Simulate mobile autoplay pausing <audio> while WebAudio context is unlocked
+    entry.audioEl = { paused: true, muted: false, volume: 1 };
+    entry.autoplayBlocked = true;
+    entry.waGain = fakeGain;
+    voice.updateSpatial({ x: 0, z: 0, elevation: 0 }, 0, net.peers, 500);
+    assert.ok(fakeGain.gain.val > 0.8, 'WebAudio fallback outputs audio when mobile autoplay pauses <audio>');
+
+    // When <audio> plays natively, WebAudio gain drops to 0 to avoid echo/double audio
+    entry.audioEl.paused = false;
+    entry.autoplayBlocked = false;
+    voice.updateSpatial({ x: 0, z: 0, elevation: 0 }, 0, net.peers, 600);
+    assert.equal(fakeGain.gain.val, 0, 'WebAudio mutes when native <audio> plays');
+
+    // Upgrading later with local mic attaches track & maintains sendrecv
+    const fakeMic = { id: 'tx-1', kind: 'audio', readyState: 'live', enabled: true };
+    voice.micTrack = fakeMic;
+    voice.localStream = new globalThis.MediaStream([fakeMic]);
+    await voice.bindSender(entry);
+    assert.equal(replaced.at(-1), fakeMic);
+    assert.equal(entry.pc.transceivers[0].direction, 'sendrecv');
+  } finally {
+    globalThis.RTCPeerConnection = PrevPC;
+    globalThis.MediaStream = PrevMS;
   }
 });

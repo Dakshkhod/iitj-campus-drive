@@ -2780,6 +2780,8 @@ async function start() {
   };
   $('more').onclick = event => { event.stopPropagation(); setMore(moreMenu.hidden); };
   moreMenu.addEventListener('click', event => { if (event.target.closest('button') && event.target.closest('#sound') === null) setMore(false); });
+  document.addEventListener('touchend', () => voice?.unlockPlayback(), { passive: true, capture: true });
+  document.addEventListener('click', () => voice?.unlockPlayback(), true);
   document.addEventListener('pointerdown', event => {
     voice?.unlockPlayback();
     if (!moreMenu.hidden && !event.target.closest('.more-wrap')) setMore(false);
