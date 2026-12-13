@@ -20,6 +20,25 @@ export const OPEN_VENUE_SPECS = [
     ]
   },
   {
+    id: '1419313453',
+    slug: 'new-tapri',
+    name: 'New Tapri · Shree Hari',
+    subtitle: 'Shree Hari Snacks & Juice Corner',
+    hours: '8:00 AM – 2:00 AM',
+    kind: 'new-tapri',
+    openToward: [-14, -15],
+    theme: { wall: 0xe8e3d8, roof: 0x1b6644, counter: 0xd4dce2, signBg: '#5c1b29', signFg: '#ffe478' },
+    items: [
+      { id: 'nt-chai', name: 'Shree Hari Masala Chai', category: 'Tea', price: 15, prop: 'tea', note: 'Piping hot chai under the fairy-lit neem grove' },
+      { id: 'nt-cold-coffee', name: 'Thick Cold Coffee', category: 'Coffee', price: 45, prop: 'coffee', note: 'Blended chilled coffee from Shree Hari counter' },
+      { id: 'nt-juice', name: 'Fresh Mosambi / Mix Juice', category: 'Refreshment', price: 40, prop: 'coffee', note: 'Fresh pressed juice from Shree Hari Juice Corner' },
+      { id: 'nt-samosa', name: 'Crispy Samosa & Chutney', category: 'Food', price: 20, prop: 'snack', note: 'Golden warm snacks from the lit counter box' },
+      { id: 'nt-maggi', name: 'Double Cheese Masala Maggi', category: 'Food', price: 45, prop: 'snack', note: 'Late-night student favourite bowl' },
+      { id: 'nt-bun', name: 'Hot Bun Maska / Pakoda', category: 'Food', price: 30, prop: 'snack', note: 'Crisp evening bite at New Tapri' },
+      { id: 'nt-paratha', name: 'Aloo Pyaz Paratha Plate', category: 'Food', price: 55, prop: 'snack', note: 'Indian Tadka hot tawa paratha & curd' }
+    ]
+  },
+  {
     id: '773563492',
     slug: 'fresh-and-green',
     name: 'Fresh & Green Supermarket',
@@ -152,23 +171,50 @@ export function createCampusInteriors(campus) {
     const openToward = ent ? project([ent.lng, ent.lat]) : spec.openToward;
     const frame = computeFrame(b.rings[0], openToward);
     const frontYaw = Math.atan2(frame.n[0], -frame.n[1]);
-    const isKiosk = spec.kind === 'tapri';
+    const isKiosk = spec.kind === 'tapri' || spec.kind === 'new-tapri';
     const halfW = Math.min(frame.halfW, isKiosk ? 4.4 : 18);
-    const halfD = Math.min(frame.halfD, isKiosk ? 2.8 : 16);
+    const halfD = Math.min(frame.halfD, isKiosk ? 2.95 : 16);
     const counterV = isKiosk ? halfD - 1.35 : -halfD + 2.15;
     const wallT = isKiosk ? 0.24 : 0.42;
     const doorHalf = isKiosk ? Math.max(1.1, halfW - wallT - 0.1) : Math.min(2.6, Math.max(1.5, halfW * 0.24));
+    const courtyard = spec.kind === 'new-tapri' ? {
+      clearZone: { minU: -8.6, maxU: 8.6, minD: -3.6, maxD: 16.5 },
+      treeSpots: [
+        { u: 4.5, d: 7.4, r: 0.36, scale: 1.06, leanU: 0.28 },
+        { u: -2.3, d: 10.6, r: 0.36, scale: 1.08, leanU: -0.22 },
+        { u: -5.6, d: 9.2, r: 0.34, scale: 0.96, leanU: 0.2 }
+      ],
+      drums: [
+        { u: -0.3, d: 6.2, style: 'yellow', r: 0.29 },
+        { u: -1.35, d: 5.7, style: 'servo', r: 0.29 },
+        { u: 1.85, d: 8.6, style: 'servo', r: 0.29 },
+        { u: -3.2, d: 6.4, style: 'servo', r: 0.29 },
+        { u: 5.1, d: 10.6, style: 'servo', r: 0.29 }
+      ],
+      tables: [
+        { u: -3.95, d: 7.5, w: 0.9, l: 0.9 },
+        { u: -3.95, d: 9.8, w: 0.85, l: 0.85 }
+      ],
+      bollardLights: [
+        { u: 6.6, d: 10.8, bin: 'yellow' },
+        { u: 6.6, d: 3.4 },
+        { u: -6.8, d: 12.6 }
+      ],
+      logBench: { u0: -5.2, d0: 9.8, u1: -2.7, d1: 11.1 }
+    } : null;
+    const counterOffsetU = spec.kind === 'new-tapri' ? 2.1 : 0;
+    const counterDistD = spec.kind === 'new-tapri' ? halfD + 0.55 : counterV + 0.85;
     openVenues.push({
       ...spec,
       ...frame,
-      halfW, halfD, wallT, doorHalf, counterV, frontYaw,
+      halfW, halfD, wallT, doorHalf, counterV, frontYaw, courtyard,
       counterPoint: [
-        frame.center[0] + frame.n[0] * (counterV + 0.85),
-        frame.center[1] + frame.n[1] * (counterV + 0.85)
+        frame.center[0] + frame.t[0] * counterOffsetU + frame.n[0] * counterDistD,
+        frame.center[1] + frame.t[1] * counterOffsetU + frame.n[1] * counterDistD
       ],
       insidePoint: [
-        frame.center[0] + frame.n[0] * (isKiosk ? counterV + 0.65 : halfD - 2.6),
-        frame.center[1] + frame.n[1] * (isKiosk ? counterV + 0.65 : halfD - 2.6)
+        frame.center[0] + frame.n[0] * (isKiosk ? halfD + 0.45 : halfD - 2.6),
+        frame.center[1] + frame.n[1] * (isKiosk ? halfD + 0.45 : halfD - 2.6)
       ],
       height: isKiosk ? 2.75 : 4.35
     });
@@ -290,6 +336,22 @@ export function createCampusInteriors(campus) {
       const u = dx * v.t[0] + dz * v.t[1];
       const d = dx * v.n[0] + dz * v.n[1];
       if (Math.abs(u) > v.halfW + radius + 0.6 || Math.abs(d) > v.halfD + radius + 0.6) continue;
+      if (v.kind === 'new-tapri') {
+        if (Math.abs(u) > 9.2 + radius || d < -v.halfD - 1.5 - radius || d > 16.5 + radius) continue;
+        // Enclosed white kiosk + green tarpaulin annex + left covered cart + front glass display box stand + standing menu
+        if (pointRect(u, d, -v.halfW, v.halfW, -v.halfD, v.halfD - 0.15, radius)) return true;
+        if (pointRect(u, d, v.halfW, v.halfW + 1.05, -0.8, 1.4, radius)) return true;
+        if (pointRect(u, d, -3.55, -2.55, v.halfD + 0.45, v.halfD + 1.15, radius)) return true;
+        if (pointRect(u, d, -0.45, 0.2, v.halfD + 0.35, v.halfD + 0.85, radius)) return true;
+        if (Math.hypot(u - (-1.7), d - (v.halfD + 1.65)) < 0.28 + radius) return true;
+        for (const t of v.courtyard.treeSpots) if (Math.hypot(u - t.u, d - t.d) < t.r + radius) return true;
+        for (const dr of v.courtyard.drums) if (Math.hypot(u - dr.u, d - dr.d) < dr.r + radius) return true;
+        for (const tb of v.courtyard.tables) if (pointRect(u, d, tb.u - tb.w / 2, tb.u + tb.w / 2, tb.d - tb.l / 2, tb.d + tb.l / 2, radius)) return true;
+        for (const bl of v.courtyard.bollardLights) if (Math.hypot(u - bl.u, d - bl.d) < 0.25 + radius) return true;
+        const { u0, d0, u1, d1 } = v.courtyard.logBench;
+        if (closestOnSegment(u, d, [u0, d0], [u1, d1]).d < 0.34 + radius) return true;
+        continue;
+      }
       if (v.kind === 'tapri') {
         // Hollow front customer vestibule (d in [counterV, halfD]), solid behind counterV
         if (pointRect(u, d, -v.halfW, v.halfW, -v.halfD, v.counterV, radius)) return true;
@@ -348,9 +410,25 @@ export function createCampusInteriors(campus) {
       const dx = x - v.center[0], dz = z - v.center[1];
       const u = dx * v.t[0] + dz * v.t[1];
       const d = dx * v.n[0] + dz * v.n[1];
+      if (v.kind === 'new-tapri') {
+        if (u >= -8.8 && u <= 8.8 && d >= -3.8 && d <= 15.2) return v;
+        continue;
+      }
       if (Math.abs(u) <= v.halfW + 2.5 && Math.abs(d) <= v.halfD + 2.5) return v;
     }
     return null;
+  }
+
+  function inVenueClearing(x, z, radius = 0) {
+    for (const v of openVenues) {
+      if (!v.courtyard?.clearZone) continue;
+      const dx = x - v.center[0], dz = z - v.center[1];
+      const u = dx * v.t[0] + dz * v.t[1];
+      const d = dx * v.n[0] + dz * v.n[1];
+      const zc = v.courtyard.clearZone;
+      if (u >= zc.minU - radius && u <= zc.maxU + radius && d >= zc.minD - radius && d <= zc.maxD + radius) return true;
+    }
+    return false;
   }
 
   return {
@@ -361,6 +439,7 @@ export function createCampusInteriors(campus) {
     nearbyOpenVenue,
     nearbyPortal,
     nearExitDoor,
-    isInsideOpenVenue
+    isInsideOpenVenue,
+    inVenueClearing
   };
 }

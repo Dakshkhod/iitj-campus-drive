@@ -458,9 +458,9 @@ test('populates and moves campus wildlife without entering buildings', () => {
   }
 });
 
-test('exposes only verified open walk-in venues and 7 landmark portals while keeping unverified buildings inaccessible', () => {
-  const { openVenues, portals, bermKiosks, nearbyOpenVenue, nearbyPortal, nearExitDoor } = campus.interiors;
-  assert.equal(openVenues.length, 4);
+test('exposes only verified open walk-in venues (including New Tapri) and 7 landmark portals while keeping unverified buildings inaccessible', () => {
+  const { openVenues, portals, bermKiosks, nearbyOpenVenue, nearbyPortal, nearExitDoor, inVenueClearing } = campus.interiors;
+  assert.equal(openVenues.length, 5);
   assert.equal(bermKiosks.length, 0);
   assert.equal(portals.length, 7);
   for (const venue of openVenues) {
@@ -468,7 +468,11 @@ test('exposes only verified open walk-in venues and 7 landmark portals while kee
     const hit = nearbyOpenVenue(venue.counterPoint[0], venue.counterPoint[1], 4.6);
     assert.equal(hit?.venue.id, venue.id, venue.name + ' nearbyOpenVenue match');
   }
-  for (const blockedId of ['603118184', '773563512', '765972767', '1516539950', '773690911', '1419313442', '1521877038', '1419313453']) {
+  const newTapri = openVenues.find(v => v.id === '1419313453');
+  assert.ok(newTapri && newTapri.items.length >= 6);
+  assert.equal(inVenueClearing(newTapri.counterPoint[0], newTapri.counterPoint[1], 0), true);
+  assert.equal(campus.blocked(newTapri.center[0], newTapri.center[1], .28, 0), true, 'New Tapri enclosed kiosk blocks');
+  for (const blockedId of ['603118184', '773563512', '765972767', '1516539950', '773690911', '1419313442', '1521877038', '1417522082']) {
     assert.equal(portals.some(p => p.id === blockedId), false, blockedId + ' must not have an entry portal');
     assert.equal(openVenues.some(v => v.id === blockedId), false, blockedId + ' must not be an open venue');
   }

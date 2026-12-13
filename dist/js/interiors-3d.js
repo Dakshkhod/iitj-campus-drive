@@ -65,6 +65,176 @@ function addTableWithChairs(parent, topMat, legMat, chairMat, x, y, z, w = 1.3, 
   }
 }
 
+function buildNewTapri(grp, v, texture, glowList, { darkSteel, chrome, wood, darkWood, glass }) {
+  const { halfW, halfD, height } = v;
+  const sandMat = std(0xa88c67, .96, .01, { map: texture, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const whiteMetal = std(0xeae5da, .66, .18);
+  const metalRib = std(0xd2cbc0, .58, .24);
+  const tarpGreen = std(0x1b6644, .88, .04);
+  const tarpFold = std(0x134a31, .90, .03);
+  const greyCover = std(0x9ca1a6, .84, .06);
+  const barkMat = std(0x573b27, .92, .02);
+  const leafMat = std(0x3f6b31, .86, .02);
+  const leafTopMat = std(0x507d38, .86, .02);
+  const drumWhite = std(0xedeae2, .56, .22);
+  const drumStripe = std(0x1b5494, .48, .24);
+  const drumYellow = std(0xd8a12d, .54, .22);
+  const chairBlue = std(0x28568f, .52, .12);
+  const stoolBrown = std(0x634836, .66, .08);
+
+  const fairyGlow = new T.MeshStandardMaterial({ color: 0xfff0c4, emissive: 0xffd275, emissiveIntensity: .65, roughness: .25 });
+  const warmAmberGlow = new T.MeshStandardMaterial({ color: 0xffcb6e, emissive: 0xff9f38, emissiveIntensity: .55, roughness: .3 });
+  const whiteTubeGlow = new T.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff5e2, emissiveIntensity: .75, roughness: .2 });
+  glowList.push(fairyGlow, warmAmberGlow, whiteTubeGlow);
+
+  // 1. Natural sandy courtyard floor pad blending softly under the neem trees (zero weeds inside clearing)
+  addPart(grp, sandMat, 0, .036, -5.8, 17.6, .03, 19.6);
+
+  // 2. Left / North Kiosk Container (SHREE HARI SNACKS & JUICE CORNER, localX in [+0.05 .. +halfW])
+  const kioskW = halfW - 0.05;
+  const kioskMidX = 0.05 + kioskW / 2;
+  const kioskD = halfD * 2 - 0.25;
+  // Back kitchen room & side corrugated enclosure
+  addPart(grp, whiteMetal, kioskMidX, height / 2, 0.45, kioskW, height, kioskD - 0.9);
+  addPart(grp, whiteMetal, halfW - 0.14, height / 2, -halfD + 0.72, 0.24, height, 1.35);
+  addPart(grp, whiteMetal, 0.16, height / 2, -halfD + 0.72, 0.24, height, 1.35);
+  addPart(grp, whiteMetal, kioskMidX, 0.52, -halfD + 0.65, kioskW, 1.04, 1.25);
+  addPart(grp, whiteMetal, kioskMidX, height - 0.22, -halfD + 0.65, kioskW + 0.08, 0.44, 1.35);
+  // Subtle vertical corrugated metal cladding ribs across front & roof eaves
+  for (let rx = 0.35; rx <= halfW - 0.25; rx += 0.38) {
+    addPart(grp, metalRib, rx, 0.52, -halfD + 0.01, 0.08, 0.96, 0.05);
+    addPart(grp, metalRib, rx, height / 2, halfD - 0.01, 0.08, height - 0.12, 0.05);
+  }
+  addPart(grp, whiteMetal, kioskMidX, height + 0.08, -0.05, kioskW + 0.24, 0.14, kioskD + 0.35);
+  // Open propped-up serving awning hatch + twin strut arms + bright kitchen interior & golden glass snack warmer
+  const hatch = addPart(grp, whiteMetal, kioskMidX, height - 0.18, -halfD - 0.38, kioskW - 0.2, 0.07, 1.15);
+  hatch.rotation.x = -.42;
+  for (const sx of [0.35, halfW - 0.35]) {
+    const strut = addPart(grp, darkSteel, sx, height - 0.55, -halfD - 0.35, 0.045, 0.92, 0.045);
+    strut.rotation.x = .62;
+  }
+  addPart(grp, chrome, kioskMidX, 1.06, -halfD + 0.35, kioskW - 0.45, 0.08, 0.72);
+  addPart(grp, whiteTubeGlow, kioskMidX, height - 0.48, -halfD + 0.22, kioskW - 0.85, 0.08, 0.12);
+  // Illuminated amber glass food display box & counter chai kettle inside window
+  addPart(grp, warmAmberGlow, 1.15, 1.28, -halfD + 0.25, 0.88, 0.36, 0.38);
+  addPart(grp, glass, 1.15, 1.32, -halfD + 0.22, 0.96, 0.46, 0.46);
+  addPart(grp, std(0xb87c3b, .42, .45), kioskMidX + 0.85, 1.26, -halfD + 0.32, 0.30, 0.36, 0.30, cylinder);
+  // Signature maroon & cream signage matching Shree Hari facade in video
+  addBanner(grp, 'SHREE HARI SNACKS & JUICE CORNER', 'INDIAN FOOD · INDIAN TADKA', '#5e1a28', '#ffe794',
+    kioskMidX, 0.62, -halfD - 0.04, kioskW - 0.15, 0.78);
+  addBanner(grp, 'SHREE HARI · MENU', 'CHAI ₹15 · MAGGI ₹45 · JUICE ₹40', '#4f1724', '#ffd872',
+    0.26, 1.68, -halfD - 0.04, 0.72, 1.48);
+  // Wrapped covered cart tucked against North wall + freestanding A-frame menu stand out front
+  addPart(grp, greyCover, halfW + 0.52, 0.72, -0.35, 0.95, 1.35, 1.85);
+  addPart(grp, darkSteel, -0.05, 0.88, -halfD - 0.55, 0.66, 1.65, 0.08);
+  addBanner(grp, 'SHREE HARI', 'SNACKS & JUICE CORNER', '#192a4c', '#ffd658', -0.05, 0.96, -halfD - 0.60, 0.62, 1.32);
+
+  // 3. Right / South Green Tarpaulin Shack Annex (localX in [-halfW .. +0.05])
+  const annexW = halfW;
+  const annexMidX = -annexW / 2;
+  addPart(grp, tarpGreen, annexMidX, 1.24, -0.05, annexW, 2.38, kioskD - 0.15);
+  for (let gx = -halfW + 0.4; gx <= -0.35; gx += 0.95) {
+    addPart(grp, tarpFold, gx, 1.22, -halfD + 0.05, 0.12, 2.28, 0.08);
+  }
+  const tarpRoof = addPart(grp, tarpFold, annexMidX, 2.48, -0.15, annexW + 0.3, 0.14, kioskD + 0.35);
+  tarpRoof.rotation.x = .08;
+  addBanner(grp, 'SHREE HARI SNACKS & JUICE', 'CHAI · JUICE · SNACKS · SHAKES', '#5c1824', '#ffda59',
+    annexMidX, 2.55, -halfD - 0.02, annexW - 0.35, 0.68);
+  // Outside 4-legged stainless display table holding glass & wood snack showcase + pink-and-black push-top dustbin
+  addPart(grp, chrome, -3.05, 0.76, -halfD - 0.78, 0.92, 0.06, 0.62);
+  for (const lx of [-3.46, -2.64]) for (const lz of [-halfD - 1.04, -halfD - 0.52]) {
+    addPart(grp, darkSteel, lx, 0.38, lz, 0.045, 0.74, 0.045);
+  }
+  addPart(grp, wood, -3.05, 1.00, -halfD - 0.78, 0.74, 0.42, 0.46);
+  addPart(grp, glass, -3.05, 1.01, -halfD - 0.78, 0.78, 0.38, 0.50);
+  addPart(grp, std(0xd85b74, .45), -1.7, 0.34, -halfD - 1.65, 0.38, 0.62, 0.38, cylinder);
+  addPart(grp, darkSteel, -1.7, 0.66, -halfD - 1.65, 0.40, 0.06, 0.40, cylinder);
+  addPart(grp, std(0xd85b74, .45), -1.7, 0.76, -halfD - 1.65, 0.34, 0.16, 0.34, cylinder);
+
+  // 4. Overhead courtyard string lights from stall eaves to the Neem grove
+  for (const [bx, bz] of [[2.8, -halfD - 1.6], [1.4, -halfD - 2.6], [-0.4, -halfD - 2.2], [-2.2, -halfD - 1.5]]) {
+    addPart(grp, darkSteel, bx, 2.75, bz, 0.025, 0.025, 1.4);
+    addPart(grp, fairyGlow, bx, 2.70, bz, 0.11, 0.14, 0.11);
+  }
+
+  // 5. Three Iconic Gnarled Forked Neem Trees Wrapped Spirally in Golden LED Rope Lights + Hanging Lanterns
+  for (const spot of v.courtyard.treeSpots) {
+    const tx = spot.u, tz = -spot.d, s = spot.scale;
+    const tGrp = new T.Group();
+    // Main trunk + helical warm golden LED fairy coil wrapping all the way up
+    addPart(tGrp, barkMat, 0, 1.25 * s, 0, spot.r * 2.0, 2.5 * s, spot.r * 2.0, cylinder);
+    for (let ring = 0; ring < 9; ring++) {
+      const y = (0.38 + ring * 0.22) * s;
+      const coil = new T.Mesh(new T.TorusGeometry(spot.r * (0.98 - ring * 0.015), 0.032, 6, 14), fairyGlow);
+      coil.position.set(0, y, 0);
+      coil.rotation.set(Math.PI / 2 + 0.16, 0, ring * 0.4);
+      tGrp.add(coil);
+    }
+    // 3 spreading forked limbs wrapped with bright LED rings + leafy rounded Neem canopy
+    for (let b = 0; b < 3; b++) {
+      const ang = (b / 3) * Math.PI * 2 + (spot.leanU > 0 ? 0.3 : 1.1);
+      const bx = Math.cos(ang) * 1.45 * s, bz = Math.sin(ang) * 1.45 * s, by = 3.65 * s;
+      const dx = bx, dy = by - 2.2 * s, dz = bz;
+      const len = Math.hypot(dx, dy, dz);
+      const limbMesh = new T.Mesh(new T.CylinderGeometry(0.11, 0.20, len, 7), barkMat);
+      limbMesh.position.set(dx / 2, 2.2 * s + dy / 2, dz / 2);
+      limbMesh.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), new T.Vector3(dx, dy, dz).normalize());
+      tGrp.add(limbMesh);
+      // 4 spiral LED light wraps along each spreading bough + canopy foliage blobs
+      for (let k = 0; k < 4; k++) {
+        const f = 0.22 + k * 0.22;
+        const wrap = new T.Mesh(new T.TorusGeometry(0.17 - k * 0.015, 0.028, 5, 12), fairyGlow);
+        wrap.position.set(dx * f, 2.2 * s + dy * f, dz * f);
+        wrap.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), new T.Vector3(dx, dy, dz).normalize());
+        tGrp.add(wrap);
+      }
+      addPart(tGrp, b % 2 ? leafTopMat : leafMat, bx * 1.15, by + 0.55, bz * 1.15, 3.2 * s, 1.9 * s, 3.2 * s, new T.IcosahedronGeometry(0.5, 1));
+      if (b < 2) {
+        addPart(tGrp, darkSteel, bx * 0.72, by - 0.45, bz * 0.72, 0.02, 0.55, 0.02);
+        addPart(tGrp, warmAmberGlow, bx * 0.72, by - 0.76, bz * 0.72, 0.16, 0.26, 0.16, cylinder);
+      }
+    }
+    addPart(tGrp, leafTopMat, 0, 4.4 * s, 0, 3.8 * s, 2.0 * s, 3.8 * s, new T.IcosahedronGeometry(0.5, 1));
+    tGrp.position.set(tx, .03, tz);
+    grp.add(tGrp);
+  }
+
+  // 6. Rustic Gnarled Log Bench Nestled Between South-West Fairy-Lit Trees (00:16–00:18)
+  const { u0, d0, u1, d1 } = v.courtyard.logBench;
+  const lcx = (u0 + u1) / 2, lcz = -(d0 + d1) / 2;
+  const logLen = Math.hypot(u1 - u0, d1 - d0);
+  const logMesh = addPart(grp, barkMat, lcx, 0.40, lcz, logLen, 0.42, 0.46);
+  logMesh.rotation.y = Math.atan2(-(d1 - d0), u1 - u0);
+
+  // 7. Upcycled White Servo-Stripe & Yellow-Ochre Oil Drums + Cafe Chairs, Stools & Tables across the Sand
+  for (const dr of v.courtyard.drums) {
+    const dx = dr.u, dz = -dr.d;
+    const isYellow = dr.style === 'yellow';
+    addPart(grp, isYellow ? drumYellow : drumWhite, dx, 0.45, dz, 0.56, 0.88, 0.56, cylinder);
+    addPart(grp, isYellow ? darkSteel : drumStripe, dx, 0.45, dz, 0.575, 0.24, 0.575, cylinder);
+    addPart(grp, darkSteel, dx, 0.90, dz, 0.58, 0.03, 0.58, cylinder);
+  }
+  for (const tb of v.courtyard.tables) {
+    const tx = tb.u, tz = -tb.d;
+    addTableWithChairs(grp, darkWood, darkSteel, chairBlue, tx, .04, tz, tb.w, tb.l, 2);
+  }
+  for (const [sx, sz, col] of [[0.65, -6.2, stoolBrown], [-0.9, -6.9, stoolBrown], [2.65, -8.3, chairBlue], [-5.2, -7.8, stoolBrown]]) {
+    addPart(grp, col, sx, 0.40, sz, 0.38, 0.08, 0.38);
+    addPart(grp, darkSteel, sx, 0.20, sz, 0.32, 0.36, 0.32);
+  }
+
+  // 8. Modern Dark-Grey LED Courtyard Bollard Poles & Street Dustbin (00:03, 00:09–00:12)
+  for (const bl of v.courtyard.bollardLights) {
+    const bx = bl.u, bz = -bl.d;
+    addPart(grp, darkSteel, bx, 1.55, bz, 0.14, 3.05, 0.14);
+    addPart(grp, whiteTubeGlow, bx, 2.95, bz, 0.18, 0.32, 0.18);
+    if (bl.bin === 'yellow') {
+      addPart(grp, std(0xd9b329, .55), bx - 0.72, 0.38, bz + 0.3, 0.38, 0.66, 0.38, cylinder);
+      addPart(grp, darkSteel, bx - 0.72, 0.73, bz + 0.3, 0.40, 0.08, 0.40, cylinder);
+    }
+  }
+}
+
 export function buildOpenVenues(scene, campus, texture) {
   if (!campus.interiors) return null;
   const root = new T.Group();
@@ -85,7 +255,9 @@ export function buildOpenVenues(scene, campus, texture) {
     const roofMat = std(theme.roof, .72, .12);
     const counterMat = std(theme.counter, .56, .16);
 
-    if (kind === 'tapri') {
+    if (kind === 'new-tapri') {
+      buildNewTapri(grp, v, texture, glowList, { darkSteel, chrome, wood, darkWood, glass });
+    } else if (kind === 'tapri') {
       // Brick/stone patio slab extending cleanly forward
       addPart(grp, std(0x9a8474, .92, .02), 0, .04, -halfD * .3, halfW * 2.3, .05, halfD * 2.7);
       // Kitchen rear block behind counterV + left/right wings + open front serving hatch

@@ -226,7 +226,7 @@ export function buildVegetation(scene, campus, extraSpots = []) {
     return rings[0].some((a, i, ring) => closestOnSegment(x, z, a, ring[(i + 1) % ring.length]).d < pad);
   });
   const free = (x, z, radius) => campus.surface(x, z).name === 'DESERT' && !campus.blocked(x, z, radius) && campus.inside(x, z) &&
-    !onPlayingArea(x, z, radius);
+    !onPlayingArea(x, z, radius) && !campus.interiors?.inVenueClearing?.(x, z, radius);
   // Lawns to plant: grass, parks and gardens, never the playing fields mapped as green.
   const greens = [...campus.greens.filter(({ props }) => props.g !== 'pitch'),
     ...campus.areas.filter(({ props }) => ['park', 'garden', 'grassland'].includes(props.area_type))];
