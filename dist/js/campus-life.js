@@ -19,6 +19,8 @@ export const CAREERS = [
     energyCost: 22,
     skill: 'logistics',
     modeHint: 'Any (Foot / Cycle / Scooty)',
+    dress: { label: 'Delivery Hoodie & Thermal Pack', outfit: 'hoodie', bottomStyle: 'cargos', top: 0xd96b27, bottom: 0x222933, shoes: 0xf2efe8, eyewear: 'none', backpack: 0x3b4d4a },
+    vehicle: { mode: 'scooter', color: 0xe67e22, label: 'Delivery Scooty' },
     summary: 'Clock in at the cafe hub, pack thermal tiffins, deliver across hostels & depts before cooling, and settle UPI receipts.',
     steps: ['Clock in & pack parcel', 'Hostel / Dept drop-off', 'Second drop-off', 'Settle crate at HQ']
   },
@@ -33,6 +35,8 @@ export const CAREERS = [
     energyCost: 24,
     skill: 'academics',
     modeHint: 'Foot inside LHC & Library',
+    dress: { label: 'Academic Jacket & Glasses', outfit: 'jacket', bottomStyle: 'jeans', top: 0xeae6dc, bottom: 0x263547, shoes: 0x242930, eyewear: 'glasses', backpack: 0x232933 },
+    vehicle: { mode: 'cycle', color: 0x4b749f, label: 'Academic Pool Cycle' },
     summary: 'Collect quiz bundles & lab sheets, invigilate live LHC/Dept sessions, handle student queries, and archive at Central Library.',
     steps: ['Collect exam/lab pack', 'Invigilate / assist class', 'Archive grades at Library']
   },
@@ -48,6 +52,8 @@ export const CAREERS = [
     requiresVehicle: true,
     skill: 'logistics',
     modeHint: 'Cycle, Scooter or Car',
+    dress: { label: 'Transit Driver Jacket & Shades', outfit: 'jacket', bottomStyle: 'jeans', top: 0x1d5f8a, bottom: 0x1b2026, shoes: 0x242930, eyewear: 'shades', backpack: false },
+    vehicle: { mode: 'car', color: 0x2b9aa0, label: 'IITJ Electric Shuttle SUV' },
     summary: 'Operate a multi-stop campus commuter loop. Board students cleanly, stay on paved roads, and earn a Safe Driving Bonus.',
     steps: ['Report to Transit Stand', 'Board hostel/gate riders', 'Academic block drop-off', 'Complete loop terminal']
   },
@@ -62,6 +68,8 @@ export const CAREERS = [
     energyCost: 26,
     skill: 'engineering',
     modeHint: 'Scooter / Cycle recommended',
+    dress: { label: 'High-Vis CPWD Jacket & Gear', outfit: 'jacket', bottomStyle: 'cargos', top: 0xd49622, bottom: 0x1f262c, shoes: 0x242930, eyewear: 'glasses', backpack: 0x3d4356 },
+    vehicle: { mode: 'scooter', color: 0x5d8254, label: 'CPWD Maintenance Scooty' },
     summary: 'Pick up network/electrical gear, diagnose real campus infrastructure faults across hostels & labs, and file work orders at CPWD.',
     steps: ['Collect toolkit at Workshop', 'Diagnose field ticket', 'Resolve second fault', 'Close work order at CPWD']
   },
@@ -76,6 +84,8 @@ export const CAREERS = [
     energyCost: 20,
     skill: 'wellness',
     modeHint: 'Fast response vehicle',
+    dress: { label: 'PHC Medical Tunic & Kit Pack', outfit: 'kurti', bottomStyle: 'cargos', top: 0xeef3f6, bottom: 0x24465c, shoes: 0xf2efe8, eyewear: 'none', backpack: 0x6f4a3c },
+    vehicle: { mode: 'car', color: 0xdfe4ea, label: 'PHC Rapid Response SUV' },
     summary: 'Pick up Electral & first-aid kits at PHC, triage sports & heat exhaustion calls across grounds, and log recovery back at PHC.',
     steps: ['Collect medical kit at PHC', 'Triage campus call', 'Escort / log at PHC']
   },
@@ -91,10 +101,31 @@ export const CAREERS = [
     requiresCleanRecord: true,
     skill: 'karma',
     modeHint: 'Patrol on Foot or Scooty',
+    dress: { label: 'Security Cadet Duty Uniform', outfit: 'jacket', bottomStyle: 'cargos', top: 0x203756, bottom: 0x18212d, shoes: 0x16181c, eyewear: 'shades', backpack: false },
+    vehicle: { mode: 'scooter', color: 0x2e4564, label: 'Security Patrol Scooty' },
     summary: 'Join the student patrol wing! Inspect gates & night zones, resolve noise/parking incidents lawfully, and file shift logs.',
     steps: ['Clock in at Checkpost', 'Inspect perimeter checkpoint', 'Resolve patrol incident', 'File log at Checkpost']
   }
 ];
+
+/**
+ * Overlay a campus job uniform dress onto the player's personal appearance while keeping hair, skin, gender, and height.
+ */
+export function buildJobUniformProfile(baseProfile = {}, dress = null) {
+  if (!dress) return { ...baseProfile };
+  const girl = baseProfile.gender === 'girl' || !!baseProfile.narrow;
+  const bottomStyle = girl && dress.bottomStyle === 'cargos' ? 'jeans' : dress.bottomStyle;
+  return {
+    ...baseProfile,
+    outfit: dress.outfit ?? baseProfile.outfit,
+    bottomStyle: bottomStyle ?? baseProfile.bottomStyle,
+    top: dress.top ?? baseProfile.top,
+    bottom: dress.bottom ?? baseProfile.bottom,
+    shoes: dress.shoes ?? baseProfile.shoes,
+    eyewear: dress.eyewear ?? baseProfile.eyewear,
+    backpack: dress.backpack !== undefined ? dress.backpack : baseProfile.backpack
+  };
+}
 
 export const DAILY_CONTRACTS = [
   { id: 'c-shifts', title: 'Campus Hustler', desc: 'Complete 2 full career shifts today', target: 2, kind: 'shifts', rewardCash: 160, rewardXp: 60 },
@@ -356,6 +387,8 @@ export function createCareerShift(careerId, campus, life, playerPos = null, pref
     dept: job.dept,
     skill: job.skill,
     requiresVehicle: !!job.requiresVehicle,
+    dress: job.dress || null,
+    vehicle: job.vehicle || null,
     tier,
     basePay: Math.round(job.basePay * tier.payMult),
     baseXp: job.xpGain,

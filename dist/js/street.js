@@ -242,6 +242,54 @@ export class StreetFleet {
     this.board(ride, player);
   }
 
+  /**
+   * Issue a dedicated duty vehicle for an active campus career shift and board the player onto it.
+   */
+  issueDutyVehicle(player, spec, anchor = null) {
+    if (!spec?.mode) return null;
+    if (this.current) {
+      if (this.current === this.dutyRide) this.returnDutyVehicle(player);
+      else this.park(player);
+    } else if (this.dutyRide) {
+      this.returnDutyVehicle(player);
+    }
+    const point = this.spawnClear(anchor || player, spec.mode, player.yaw);
+    const ride = this.add(spec.mode, point, spec.label || 'Duty vehicle', spec.color ?? 0x2b9aa0);
+    ride.localOnly = true;
+    ride.duty = true;
+    this.dutyRide = ride;
+    player.setMode('walk');
+    player.moveTo(point);
+    this.board(ride, player);
+    return ride;
+  }
+
+  /**
+   * Return and despawn the active duty vehicle when a campus job shift concludes.
+   */
+  returnDutyVehicle(player) {
+    const ride = this.dutyRide;
+    if (!ride) return false;
+    let exited = false;
+    if (this.current === ride) {
+      const point = this.findExit({ x: player.x, z: player.z, yaw: player.yaw, mode: ride.mode }) ||
+        this.spawnClear(player, 'walk', player.yaw);
+      this.park(player);
+      player.setMode('walk');
+      player.moveTo(point);
+      exited = true;
+    }
+    if (ride.mesh) {
+      ride.mesh.removeFromParent();
+      ride.mesh.traverse(node => { if (node.geometry) node.geometry.dispose(); });
+      ride.mesh = null;
+    }
+    const idx = this.vehicles.indexOf(ride);
+    if (idx !== -1) this.vehicles.splice(idx, 1);
+    this.dutyRide = null;
+    return exited;
+  }
+
   update(player) {
     const visibleLimit = 115;
     const focus = this.vehicles.filter(ride => {

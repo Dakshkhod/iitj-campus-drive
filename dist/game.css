@@ -251,7 +251,9 @@ main.creating :is(.hud,.topbar,.combat-pad,.mission,.emote-bar,.chat-dock){displ
 .activity-card p#act-prompt{margin:0;color:#d6e4e8;font-size:.9rem;line-height:1.45}
 .act-choices{display:grid;gap:7px}
 .act-choices button{text-align:left;padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:#ffffff10;color:#f5f2e6;font:650 .86rem Inter,sans-serif}
+.act-choices button.primary{background:var(--yellow);color:var(--yellow-text);border-color:var(--yellow)}
 .act-choices button:hover{background:#72e6c728;border-color:var(--mint)}
+.act-choices button.primary:hover{background:#ffd770;border-color:var(--yellow)}
 .act-close{justify-self:end;min-height:34px;padding:6px 12px;font-size:.78rem}
 /* Security Invigilation, Disciplinary Hearing & Busted Overlay */
 .security-card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:6;width:min(450px,calc(100% - 26px));max-height:calc(100dvh - 30px);overflow-y:auto;border-radius:16px;padding:18px;display:grid;gap:10px;border:1.5px solid #ffbe4a99;background:#0d1e29f7;box-shadow:0 24px 80px #050c14eb}
@@ -281,7 +283,7 @@ main.creating :is(.hud,.topbar,.combat-pad,.mission,.emote-bar,.chat-dock){displ
 .life-banner{border:1px solid #6debd088;background:#123438cc;border-radius:12px;padding:10px 12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
 .life-banner-info b{display:block;font-size:.92rem;color:#fff8e6}
 .life-banner-info small{color:#bde6dc;font-size:.77rem}
-.life-banner-actions{display:flex;gap:6px}
+.life-banner-actions{display:flex;flex-wrap:wrap;gap:6px}
 .life-banner-actions button{min-height:34px;padding:6px 10px;font-size:.78rem}
 .life-body{display:grid;gap:12px;max-height:min(54dvh,420px);overflow-y:auto;padding-right:2px}
 .career-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:10px}
@@ -291,6 +293,8 @@ main.creating :is(.hud,.topbar,.combat-pad,.mission,.emote-bar,.chat-dock){displ
 .career-head small{font:600 .69rem var(--mono);color:var(--mint)}
 .career-pay{font:700 .76rem var(--mono);padding:3px 7px;border-radius:999px;background:#ffca5620;color:var(--yellow);white-space:nowrap}
 .career-card p{margin:0!important;font-size:.79rem!important;color:#c7d8de!important;line-height:1.38!important}
+.career-gear{display:flex;flex-wrap:wrap;gap:5px}
+.career-gear span{font:600 .68rem var(--mono);padding:3px 7px;border-radius:6px;background:#0e2531;border:1px solid #ffffff1a;color:#cbe9e0}
 .career-steps{margin:0;padding-left:16px;display:grid;gap:2px;font-size:.74rem;color:#b8ced4}
 .career-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px;border-top:1px solid #ffffff12}
 .career-foot small{font:600 .7rem var(--mono);color:#b8d2d8}

@@ -1,7 +1,7 @@
 import { Wildlife } from './animals.js';
 import { Campus } from './campus.js';
 import {
-  CAREERS, DAILY_CONTRACTS, careerTier, claimEligibleContracts,
+  CAREERS, DAILY_CONTRACTS, buildJobUniformProfile, careerTier, claimEligibleContracts,
   createCareerShift, createCommunityServiceTask, defaultLifeState, pushIncident, pushLifeEvent
 } from './campus-life.js';
 import { clamp, heading, project, turnTo, unproject } from './geo.js';
@@ -483,7 +483,7 @@ async function start() {
     if (!activeShift) return false;
     const stage = activeShift.stages[activeShift.index];
     if (!stage) return false;
-    const limit = activeShift.requiresVehicle && player.mode !== 'walk' ? 14 : 9.5;
+    const limit = (activeShift.requiresVehicle || fleet.current?.duty) && player.mode !== 'walk' ? 14 : 9.5;
     return Math.hypot(player.x - stage.stop.marker.x, player.z - stage.stop.marker.z) <= limit;
   }
 
@@ -600,7 +600,7 @@ async function start() {
 
   function triggerBuildingOrStoreAction() {
     if (trial || koUntil > performance.now() || riding) return false;
-    if (nearActiveJobStop() && (player.mode === 'walk' || activeShift?.requiresVehicle)) {
+    if (nearActiveJobStop() && (player.mode === 'walk' || activeShift?.requiresVehicle || fleet.current?.duty)) {
       completeShiftStage();
       return true;
     }
@@ -727,7 +727,7 @@ async function start() {
 
   function updateStorePrompt() {
     const button = $('store-action');
-    const nearJob = !trial && !riding && nearActiveJobStop() && (player.mode === 'walk' || activeShift?.requiresVehicle);
+    const nearJob = !trial && !riding && nearActiveJobStop() && (player.mode === 'walk' || activeShift?.requiresVehicle || fleet.current?.duty);
     const nearSvc = !trial && !riding && player.mode === 'walk' && nearCommunityServiceStop();
     if (nearJob || nearSvc) {
       const text = nearJob
@@ -884,6 +884,94 @@ async function start() {
         : 'Walk up to this store counter to order fresh.';
   }
 
+  function syncProfileToNetwork(profile) {
+    if (network.joinMeta) network.joinMeta.profile = profile;
+    network.profileDirty = true;
+  }
+
+  function applyShiftUniform(shift, enabled) {
+    if (!shift) return;
+    if (enabled && shift.dress) {
+      const uniform = normalizeProfile(buildJobUniformProfile(identity.profile, shift.dress));
+      shift.uniformProfile = uniform;
+      player.setProfile(uniform);
+      syncProfileToNetwork(uniform);
+    } else {
+      shift.uniformProfile = null;
+      player.setProfile(identity.profile);
+      syncProfileToNetwork(identity.profile);
+    }
+  }
+
+  function issueShiftVehicle(shift) {
+    if (!shift?.vehicle) return null;
+    if (campus.activeInterior) exitBuildingPortal();
+    const ride = fleet.issueDutyVehicle(player, shift.vehicle, player);
+    if (ride) {
+      shift.issuedVehicle = shift.vehicle.label;
+      afterVehicleChange();
+    }
+    return ride;
+  }
+
+  function restoreShiftGear(ended) {
+    if (!ended) return;
+    if (ended.uniformProfile) {
+      player.setProfile(identity.profile);
+      syncProfileToNetwork(identity.profile);
+    }
+    const leftDutyVehicle = fleet.returnDutyVehicle(player);
+    if (leftDutyVehicle || ended.issuedVehicle) {
+      afterVehicleChange();
+    }
+  }
+
+  function beginJobShift(created, { takeDress = true, takeVehicle = false } = {}) {
+    activeShift = created;
+    rideTarget = null;
+    waypoint = null;
+    delivery = null;
+    if (takeDress && created.dress) applyShiftUniform(created, true);
+    if (takeVehicle && created.vehicle) issueShiftVehicle(created);
+    selectTarget();
+    audio.chime();
+    const step = activeShift.stages[activeShift.index];
+    const gearNotes = [
+      takeDress && created.dress ? created.dress.label : '',
+      takeVehicle && created.vehicle ? created.vehicle.label : ''
+    ].filter(Boolean);
+    pushLifeEvent(save.life, 'job', `Clocked in: ${activeShift.name}`);
+    persist();
+    say(`Shift started: ${activeShift.name}${gearNotes.length ? ' · ' + gearNotes.join(' + ') : ''} · ${step.label}`);
+  }
+
+  function openShiftDispatchOffer(created) {
+    releaseLook();
+    resetInput();
+    if (panel.open) panel.close();
+    activeActivity = 'shift-offer';
+    $('act-kicker').textContent = `${created.dept.toUpperCase()} · ON-DUTY DISPATCH`;
+    $('act-title').textContent = created.name;
+    const vehModeName = created.vehicle ? (modes[created.vehicle.mode]?.name || created.vehicle.mode) : '';
+    $('act-prompt').textContent = `This campus role offers a duty dress (${created.dress?.label || 'Standard Uniform'}) and service vehicle (${created.vehicle?.label || 'Campus Ride'}${vehModeName ? ' · ' + vehModeName : ''}). Choose how to clock in:`;
+    const choices = $('act-choices');
+    choices.replaceChildren();
+    const addOption = (label, cls, handler) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      if (cls) btn.className = cls;
+      btn.textContent = label;
+      btn.onclick = () => { closeActivity(); handler(); };
+      choices.append(btn);
+    };
+    addOption(`Put On ${created.dress.label} + Issue ${created.vehicle.label}`, 'primary', () => beginJobShift(created, { takeDress: true, takeVehicle: true }));
+    addOption(`Put On ${created.dress.label} Only (Walk / Own Ride)`, '', () => beginJobShift(created, { takeDress: true, takeVehicle: false }));
+    addOption(`Issue ${created.vehicle.label} Only (Keep Personal Dress)`, '', () => beginJobShift(created, { takeDress: false, takeVehicle: true }));
+    addOption('Keep Personal Dress & Own Transport', '', () => beginJobShift(created, { takeDress: false, takeVehicle: false }));
+    addOption('Cancel Shift', '', () => say('Shift dispatch cancelled.'));
+    $('activity-card').hidden = false;
+  }
+
   function startCareerShift(careerId, preferredHq = null) {
     if (trial) { say('End the time trial before starting a shift.'); return; }
     if (energy < 8) { say('Too exhausted! Drink chai or eat at Tapri / Shamiyana first.'); return; }
@@ -895,28 +983,19 @@ async function start() {
       if (panel.open && activePanel === 'life') renderLifePanel();
       return;
     }
-    activeShift = created;
-    rideTarget = null;
-    waypoint = null;
-    delivery = null;
-    if (panel.open) panel.close();
-    selectTarget();
-    audio.chime();
-    const step = activeShift.stages[activeShift.index];
-    pushLifeEvent(save.life, 'job', `Clocked in: ${activeShift.name}`);
-    persist();
-    say(`Shift started: ${activeShift.name} · ${step.label}`);
+    openShiftDispatchOffer(created);
   }
 
   function abandonShift() {
     if (!activeShift) return;
     const ended = activeShift;
     activeShift = null;
+    restoreShiftGear(ended);
     pushLifeEvent(save.life, 'job', `Left shift early: ${ended.name}`);
     persist();
     selectTarget();
     if (panel.open && activePanel === 'life') renderLifePanel();
-    say('Clocked out from ' + ended.name + '.');
+    say('Clocked out from ' + ended.name + '. Personal gear restored.');
   }
 
   function advanceShiftStage() {
@@ -975,6 +1054,7 @@ async function start() {
   function finishCareerShift() {
     const done = activeShift;
     activeShift = null;
+    restoreShiftGear(done);
     const life = save.life;
     const clean = done.violationsDuringShift === 0;
     const cleanBonus = clean ? 35 : 0;
@@ -1076,8 +1156,10 @@ async function start() {
     if (riding) stopRiding(false);
     if (carrying) dropCarried(false);
     if (activeShift) {
-      pushLifeEvent(life, 'job', `Shift aborted (Detained): ${activeShift.name}`);
+      const interrupted = activeShift;
       activeShift = null;
+      restoreShiftGear(interrupted);
+      pushLifeEvent(life, 'job', `Shift aborted (Detained): ${interrupted.name}`);
     }
     const { paidNow, debt } = applyFineOrDebt(fineAmt, reason);
     life.record.bustedCount += 1;
@@ -1302,9 +1384,32 @@ async function start() {
     if (activeShift) {
       const step = activeShift.stages[activeShift.index];
       banner.hidden = false;
-      banner.innerHTML = '<div class="life-banner-info"><b></b><small></small></div><div class="life-banner-actions"><button type="button" class="action" id="life-route-btn">Show on Map</button><button type="button" class="secondary" id="life-quit-btn">Clock Out</button></div>';
+      banner.innerHTML = '<div class="life-banner-info"><b></b><small></small></div><div class="life-banner-actions"><button type="button" class="action" id="life-route-btn">Show on Map</button><button type="button" class="secondary" id="life-dress-btn"></button><button type="button" class="secondary" id="life-veh-btn"></button><button type="button" class="secondary" id="life-quit-btn">Clock Out</button></div>';
       banner.querySelector('b').textContent = `On Shift: ${activeShift.name} (Step ${activeShift.index + 1}/${activeShift.stages.length})`;
       banner.querySelector('small').textContent = `${step?.label || ''} · Est. Payout ₹${activeShift.basePay + activeShift.bonusCash}`;
+      const dressBtn = $('life-dress-btn');
+      if (activeShift.dress) {
+        dressBtn.textContent = activeShift.uniformProfile ? 'Wear Personal Clothes' : `Put On ${activeShift.dress.label}`;
+        dressBtn.onclick = () => {
+          const next = !activeShift.uniformProfile;
+          applyShiftUniform(activeShift, next);
+          renderLifePanel();
+          say(next ? `Equipped ${activeShift.dress.label}` : 'Switched back to personal outfit');
+        };
+      } else {
+        dressBtn.hidden = true;
+      }
+      const vehBtn = $('life-veh-btn');
+      if (activeShift.vehicle) {
+        vehBtn.textContent = `Issue ${activeShift.vehicle.label}`;
+        vehBtn.onclick = () => {
+          panel.close();
+          issueShiftVehicle(activeShift);
+          say(`Issued ${activeShift.vehicle.label}`);
+        };
+      } else {
+        vehBtn.hidden = true;
+      }
       $('life-route-btn').onclick = () => { panel.close(); openPanel('map'); };
       $('life-quit-btn').onclick = () => abandonShift();
     } else if (life.record.communityService) {
@@ -1348,12 +1453,16 @@ async function start() {
         card.innerHTML = `
           <div class="career-head"><div><b></b><small></small></div><span class="career-pay"></span></div>
           <p></p>
+          <div class="career-gear"><span></span><span></span></div>
           <ol class="career-steps"></ol>
           <div class="career-foot"><small></small><button type="button" class="action"></button></div>`;
         card.querySelector('.career-head b').textContent = job.name;
         card.querySelector('.career-head small').textContent = `${job.dept} · ${tier.title} (Shifts: ${rec.shifts})`;
         card.querySelector('.career-pay').textContent = `₹${pay}+`;
         card.querySelector('p').textContent = job.summary;
+        const gearChips = card.querySelectorAll('.career-gear span');
+        gearChips[0].textContent = `Dress: ${job.dress?.label || 'Casual'}`;
+        gearChips[1].textContent = `Vehicle: ${job.vehicle?.label || job.modeHint}`;
         const ol = card.querySelector('.career-steps');
         for (const s of job.steps) {
           const li = document.createElement('li');
@@ -3713,7 +3822,7 @@ async function start() {
     firstStart = initial;
     creatorOpen = true;
     previewOrbit = .32;
-    draftProfile = normalizeProfile(player.profile);
+    draftProfile = normalizeProfile(identity.profile);
     $('creator-name').value = identity.name || '';
     $('creator-close').hidden = initial;
     $('creator-start').textContent = initial ? 'Enter Campus' : 'Save Look';
@@ -3764,17 +3873,17 @@ async function start() {
     applyDraft();
   };
   $('creator-close').onclick = () => {
-    player.setProfile(identity.profile);
+    player.setProfile(activeShift?.uniformProfile || identity.profile);
     closeCreator();
   };
   $('creator-form').onsubmit = event => {
     event.preventDefault();
     const chosenName = $('creator-name').value.trim().slice(0, 18) || 'Explorer';
     identity = { name: chosenName, profile: normalizeProfile(draftProfile) };
+    if (activeShift?.uniformProfile) activeShift.uniformProfile = null;
     player.setProfile(identity.profile);
     $('player-name').value = chosenName;
-    if (network.joinMeta) network.joinMeta.profile = identity.profile;
-    network.profileDirty = true;
+    syncProfileToNetwork(identity.profile);
     try {
       localStorage.setItem('iitj-campus-drive-name', chosenName);
       localStorage.setItem(profileKey, JSON.stringify(identity));

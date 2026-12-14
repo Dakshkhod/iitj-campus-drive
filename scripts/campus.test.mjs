@@ -47,12 +47,12 @@ globalThis.document = {
     })
   })
 };
-const { Player, modes, defaultProfile, characterOptions } = await import('../dist/js/player.js');
+const { Player, modes, defaultProfile, normalizeProfile, characterOptions } = await import('../dist/js/player.js');
 const { World, planModelFacades, realWorldPhase } = await import('../dist/js/scene.js');
 const { StreetFleet } = await import('../dist/js/street.js');
 const { Students } = await import('../dist/js/students.js');
 const { Wildlife } = await import('../dist/js/animals.js');
-const { CAREERS, careerTier, claimEligibleContracts, createCareerShift, createCommunityServiceTask, defaultLifeState } = await import('../dist/js/campus-life.js');
+const { CAREERS, buildJobUniformProfile, careerTier, claimEligibleContracts, createCareerShift, createCommunityServiceTask, defaultLifeState } = await import('../dist/js/campus-life.js');
 const { SecurityForce } = await import('../dist/js/security.js');
 const { buildVegetation } = await import('../dist/js/vegetation.js');
 const { footprintBounds, footprintHits } = await import('../dist/js/footprint.js');
@@ -669,6 +669,33 @@ test('simulates multi-stage college career shifts, tier promotions, and daily co
 
   const svc = createCommunityServiceTask(campus);
   assert.ok(svc && campus.inside(svc.x, svc.z));
+
+  // Jobs offer dedicated duty uniforms & service vehicles that cleanly apply and restore.
+  const boyBase = defaultProfile('boy');
+  const girlBase = defaultProfile('girl');
+  for (const job of CAREERS) {
+    assert.ok(job.dress?.label && job.vehicle?.mode && job.vehicle?.label, job.id + ' offers dress & vehicle');
+    const uBoy = normalizeProfile(buildJobUniformProfile(boyBase, job.dress));
+    const uGirl = normalizeProfile(buildJobUniformProfile(girlBase, job.dress));
+    assert.equal(uBoy.hairStyle, boyBase.hairStyle);
+    assert.equal(uGirl.hairStyle, girlBase.hairStyle);
+    assert.equal(uGirl.top, job.dress.top);
+    if (job.dress.bottomStyle === 'cargos') assert.equal(uGirl.bottomStyle, 'jeans');
+  }
+
+  const scene = new THREE.Scene();
+  const fleet = new StreetFleet(scene, campus, home);
+  const worker = new Player(scene, fleet.startOnFoot(home), boyBase);
+  const medicShift = createCareerShift('medic', campus, defaultLifeState(), home);
+  const startCount = fleet.vehicles.length;
+  const ride = fleet.issueDutyVehicle(worker, medicShift.vehicle, home);
+  assert.ok(ride && ride.duty && ride.localOnly);
+  assert.equal(worker.mode, medicShift.vehicle.mode);
+  assert.equal(worker.color, medicShift.vehicle.color);
+  assert.equal(fleet.vehicles.length, startCount + 1);
+  assert.equal(fleet.returnDutyVehicle(worker), true);
+  assert.equal(worker.mode, 'walk');
+  assert.equal(fleet.vehicles.length, startCount);
 });
 
 test('deploys uniformed campus security guards with violation detection, pursuit, invigilation, and hearing verdicts', () => {
