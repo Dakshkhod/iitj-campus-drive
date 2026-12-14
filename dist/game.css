@@ -231,7 +231,8 @@ main.creating :is(.hud,.topbar,.combat-pad,.mission,.emote-bar,.chat-dock){displ
 .rp-hud{display:flex;flex-wrap:wrap;align-items:center;gap:5px 7px;margin-bottom:8px;padding-bottom:7px;border-bottom:1px solid var(--line);font:650 .69rem var(--mono);color:#dce8e3}
 .rp-rank{background:#72e6c720;border:1px solid #72e6c766;color:var(--mint);padding:2px 6px;border-radius:6px}
 .rp-cash{color:var(--yellow);font-weight:800}
-.rp-stat{color:#bfe6f4}
+.rp-stat{position:relative;display:inline-flex;align-items:center;padding:2px 5px 4px;border-radius:6px;background:#ffffff0c;color:#bfe6f4;overflow:hidden}
+.rp-stat::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:var(--pct,100%);background:currentColor;opacity:.9;transition:width .18s}
 .rp-hp{color:#ff9ba8}
 .rp-hud .low{color:#ff5b6c;animation:rpblink 1s ease infinite}
 @keyframes rpblink{50%{opacity:.55}}
@@ -248,7 +249,6 @@ main.creating :is(.hud,.topbar,.combat-pad,.mission,.emote-bar,.chat-dock){displ
 .act-choices button{text-align:left;padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:#ffffff10;color:#f5f2e6;font:650 .86rem Inter,sans-serif}
 .act-choices button:hover{background:#72e6c728;border-color:var(--mint)}
 .act-close{justify-self:end;min-height:34px;padding:6px 12px;font-size:.78rem}
-.touch .rp-hud{display:none}
 /* Main-screen GTA-style Punch & Kick action buttons (Desktop & Mobile walk-only) */
 .combat-pad{position:absolute;right:25px;bottom:172px;z-index:3;display:flex;gap:8px;align-items:center}
 .combat-btn{display:inline-flex;align-items:center;gap:7px;padding:9px 14px;border-radius:999px;font:750 .8rem Inter,sans-serif;letter-spacing:.02em;color:#fff4ef;background:#5e1d26d8;border:1px solid #ff8c8275;box-shadow:0 6px 16px #06141d66;cursor:pointer;transition:transform .08s,background .12s}
@@ -415,9 +415,13 @@ main.creating .combat-pad,main.creating :is(.voice-dock,.voice-speakers){display
 .touch .mode-list:not(.open) button[aria-pressed=false]{display:none}
 .touch .mode-list:not(.open) button span{display:none}
 .touch .mode-list:not(.open)::after{content:'';width:0;height:0;align-self:center;margin:0 4px 0 -2px;border:4px solid transparent;border-top:5px solid #eceadf;transform:translateY(2px)}
-/* Objective: a slim chip under the tool buttons, only while there is somewhere to go */
-.touch .mission{left:auto;right:calc(var(--sar) + 10px);top:calc(var(--sat) + 56px);width:auto;max-width:min(320px,calc(100vw - var(--mini-w) - var(--sal) - var(--sar) - 28px));display:flex;align-items:center;gap:10px;padding:6px 11px 6px 6px;border-radius:13px;z-index:2}
-.touch .mission.compact{display:none}
+/* Student status (rank, cash, energy, HP) always visible under the toolbar; objective row shows below it when active */
+.touch .mission{left:auto;right:calc(var(--sar) + 10px);top:calc(var(--sat) + 56px);width:auto;max-width:min(320px,calc(100vw - var(--mini-w) - var(--sal) - var(--sar) - 28px));display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 10px;padding:6px 10px;border-radius:13px;z-index:2}
+.touch .mission.compact{gap:0;padding:5px 8px}
+.touch .mission.compact .mission-top,.touch .mission.compact .mission-foot{display:none}
+.touch .rp-hud{grid-column:1 / -1;margin:0;padding:0;border:0;gap:4px 6px;font-size:.64rem;justify-content:flex-end}
+.touch .rp-rank{padding:2px 5px}
+.touch .mission:not(.compact) .rp-hud{padding-bottom:6px;border-bottom:1px solid var(--line)}
 .touch .mission p,.touch .mission .progress-line,.touch .mission .mission-actions,.touch .mission .eyebrow{display:none}
 .touch .mission-top{min-width:0;gap:8px}
 .touch .mission-top>div{min-width:0}
@@ -427,15 +431,15 @@ main.creating .combat-pad,main.creating :is(.voice-dock,.voice-speakers){display
 .touch .mission-foot{flex:none;display:grid;justify-items:end;gap:2px;font-size:.66rem}
 /* Messages float in the middle band, clear of the corners */
 .touch .toast{top:calc(var(--sat) + 22%);font-size:.9rem}
-.touch .emote-bar{top:calc(var(--sat) + 56px);right:calc(var(--sar) + 10px);display:grid;grid-template-columns:repeat(4,1fr);gap:5px;max-width:min(440px,calc(100vw - var(--mini-w) - var(--sal) - var(--sar) - 28px))}
+.touch .emote-bar{top:calc(var(--sat) + 92px);right:calc(var(--sar) + 10px);display:grid;grid-template-columns:repeat(4,1fr);gap:5px;max-width:min(440px,calc(100vw - var(--mini-w) - var(--sal) - var(--sar) - 28px))}
 .touch .emote-bar button{min-height:42px;padding:6px 4px;font-size:.8rem}
-.touch .chat-dock{top:calc(var(--sat) + 56px);bottom:auto;left:auto;right:calc(var(--sar) + 10px);transform:none;width:min(320px,calc(100vw - var(--mini-w) - var(--sal) - var(--sar) - 28px))}
+.touch .chat-dock{top:calc(var(--sat) + 92px);bottom:auto;left:auto;right:calc(var(--sar) + 10px);transform:none;width:min(320px,calc(100vw - var(--mini-w) - var(--sal) - var(--sar) - 28px))}
 .touch .chat-dock .chat-quick button{padding:6px 11px;font-size:.78rem}
 .touch .chat-form input{font-size:16px;padding:8px 10px}
 .touch .chat-form .action{min-height:40px}
-.touch .voice-dock{top:calc(var(--sat) + 56px);right:calc(var(--sar) + 10px);width:min(336px,calc(100vw - var(--mini-w) - var(--sal) - var(--sar) - 28px))}
-.touch .voice-speakers{top:calc(var(--sat) + 54px);left:calc(var(--sal) + var(--mini-w) + 18px);right:calc(var(--sar) + 10px);transform:none;max-width:none;justify-content:flex-end}
-.touch .photo-card{left:auto;right:calc(var(--sar) + 10px);top:calc(var(--sat) + 56px);bottom:auto;width:min(240px,calc(100vw - var(--mini-w) - var(--sal) - var(--sar) - 28px))}
+.touch .voice-dock{top:calc(var(--sat) + 92px);right:calc(var(--sar) + 10px);width:min(336px,calc(100vw - var(--mini-w) - var(--sal) - var(--sar) - 28px))}
+.touch .voice-speakers{top:calc(var(--sat) + 90px);left:calc(var(--sal) + var(--mini-w) + 18px);right:calc(var(--sar) + 10px);transform:none;max-width:none;justify-content:flex-end}
+.touch .photo-card{left:auto;right:calc(var(--sar) + 10px);top:calc(var(--sat) + 92px);bottom:auto;width:min(240px,calc(100vw - var(--mini-w) - var(--sal) - var(--sar) - 28px))}
 /* Contextual actions (get in, order, interact) sit just above the right thumb */
 .touch .hud{inset:0;display:block}
 .touch .garage{position:fixed;right:calc(var(--sar) + 14px);bottom:calc(var(--sab) + 176px);display:flex;flex-direction:column;align-items:flex-end;gap:8px;min-width:0;max-width:min(380px,62vw);pointer-events:none}
@@ -507,7 +511,7 @@ main[data-mode=passenger] .stick-zone{display:none!important}
 /* Phones held sideways: little height, so tighten everything vertical */
 @media(max-height:520px){
   .touch{--mini-w:clamp(96px,20vw,160px)}
-  .touch .voice-dock{max-height:calc(100dvh - var(--sat) - var(--sab) - 66px);overflow-y:auto}
+  .touch .voice-dock{max-height:calc(100dvh - var(--sat) - var(--sab) - 102px);overflow-y:auto}
   .touch .panel-head{padding:8px 12px}
   .touch .panel-head h2{font-size:1.2rem}
   .touch .panel-head .eyebrow{display:none}
@@ -545,9 +549,10 @@ main[data-mode=passenger] .stick-zone{display:none!important}
   .touch .emote-bar{grid-template-columns:repeat(3,1fr)}
 }
 @media(max-width:345px){
-  .touch .mission,.touch .emote-bar,.touch .voice-speakers,.touch .photo-card{top:calc(var(--sat) + 96px)}
+  .touch .mission{top:calc(var(--sat) + 96px)}
+  .touch .emote-bar,.touch .voice-speakers,.touch .photo-card{top:calc(var(--sat) + 132px)}
   .touch .mode-list{top:calc(var(--sat) + 46px + var(--mini-h))}
 }
 @media(max-width:345px) and (orientation:landscape){
-  .touch .chat-dock,.touch .voice-dock{top:calc(var(--sat) + 96px)}
+  .touch .chat-dock,.touch .voice-dock{top:calc(var(--sat) + 132px)}
 }

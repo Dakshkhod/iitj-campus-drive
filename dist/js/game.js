@@ -408,8 +408,10 @@ async function start() {
     cashEl.textContent = '₹' + save.cash;
     enEl.textContent = '⚡' + eInt;
     enEl.classList.toggle('low', eInt < 20);
+    enEl.style.setProperty('--pct', Math.max(0, Math.min(100, eInt)) + '%');
     hpEl.textContent = hpStr;
     hpEl.classList.toggle('low', hp < 35);
+    hpEl.style.setProperty('--pct', (koUntil > performance.now() ? 0 : Math.max(0, Math.min(100, Math.round(hp)))) + '%');
   }
 
   function spawnFloatFx(text, color = '#72e6c7') {
