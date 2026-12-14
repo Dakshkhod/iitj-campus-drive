@@ -39,12 +39,20 @@ function sameOrigin(request) {
   catch { return false; }
 }
 
+function writeSse(stream, packet) {
+  if (!stream || stream.destroyed || stream.writableEnded || stream.writableLength >= 32_000) return false;
+  try {
+    stream.write(packet);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function emitEvent(room, eventName, payload) {
   if (!room) return;
   const packet = 'event: ' + eventName + '\ndata: ' + JSON.stringify(payload) + '\n\n';
-  for (const player of room.values()) {
-    if (player.stream && player.stream.writableLength < 32_000) player.stream.write(packet);
-  }
+  for (const player of room.values()) writeSse(player.stream, packet);
 }
 
 export function createMultiplayer(inviteUrl = null) {
@@ -110,14 +118,16 @@ export function createMultiplayer(inviteUrl = null) {
       const room = rooms.get(client.room);
       if (room) room.dirty = true;
       if (room) response.write('event: players\ndata: ' + JSON.stringify(roomSnapshot(room)) + '\n\n');
-      response.on('close', () => {
+      const dropStream = () => {
         if (client.stream === response) {
           client.stream = null;
           client.seen = Date.now();
           const current = rooms.get(client.room);
           if (current) current.dirty = true;
         }
-      });
+      };
+      response.on('close', dropStream);
+      response.on('error', dropStream);
       return true;
     }
 
@@ -202,6 +212,7 @@ export function createMultiplayer(inviteUrl = null) {
         json(response, 400, { error: 'Empty chat message.' });
         return true;
       }
+      client.seen = Date.now();
       if (!client.chats.take()) {
         json(response, 429, { error: 'Slow down: too many messages.' });
         return true;
@@ -221,6 +232,7 @@ export function createMultiplayer(inviteUrl = null) {
         json(response, 400, { error: 'Unsupported interaction.' });
         return true;
       }
+      client.seen = Date.now();
       const room = rooms.get(client.room);
       const target = data.targetId === 'all' ? null : typeof data.targetId === 'string' ? room?.get(data.targetId) : null;
       if (data.targetId !== 'all' && !target) {
@@ -252,6 +264,7 @@ export function createMultiplayer(inviteUrl = null) {
         json(response, 400, { error: 'Invalid voice signal.' });
         return true;
       }
+      client.seen = Date.now();
       const room = rooms.get(client.room);
       if (!client.signals.take()) {
         json(response, 429, { error: 'Slow down: too many voice signals.' });
@@ -260,7 +273,7 @@ export function createMultiplayer(inviteUrl = null) {
       if (clean.toId === 'all') {
         const packet = 'event: signal\ndata: ' + JSON.stringify(clean) + '\n\n';
         for (const peer of room?.values() || []) {
-          if (peer.id !== client.id && peer.stream && peer.stream.writableLength < 32_000) peer.stream.write(packet);
+          if (peer.id !== client.id) writeSse(peer.stream, packet);
         }
       } else {
         const target = room?.get(clean.toId);
@@ -268,9 +281,7 @@ export function createMultiplayer(inviteUrl = null) {
           json(response, 404, { error: 'Target player is no longer in the room.' });
           return true;
         }
-        if (target.stream && target.stream.writableLength < 32_000) {
-          target.stream.write('event: signal\ndata: ' + JSON.stringify(clean) + '\n\n');
-        }
+        writeSse(target.stream, 'event: signal\ndata: ' + JSON.stringify(clean) + '\n\n');
       }
       response.writeHead(204).end();
       return true;

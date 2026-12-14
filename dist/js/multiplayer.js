@@ -381,6 +381,7 @@ export class Multiplayer {
 
   startSession() {
     clearInterval(this.heartbeat);
+    this.profileDirty = true;
     // Timers keep running in background tabs (about once a second), which keeps an idle player
     // visible to everyone even while their game loop is paused.
     this.heartbeat = setInterval(() => this.sendHeartbeat(false), 1000);
@@ -522,7 +523,9 @@ export class Multiplayer {
       if (fresh && this.busPeers.size >= maxRoomSize - 1) return;
       const profile = sanitizeProfile(data.profile);
       const existing = this.busPeers.get(id) || { id, name: 'Explorer', profile: null, pose: null };
+      const prevName = existing.name;
       if (typeof data.name === 'string') existing.name = cleanName(data.name);
+      const nameChanged = !fresh && existing.name !== prevName;
       if (profile) existing.profile = profile;
       if (pose) existing.pose = pose;
       existing.seen = now;
@@ -531,6 +534,7 @@ export class Multiplayer {
       else {
         const state = this.peers.get(id);
         if (state) state.peer = existing;
+        if (nameChanged) this.onChange();
       }
       const queued = this.pendingSignals.get(id);
       if (queued) {

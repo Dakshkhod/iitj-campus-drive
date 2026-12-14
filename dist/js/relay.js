@@ -3,8 +3,7 @@ const textDecoder = new TextDecoder();
 
 export const cloudBrokers = [
   'wss://broker.emqx.io:8084/mqtt',
-  'wss://broker.hivemq.com:8884/mqtt',
-  'wss://test.mosquitto.org:8081'
+  'wss://broker.hivemq.com:8884/mqtt'
 ];
 
 function concatBytes(...chunks) {
@@ -136,57 +135,77 @@ export async function roomSecrets(roomCode, subtle = globalThis.crypto?.subtle) 
   };
 }
 
-function connectSingle(url, topic, clientId, handlers, timeoutMs = 4500, Socket = globalThis.WebSocket) {
+function connectSingle(url, topic, clientId, handlers, timeoutMs = 4500, Socket = globalThis.WebSocket, options = {}) {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let subscribed = false;
+    let notifiedClose = false;
+    let awaitingPong = false;
     let rx = new Uint8Array(0);
     let pingTimer = 0;
+    const pingMs = options.pingMs ?? 12_500;
     const ws = new Socket(url, 'mqtt');
     ws.binaryType = 'arraybuffer';
     const fail = reason => {
+      clearTimeout(timer);
       if (pingTimer) clearInterval(pingTimer);
       pingTimer = 0;
       if (!settled) {
         settled = true;
         try { ws.close(); } catch {}
         reject(new Error(reason));
-      } else {
+      } else if (subscribed && !notifiedClose) {
+        notifiedClose = true;
         handlers.onClose?.();
       }
     };
     const timer = setTimeout(() => fail('Connection timed out.'), timeoutMs);
     ws.onopen = () => ws.send(encodeConnect(clientId));
     ws.onerror = () => {
-      clearTimeout(timer);
       if (!settled) fail('Relay connection failed.');
     };
     ws.onclose = () => {
-      clearTimeout(timer);
       fail('Relay connection closed.');
     };
     ws.onmessage = ({ data }) => {
       if (!(data instanceof ArrayBuffer)) return;
       rx = concatBytes(rx, new Uint8Array(data));
       rx = decodePackets(rx, ({ type, flags, body }) => {
+        awaitingPong = false;
         if (type === 0x20) {
-          if (body[1] === 0) ws.send(encodeSubscribe(topic));
-          else { clearTimeout(timer); fail('Relay refused connection.'); }
+          if (body.length >= 2 && body[1] === 0) ws.send(encodeSubscribe(topic));
+          else fail('Relay refused connection.');
         } else if (type === 0x90) {
+          if (body.length < 3 || body[2] === 0x80) {
+            fail('Relay refused room subscription.');
+            return;
+          }
           clearTimeout(timer);
           settled = true;
+          subscribed = true;
           pingTimer = setInterval(() => {
-            if (ws.readyState === 1) ws.send(new Uint8Array([0xc0, 0x00]));
-          }, 15_000);
+            if (notifiedClose || ws.readyState !== 1) return;
+            if (awaitingPong) {
+              // Half-open TCP/mobile drop: PINGRESP never returned within a full ping interval.
+              try { ws.close(); } catch {}
+              fail('Relay heartbeat timed out.');
+              return;
+            }
+            awaitingPong = true;
+            ws.send(new Uint8Array([0xc0, 0x00]));
+          }, pingMs);
           resolve({
             url,
-            get open() { return ws.readyState === 1; },
+            get open() { return !notifiedClose && ws.readyState === 1; },
             // Bytes waiting in the socket; a congested link skips pose frames rather than queueing stale ones.
             get backlog() { return ws.bufferedAmount || 0; },
             send(payload) {
-              if (ws.readyState === 1) ws.send(encodePublish(topic, payload));
+              if (!notifiedClose && ws.readyState === 1) ws.send(encodePublish(topic, payload));
             },
             close() {
               clearInterval(pingTimer);
+              pingTimer = 0;
+              notifiedClose = true;
               handlers.onClose = null;
               try {
                 if (ws.readyState === 1) ws.send(new Uint8Array([0xe0, 0x00]));
@@ -237,6 +256,7 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
   const topic = secrets.topic;
   const Socket = options.WebSocket || globalThis.WebSocket;
   const timeoutMs = options.timeoutMs || 9000;
+  const pingMs = options.pingMs;
   const recent = new RecentIds();
   const links = new Map();
   const retry = new Map();
@@ -261,8 +281,13 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
   const open = (url, attempt = 0) => {
     const linkId = clientId + '-' + Math.random().toString(36).slice(2, 6);
     const linkHandlers = { onPayload: receive, onClose: null };
-    return connectSingle(url, topic, linkId, linkHandlers, timeoutMs, Socket).then(link => {
+    return connectSingle(url, topic, linkId, linkHandlers, timeoutMs, Socket, { pingMs }).then(link => {
       if (closed) { link.close(); return link; }
+      if (!link.open) {
+        report();
+        schedule(url, attempt + 1);
+        return link;
+      }
       links.set(url, link);
       linkHandlers.onClose = () => {
         if (links.get(url) === link) links.delete(url);

@@ -885,8 +885,7 @@ async function start() {
   }
 
   function syncProfileToNetwork(profile) {
-    if (network.joinMeta) network.joinMeta.profile = profile;
-    network.profileDirty = true;
+    if (network.joinMeta) network.setProfile(profile);
   }
 
   function applyShiftUniform(shift, enabled) {
@@ -2013,7 +2012,7 @@ async function start() {
     if (!session) {
       chatVisible = false;
       roomWelcomed = false;
-      pendingInviteSpawn = null;
+      if (status !== 'joining') pendingInviteSpawn = null;
       $('chat-dock').hidden = true;
       $('toggle-chat').setAttribute('aria-pressed', 'false');
       toggleVoiceDock(false);
@@ -2403,7 +2402,7 @@ async function start() {
       if (/^vehicle-\d{1,4}$/.test(id || '') && (action === 'b' || action === 'p') &&
         Number.isFinite(x) && Number.isFinite(z) && campus.inside(x, z)) {
         fleet.applyRemoteVehicle({ id, action, x, z, yaw, driverId: evt.fromId });
-        if (action === 'p') syncedVehicles.delete(id);
+        if (action === 'b' || action === 'p') syncedVehicles.delete(id);
         fleet.update(player);
         updateRidePrompt();
       }
@@ -3370,34 +3369,39 @@ async function start() {
       }
     }
     if (pendingInviteSpawn) {
-      if (riding || trial || campus.activeInterior || activeShift || player.mode !== 'walk' || player.travel > 12) {
+      const travelLimit = pendingInviteSpawn === 'warp' ? 40 : 12;
+      if (riding || trial || campus.activeInterior || activeShift || player.mode !== 'walk' || player.travel > travelLimit) {
         pendingInviteSpawn = null;
       } else {
+        let checkedPose = false;
         for (const state of network.peers.values()) {
           const pose = network.poseOf(state);
           if (!pose) continue;
+          checkedPose = true;
           const dist = Math.hypot(pose.x - player.x, pose.z - player.z);
           if (pendingInviteSpawn === 'warp' || dist < 1.4) {
             const cos = Math.cos(pose.yaw || 0), sin = Math.sin(pose.yaw || 0);
+            const offset = pose.mode === 'car' ? 3.8 : 2.3;
             const nearSpot = [
-              [pose.x + cos * 2.2, pose.z + sin * 2.2],
-              [pose.x - cos * 2.2, pose.z - sin * 2.2],
-              [pose.x - sin * 2.2, pose.z + cos * 2.2],
-              [pose.x + sin * 2.2, pose.z - cos * 2.2]
+              [pose.x + cos * offset, pose.z + sin * offset],
+              [pose.x - cos * offset, pose.z - sin * offset],
+              [pose.x - sin * offset, pose.z + cos * offset],
+              [pose.x + sin * offset, pose.z - cos * offset]
             ].find(([cx, cz]) => campus.inside(cx, cz) && !campus.blocked(cx, cz, .45) && !fleet.collides(cx, cz, .45));
             const beside = nearSpot
               ? { x: nearSpot[0], z: nearSpot[1], yaw: pose.yaw || 0 }
-              : fleet.spawnClear({ x: pose.x + 2.4, z: pose.z + 2.4 }, 'walk', pose.yaw);
+              : fleet.spawnClear({ x: pose.x + offset, z: pose.z + offset }, 'walk', pose.yaw);
             if (pose.y && Math.abs(pose.y) < 12) beside.elevation = pose.y;
             player.moveTo(beside);
             view.walkYaw = player.yaw;
             forceCamera = true;
             refreshRoute();
             if (pendingInviteSpawn === 'warp') say('Spawned near ' + (state.peer?.name || 'friend') + '!');
+            pendingInviteSpawn = null;
+            break;
           }
-          pendingInviteSpawn = null;
-          break;
         }
+        if (pendingInviteSpawn === 'unstack' && checkedPose) pendingInviteSpawn = null;
       }
     }
   }
@@ -3952,8 +3956,12 @@ async function start() {
     if (wasFirst) {
       const targetRoom = invitedRoom || (save.autoOpenServer ? ($('room-code').value.trim().toUpperCase() || 'CAMPUS') : '');
       if (targetRoom && !network.session) {
-        joinRoomByCode(targetRoom, !invitedRoom, !!invitedRoom).catch(() => {});
-        if (invitedRoom) openPanel('online');
+        if (invitedRoom) say('Connecting to room ' + targetRoom + '…');
+        joinRoomByCode(targetRoom, !invitedRoom, !!invitedRoom).then(() => {
+          if (invitedRoom && !network.session) openPanel('online');
+        }).catch(() => {
+          if (invitedRoom) openPanel('online');
+        });
       }
     }
   };

@@ -651,3 +651,230 @@ test('keeps cloud rooms honest without local fallback, sends pose on hello, and 
   assert.deepEqual(client.peers.get('web-far')?.peer?.pose?.x, 610);
   client.leave(false);
 });
+
+test('relay rejects SUBACK 0x80 failures, drops zombie sockets missing PINGRESP, and recovers microtask closes', async () => {
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  let mode = 'suback-fail';
+  let pingsSeen = 0;
+  let socketsOpened = 0;
+
+  class EdgeSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.bufferedAmount = 0;
+      socketsOpened += 1;
+      const idx = socketsOpened;
+      setTimeout(() => {
+        this.readyState = 1;
+        this.onopen?.();
+        this._idx = idx;
+      }, 4);
+    }
+    sendPacket(bytes) {
+      setTimeout(() => {
+        if (this.readyState === 1) {
+          this.onmessage?.({ data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) });
+        }
+      }, 1);
+    }
+    send(bytes) {
+      const type = bytes[0] & 0xf0;
+      if (type === 0x10) {
+        this.sendPacket(new Uint8Array([0x20, 0x02, 0x00, 0x00]));
+      } else if (type === 0x80) {
+        if (mode === 'suback-fail') {
+          this.sendPacket(new Uint8Array([0x90, 0x03, 0x00, 0x01, 0x80]));
+        } else if (mode === 'microtask-close' && this._idx === 1) {
+          // Deliver SUBACK and close in the same task before Promise.then registers onClose.
+          setTimeout(() => {
+            if (this.readyState !== 1) return;
+            const subOk = new Uint8Array([0x90, 0x03, 0x00, 0x01, 0x00]);
+            this.onmessage?.({ data: subOk.buffer.slice(0) });
+            this.readyState = 3;
+            this.onclose?.();
+          }, 1);
+        } else {
+          this.sendPacket(new Uint8Array([0x90, 0x03, 0x00, 0x01, 0x00]));
+        }
+      } else if (type === 0xc0) {
+        pingsSeen += 1;
+        if (mode === 'healthy') {
+          this.sendPacket(new Uint8Array([0xd0, 0x00]));
+        }
+      }
+    }
+    close() {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      setTimeout(() => this.onclose?.(), 1);
+    }
+  }
+
+  // 1) SUBACK 0x80 refusal rejects relay connection rather than reporting an active link.
+  await assert.rejects(
+    connectRoomRelay('EDGE', 'c1', { onMessage: () => {} }, ['wss://refuse.test'], { WebSocket: EdgeSocket, timeoutMs: 250 }),
+    /Unable to reach an online room relay/
+  );
+
+  // 2) Healthy PINGRESP preserves the link; missing PINGRESP reaps zombie socket and drops links to 0.
+  mode = 'healthy';
+  let latestLinks = 0;
+  const live = await connectRoomRelay('EDGE', 'c2', { onMessage: () => {}, onLinks: n => { latestLinks = n; } }, ['wss://ping.test'], {
+    WebSocket: EdgeSocket, timeoutMs: 250, pingMs: 30
+  });
+  try {
+    await wait(75);
+    assert.ok(pingsSeen >= 1);
+    assert.equal(live.links, 1, 'PINGRESP keeps healthy relay open');
+
+    mode = 'zombie';
+    await wait(85);
+    assert.equal(latestLinks, 0, 'zombie socket without PINGRESP is closed cleanly');
+  } finally {
+    live.close();
+  }
+
+  // 3) Microtask close right on SUBACK must not cache a closed link as open.
+  mode = 'microtask-close';
+  socketsOpened = 0;
+  const raceRelay = await connectRoomRelay('EDGE', 'c3', { onMessage: () => {} }, ['wss://race.test'], {
+    WebSocket: EdgeSocket, timeoutMs: 250, pingMs: 200
+  });
+  try {
+    assert.equal(raceRelay.links, 0, 'closed-on-resolve socket must not be counted as an active link');
+  } finally {
+    raceRelay.close();
+  }
+});
+
+test('VoiceChat preserves pre-hello offers, guards glare races, and drops left room peers immediately', async () => {
+  const PrevPC = globalThis.RTCPeerConnection;
+  const signals = [];
+
+  class MockPC {
+    constructor() {
+      this.signalingState = 'stable';
+      this.connectionState = 'new';
+      this.iceConnectionState = 'new';
+      this.currentRemoteDescription = null;
+      this.remoteDescription = null;
+      this.localDescription = null;
+      this.addedIce = [];
+      this.setLocalCalls = 0;
+      this.closed = false;
+    }
+    addTransceiver() {}
+    getTransceivers() { return []; }
+    getReceivers() { return []; }
+    async createOffer() { return { type: 'offer', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n' }; }
+    async createAnswer() { return { type: 'answer', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n' }; }
+    async setLocalDescription(desc) {
+      this.setLocalCalls += 1;
+      this.localDescription = desc;
+      this.signalingState = desc.type === 'offer' ? 'have-local-offer' : 'stable';
+    }
+    async setRemoteDescription(desc) {
+      this.remoteDescription = desc;
+      this.currentRemoteDescription = desc;
+      this.signalingState = desc.type === 'offer' ? 'have-remote-offer' : 'stable';
+    }
+    async addIceCandidate(c) { this.addedIce.push(c); }
+    close() { this.closed = true; this.signalingState = 'closed'; }
+  }
+
+  globalThis.RTCPeerConnection = MockPC;
+  try {
+    const net = {
+      session: { id: 'web-a', name: 'Alpha' },
+      peers: new Map(),
+      poseOf: () => ({ x: 0, z: 0, yaw: 0 }),
+      sendSignal: async (toId, kind, payload) => { signals.push({ toId, kind, payload }); return true; }
+    };
+    const voice = new VoiceChat(net);
+
+    // 1) Pre-hello incoming offer (even before peersMap has peer 'web-0') survives syncPeers grace period.
+    await voice.handleSignal({
+      fromId: 'web-0', fromName: 'EarlyPeer', toId: 'web-a', kind: 'voice-offer',
+      payload: { type: 'offer', sdp: 'v=0\r\no=early\r\nm=audio 9' }
+    });
+    assert.ok(voice.conns.has('web-0'));
+    voice.syncPeers(net.peers);
+    assert.ok(voice.conns.has('web-0'), 'early offer connection is kept until hello/pose arrives');
+
+    // Once seen in room, leaving the room closes the connection immediately.
+    net.peers.set('web-0', { peer: { id: 'web-0', name: 'EarlyPeer' } });
+    voice.syncPeers(net.peers);
+    net.peers.delete('web-0');
+    voice.syncPeers(net.peers);
+    assert.equal(voice.conns.has('web-0'), false, 'departed room peer is closed immediately');
+
+    // 2) Impolite peer ignores colliding offer and does NOT buffer ICE for that ignored offer.
+    net.peers.set('web-z', { peer: { id: 'web-z', name: 'Zeta' } });
+    voice.syncPeers(net.peers);
+    const zeta = voice.conns.get('web-z');
+    assert.equal(zeta.polite, false);
+    await new Promise(r => setTimeout(r, 5));
+    await voice.handleSignal({
+      fromId: 'web-z', fromName: 'Zeta', toId: 'web-a', kind: 'voice-offer',
+      payload: { type: 'offer', sdp: 'v=0\r\ncolliding' }
+    });
+    assert.equal(zeta.ignoreOffer, true);
+    await voice.handleSignal({
+      fromId: 'web-z', fromName: 'Zeta', toId: 'web-a', kind: 'voice-ice',
+      payload: { candidate: 'candidate:stale 1 udp 1 0.0.0.0 9 typ host', sdpMid: '0', sdpMLineIndex: 0 }
+    });
+    assert.equal(zeta.iceQueue.length, 0, 'ignored colliding offer does not pollute iceQueue');
+
+    // 3) Mid-createOffer signalGen bump aborts stale local offer instead of calling setLocalDescription.
+    const glareEntry = {
+      peerId: 'web-g',
+      name: 'Glare',
+      pc: new MockPC(),
+      polite: true,
+      makingOffer: false,
+      needsNegotiation: false,
+      ignoreOffer: false,
+      initialConnecting: false,
+      signalGen: 0,
+      seenInRoom: true,
+      iceQueue: []
+    };
+    const slowCreate = async () => {
+      glareEntry.signalGen += 1;
+      return { type: 'offer', sdp: 'v=0\r\nstale' };
+    };
+    glareEntry.pc.createOffer = slowCreate;
+    await voice.negotiatePeer(glareEntry);
+    assert.equal(glareEntry.pc.setLocalCalls, 0, 'stale offer must be discarded when signalGen changed');
+    assert.equal(glareEntry.needsNegotiation, true);
+
+    voice.destroy();
+  } finally {
+    globalThis.RTCPeerConnection = PrevPC;
+  }
+});
+
+test('Multiplayer session primes profileDirty on start and propagates live peer renames', () => {
+  let changes = 0;
+  const client = new Multiplayer(null, null, () => { changes += 1; });
+  client.transport = 'cloud';
+  client.session = { id: 'web-1', session: 'web-1', room: 'CAMPUS', name: 'Me', profile: { gender: 'boy' } };
+  client.joinMeta = { room: 'CAMPUS', name: 'Me', profile: { gender: 'boy' } };
+  client.emitBus = () => {};
+  client.startSession();
+  assert.equal(client.profileDirty, true, 'first session pose includes profile');
+
+  client.handleBusMessage({
+    type: 'hello', id: 'web-2', name: 'FirstName', profile: { gender: 'girl' },
+    pose: { x: 5, z: 5, yaw: 0, speed: 0, mode: 'walk' }
+  });
+  const changesAfterJoin = changes;
+  client.handleBusMessage({
+    type: 'hello', id: 'web-2', name: 'RenamedFriend', profile: { gender: 'girl' }
+  });
+  assert.equal(client.peers.get('web-2')?.peer?.name, 'RenamedFriend');
+  assert.ok(changes > changesAfterJoin, 'live rename fires onChange update');
+  client.leave(false);
+});
+

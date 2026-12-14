@@ -352,18 +352,19 @@ export class VoiceChat {
     }
   }
 
-  async negotiatePeer(entry) {
+  async negotiatePeer(entry, opts = {}) {
     const pc = entry.pc;
     if (!pc || pc.signalingState === 'closed') return;
     if (pc.signalingState !== 'stable' || entry.makingOffer) {
       entry.needsNegotiation = true;
       return;
     }
+    const gen = entry.signalGen;
     try {
       entry.makingOffer = true;
       entry.needsNegotiation = false;
-      const offer = await pc.createOffer();
-      if (pc.signalingState !== 'stable') {
+      const offer = await pc.createOffer(opts);
+      if (entry.signalGen !== gen || pc.signalingState !== 'stable') {
         entry.needsNegotiation = true;
         return;
       }
@@ -376,6 +377,7 @@ export class VoiceChat {
     } catch {}
     finally {
       entry.makingOffer = false;
+      entry.initialConnecting = false;
     }
   }
 
@@ -385,18 +387,25 @@ export class VoiceChat {
       return;
     }
     const me = this.network.session.id;
+    const now = Date.now();
     const activeIds = new Set();
     for (const [peerId, state] of peersMap.entries()) {
       if (peerId === me) continue;
       activeIds.add(peerId);
-      if (!this.conns.has(peerId)) this.connectPeer(peerId, state.peer?.name || 'Explorer');
-      else {
+      if (!this.conns.has(peerId)) {
+        const entry = this.connectPeer(peerId, state.peer?.name || 'Explorer');
+        if (entry) entry.seenInRoom = true;
+      } else {
         const entry = this.conns.get(peerId);
+        entry.seenInRoom = true;
         if (state.peer?.name) entry.name = state.peer.name;
       }
     }
-    for (const peerId of [...this.conns.keys()]) {
-      if (!activeIds.has(peerId)) this.closePeer(peerId);
+    for (const [peerId, entry] of [...this.conns.entries()]) {
+      if (activeIds.has(peerId)) continue;
+      // Preserve a connection opened by an early voice-offer until hello/pose catches up or grace expires.
+      if (!entry.seenInRoom && now - Math.max(entry.createdAt, entry.lastSignalAt) < 8000) continue;
+      this.closePeer(peerId);
     }
   }
 
@@ -412,6 +421,12 @@ export class VoiceChat {
       makingOffer: false,
       needsNegotiation: false,
       ignoreOffer: false,
+      initialConnecting: true,
+      signalGen: 0,
+      seenInRoom: false,
+      createdAt: Date.now(),
+      lastSignalAt: 0,
+      retryTimer: 0,
       autoplayBlocked: false,
       stream: null,
       audioEl: null,
@@ -435,6 +450,7 @@ export class VoiceChat {
 
     pc.onnegotiationneeded = () => {
       if (entry.polite && !this.micTrack && pc.currentRemoteDescription === null) return;
+      if (entry.initialConnecting && entry.makingOffer) return;
       this.negotiatePeer(entry);
     };
 
@@ -445,7 +461,22 @@ export class VoiceChat {
       }
     };
 
-    pc.onconnectionstatechange = () => this.onState();
+    const scheduleRecovery = () => {
+      if (entry.retryTimer || pc.signalingState === 'closed') return;
+      entry.retryTimer = setTimeout(() => {
+        entry.retryTimer = 0;
+        if (this.conns.get(peerId) !== entry || pc.signalingState === 'closed') return;
+        if (pc.iceConnectionState === 'failed' || pc.connectionState === 'failed') {
+          pc.restartIce?.();
+          if (!entry.polite || pc.signalingState === 'stable') this.negotiatePeer(entry, { iceRestart: true });
+        }
+      }, 900);
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed') scheduleRecovery();
+      this.onState();
+    };
 
     pc.onicecandidate = ({ candidate }) => {
       if (!candidate || !candidate.candidate) return;
@@ -457,7 +488,7 @@ export class VoiceChat {
     };
 
     pc.oniceconnectionstatechange = () => {
-      if (pc.iceConnectionState === 'failed') pc.restartIce?.();
+      if (pc.iceConnectionState === 'failed') scheduleRecovery();
       this.onState();
     };
 
@@ -529,7 +560,7 @@ export class VoiceChat {
       }
       el.srcObject = stream;
       el.muted = this.deafened || this.peerMutes.has(entry.peerId);
-      el.volume = clamp(this.masterVolume, 0, 1);
+      el.volume = 0;
       const playAttempt = el.play?.();
       if (playAttempt && typeof playAttempt.then === 'function') {
         playAttempt.then(() => {
@@ -568,13 +599,16 @@ export class VoiceChat {
       const peerName = this.network.peers.get(sig.fromId)?.peer?.name || sig.fromName || 'Explorer';
       entry = this.connectPeer(sig.fromId, peerName);
       if (!entry) return;
+      if (this.network.peers.has(sig.fromId)) entry.seenInRoom = true;
     }
+    entry.lastSignalAt = Date.now();
     const pc = entry.pc;
     if (sig.kind === 'voice-offer' || sig.kind === 'voice-answer') {
       try {
         const offerCollision = sig.kind === 'voice-offer' && (entry.makingOffer || pc.signalingState !== 'stable');
         entry.ignoreOffer = !entry.polite && offerCollision;
         if (entry.ignoreOffer) return;
+        entry.signalGen += 1;
         await pc.setRemoteDescription(sig.payload);
         entry.ignoreOffer = false;
         while (entry.iceQueue.length) {
@@ -607,8 +641,12 @@ export class VoiceChat {
       } catch {}
     } else if (sig.kind === 'voice-ice') {
       try {
-        if (!pc.remoteDescription) entry.iceQueue.push(sig.payload);
-        else if (!entry.ignoreOffer) await pc.addIceCandidate(sig.payload);
+        if (entry.ignoreOffer) return;
+        if (!pc.remoteDescription) {
+          if (entry.iceQueue.length < 64) entry.iceQueue.push(sig.payload);
+        } else {
+          await pc.addIceCandidate(sig.payload);
+        }
       } catch {}
     }
   }
@@ -733,6 +771,8 @@ export class VoiceChat {
   closePeer(peerId) {
     const entry = this.conns.get(peerId);
     if (!entry) return;
+    if (entry.retryTimer) clearTimeout(entry.retryTimer);
+    entry.retryTimer = 0;
     if (entry.speaking) {
       entry.speaking = false;
       this.onSpeaking(peerId, false);
