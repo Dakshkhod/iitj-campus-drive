@@ -235,9 +235,10 @@ main.creating :is(.hud,.topbar,.combat-pad,.mission,.emote-bar,.chat-dock){displ
 .rp-rank{background:#72e6c720;border:1px solid #72e6c766;color:var(--mint);padding:2px 6px;border-radius:6px}
 .rp-cash{color:var(--yellow);font-weight:800}
 .rp-stat{position:relative;display:inline-flex;align-items:center;padding:2px 5px 4px;border-radius:6px;background:#ffffff0c;color:#bfe6f4;overflow:hidden}
+.rp-stat.buff{color:#72e6c7;background:#72e6c71f;border:1px solid #72e6c755}
 .rp-stat::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:var(--pct,100%);background:currentColor;opacity:.9;transition:width .18s}
 .rp-hp{color:#ff9ba8}
-.rp-heat{padding:2px 6px;border-radius:6px;background:#ff4f5e2e;border:1px solid #ff5b6c99;color:#ff9ba8;font-weight:800;animation:rpblink 1s ease infinite}
+.rp-heat{padding:2px 6px;border-radius:6px;background:#ff4f5e2e;border:1px solid #ff5b6c99;color:#ff9ba8;font-weight:800;animation:rpblink 1s ease infinite;cursor:pointer}
 .rp-hud .low{color:#ff5b6c;animation:rpblink 1s ease infinite}
 @keyframes rpblink{50%{opacity:.55}}
 .server-presets{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 10px}
@@ -250,9 +251,12 @@ main.creating :is(.hud,.topbar,.combat-pad,.mission,.emote-bar,.chat-dock){displ
 .activity-card h3{margin:0;font-size:1.2rem;letter-spacing:-.02em}
 .activity-card p#act-prompt{margin:0;color:#d6e4e8;font-size:.9rem;line-height:1.45}
 .act-choices{display:grid;gap:7px}
-.act-choices button{text-align:left;padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:#ffffff10;color:#f5f2e6;font:650 .86rem Inter,sans-serif}
+.act-choices button{text-align:left;padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:#ffffff10;color:#f5f2e6;font:650 .86rem Inter,sans-serif;display:grid;gap:2px}
+.act-choices button small{font-weight:500;font-size:.72rem;color:#9edbc8}
+.act-choices button:disabled{opacity:.48;cursor:not-allowed;filter:saturate(.5)}
 .act-choices button.primary{background:var(--yellow);color:var(--yellow-text);border-color:var(--yellow)}
-.act-choices button:hover{background:#72e6c728;border-color:var(--mint)}
+.act-choices button.primary small{color:#3d2b0b}
+.act-choices button:hover:not(:disabled){background:#72e6c728;border-color:var(--mint)}
 .act-choices button.primary:hover{background:#ffd770;border-color:var(--yellow)}
 .act-close{justify-self:end;min-height:34px;padding:6px 12px;font-size:.78rem}
 /* Security Invigilation, Disciplinary Hearing & Busted Overlay */

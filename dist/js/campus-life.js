@@ -127,30 +127,83 @@ export function buildJobUniformProfile(baseProfile = {}, dress = null) {
   };
 }
 
+export function localDayKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export const DAILY_CONTRACTS = [
   { id: 'c-shifts', title: 'Campus Hustler', desc: 'Complete 2 full career shifts today', target: 2, kind: 'shifts', rewardCash: 160, rewardXp: 60 },
   { id: 'c-clean', title: 'Model Citizen', desc: 'Complete a shift with 0 security warnings', target: 1, kind: 'cleanShifts', rewardCash: 140, rewardXp: 55 },
   { id: 'c-variety', title: 'All-Rounder', desc: 'Work in 2 different campus departments', target: 2, kind: 'depts', rewardCash: 210, rewardXp: 85 }
 ];
 
+const pickScenario = list => list[Math.floor(Math.random() * list.length)];
+
 const STOP_SCENARIOS = {
-  runner: [
+  runnerPrep: [
     {
-      kicker: 'SHAMIYANA DISPATCH · STEP 1',
+      kicker: 'SHAMIYANA DISPATCH · KITCHEN BAY',
       title: 'Pack the Campus Order',
-      prompt: 'Two hostels ordered hot Maggi, chai, and rolls during the mid-sem rush. How do you prep the run?',
+      prompt: 'Two hostels ordered hot Maggi, kulhad chai, and paneer rolls during the evening rush. How do you prep the run?',
       choices: [
-        { label: 'Thermal insulated bag + careful strap (+₹35 tip potential)', bonusCash: 35, bonusXp: 12, energy: -4, note: 'Orders sealed piping hot.' },
-        { label: 'Quick grab & sprint straight out (-8s faster, standard pay)', bonusCash: 15, bonusXp: 8, energy: -6, note: 'Fast dispatch logged.' }
+        { label: 'Thermal insulated bag + anti-spill cups (+₹35 tip potential)', bonusCash: 35, bonusXp: 12, energy: -4, note: 'Orders sealed piping hot.' },
+        { label: 'Speedy double-strap rack setup [Logistics 20+] (+₹55, +18 XP)', reqSkill: 'logistics', minSkill: 20, bonusCash: 55, bonusXp: 18, energy: -3, note: 'Pro rack routing!' },
+        { label: 'Quick grab & sprint straight out (-energy heavy, standard pay)', bonusCash: 15, bonusXp: 8, energy: -7, note: 'Fast dispatch logged.' }
       ]
     },
     {
-      kicker: 'HOSTEL DROP-OFF',
-      title: 'Verify Student Order',
-      prompt: 'The student is waiting near the hostel porch with a crowd around.',
+      kicker: 'NEW TAPRI DISPATCH · BULK TRAY',
+      title: 'Club Meeting Refreshments',
+      prompt: 'Robotics Club placed a 14-cup masala chai & bun maska order while students crowd the counter.',
       choices: [
-        { label: 'Check order token & collect digital UPI confirmation', bonusCash: 25, bonusXp: 14, karma: 2, note: 'Verified delivery (+2 Karma).' },
-        { label: 'Hand over at the hostel guard desk & snap proof', bonusCash: 15, bonusXp: 10, karma: 1, note: 'Dropped cleanly at desk.' }
+        { label: 'Label cup trays by table & verify bill token carefully', bonusCash: 40, bonusXp: 14, karma: 2, note: 'Zero missing cups!' },
+        { label: 'Separate hot & cold sleeves for faster transit', bonusCash: 25, bonusXp: 10, note: 'Cleanly separated.' }
+      ]
+    }
+  ],
+  runnerDrop1: [
+    {
+      kicker: 'HOSTEL / BLOCK DROP-OFF',
+      title: 'Verify Student Order',
+      prompt: 'The student is waiting near the porch with friends around after lab hours.',
+      choices: [
+        { label: 'Confirm OTP token & digital UPI receipt politely', bonusCash: 28, bonusXp: 14, karma: 2, note: 'Verified delivery (+2 Karma).' },
+        { label: 'Deliver neatly with Uniform Hospitality Smile (+₹40, +2 Karma)', reqUniform: true, bonusCash: 40, bonusXp: 16, karma: 2, note: 'Top uniform rating!' },
+        { label: 'Leave safely at the hostel guard desk with photo slip', bonusCash: 16, bonusXp: 10, karma: 1, note: 'Dropped cleanly at desk.' }
+      ]
+    },
+    {
+      kicker: 'CAMPUS DROP · GATE PASS',
+      title: 'Wrong Pin Call',
+      prompt: 'The customer accidentally pinned the side courtyard instead of the main staircase.',
+      choices: [
+        { label: 'Call & walk it straight to their staircase (+₹42 tip)', bonusCash: 42, bonusXp: 16, karma: 3, note: '5-star tip earned!' },
+        { label: 'Meet halfway at the walkway lamppost', bonusCash: 20, bonusXp: 10, karma: 1, note: 'Smooth handoff.' }
+      ]
+    }
+  ],
+  runnerDrop2: [
+    {
+      kicker: 'LATE SHIFT DROP · SECOND STOP',
+      title: 'Rush Hour Shortcut',
+      prompt: 'Another delivery is waiting while evening cyclists fill the Bermuda triangle crossing.',
+      choices: [
+        { label: 'Yield to pedestrians & signal cleanly (+₹32, +3 Karma)', bonusCash: 32, bonusXp: 14, karma: 3, note: 'Safe campus courier!' },
+        { label: 'Cut efficiently along the outer perimeter link', bonusCash: 25, bonusXp: 12, note: 'Beat the timer!' }
+      ]
+    }
+  ],
+  taPrep: [
+    {
+      kicker: 'ACADEMIC CORE · BENCH PREP',
+      title: 'Lab & Exam Logistics Check',
+      prompt: 'Attendance sheets, OMR packets, and oscilloscopes need verification before students enter the hall.',
+      choices: [
+        { label: 'Cross-check serial numbers & calibrate bench rigs [Academics 25+]', reqSkill: 'academics', minSkill: 25, bonusCash: 45, bonusXp: 22, karma: 2, note: 'Flawless pre-lab audit!' },
+        { label: 'Sort roll-number seating bundles systematically', bonusCash: 25, bonusXp: 14, karma: 1, note: 'Bundles sorted cleanly.' }
       ]
     }
   ],
@@ -161,8 +214,28 @@ const STOP_SCENARIOS = {
       prompt: 'During the quiz/lab session, one student raises a hand about a broken multimeter while another keeps glancing sideways.',
       choices: [
         { label: 'Swap the faulty bench unit & warn the distracted student calmly', bonusCash: 45, bonusXp: 20, karma: 4, note: 'Fair invigilation praised by instructor!' },
-        { label: 'Log a formal unfair-means note & pause the student paper', bonusCash: 30, bonusXp: 18, karma: 3, note: 'Strict academic integrity maintained.' },
+        { label: 'Apply Formal TA Uniform Inspection & re-seat suspicious bench [Uniform]', reqUniform: true, bonusCash: 60, bonusXp: 24, karma: 4, note: 'Zero-disruption uniform authority!' },
         { label: 'Help debug the circuit step-by-step for the whole row', bonusCash: 35, bonusXp: 24, karma: 2, note: 'Strong teaching assist (+24 Career XP).' }
+      ]
+    },
+    {
+      kicker: 'LHC / DEPT TUTORIAL',
+      title: 'Deadline Viva & Doubts',
+      prompt: 'Three project teams need sign-offs before submission locks in 4 minutes.',
+      choices: [
+        { label: 'Run crisp 60-second code/hardware rubrics for all 3 groups', bonusCash: 50, bonusXp: 22, karma: 3, note: 'Every team checked fairly!' },
+        { label: 'Verify Git commits & log lab attendance cleanly', bonusCash: 32, bonusXp: 16, karma: 2, note: 'Clean tutorial wrap-up.' }
+      ]
+    }
+  ],
+  taArchive: [
+    {
+      kicker: 'CENTRAL LIBRARY · RECORD DESK',
+      title: 'Script Archive & Reconciliation',
+      prompt: 'Two answer booklets have smeared roll numbers at the top corner.',
+      choices: [
+        { label: 'Match seating chart & cross-verify signatures patiently', bonusCash: 35, bonusXp: 18, karma: 3, note: 'Saved two grades from delay!' },
+        { label: 'Flag both packets for Faculty Coordinator review', bonusCash: 22, bonusXp: 12, karma: 1, note: 'Logged per protocol.' }
       ]
     }
   ],
@@ -173,7 +246,17 @@ const STOP_SCENARIOS = {
       prompt: 'Four students with lab bags and an assistant professor are waving at the shuttle stop.',
       choices: [
         { label: 'Wait 5s for everyone to board & remind seatbelts/helmets', bonusCash: 40, bonusXp: 18, karma: 3, note: 'Smooth boarding! High rider rating.' },
+        { label: 'Assist professor & hold extra luggage space [Uniform]', reqUniform: true, bonusCash: 55, bonusXp: 20, karma: 4, note: 'Official shuttle courtesy!' },
         { label: 'Express priority boarding for students late to LHC', bonusCash: 30, bonusXp: 15, karma: 1, note: 'Departed right on schedule.' }
+      ]
+    },
+    {
+      kicker: 'SHUTTLE MID-ROUTE',
+      title: 'Class Change Bottleneck',
+      prompt: 'An 8:58 AM rush hits the Academic Block roundabout with pedestrians crossing everywhere.',
+      choices: [
+        { label: 'Take calibrated smooth bypass line [Logistics 25+]', reqSkill: 'logistics', minSkill: 25, bonusCash: 50, bonusXp: 20, karma: 2, note: 'Zero jerk, arrived on dot!' },
+        { label: 'Stop gently before zebra crossing & wave students across', bonusCash: 35, bonusXp: 16, karma: 4, note: 'Pedestrian-first driving (+4 Karma).' }
       ]
     }
   ],
@@ -183,9 +266,18 @@ const STOP_SCENARIOS = {
       title: 'Campus Infrastructure Fault',
       prompt: 'Hostel & department Wi-Fi APs dropped offline and the lab distribution rack shows an amber link fault.',
       choices: [
-        { label: 'Test fiber SFP uplink, re-seat PoE switch & verify VLAN trunk', bonusCash: 55, bonusXp: 24, karma: 3, note: '10 Gbps campus uplink restored!' },
-        { label: 'Cycle main PDU breaker & log thermal sensor reading', bonusCash: 35, bonusXp: 16, karma: 2, note: 'Power stabilized cleanly.' },
-        { label: 'Swap patch cable and patch emergency backup router', bonusCash: 25, bonusXp: 14, karma: 1, note: 'Temporary link active.' }
+        { label: 'Inspect fiber OTDR trace & restore BGP/VLAN trunk [Engineering 25+]', reqSkill: 'engineering', minSkill: 25, bonusCash: 70, bonusXp: 28, karma: 4, note: '10 Gbps uplink restored like a pro!' },
+        { label: 'Re-seat SFP transceiver, cycle PDU breaker & log thermal sensor', bonusCash: 42, bonusXp: 18, karma: 2, note: 'Power & uplink stabilized cleanly.' },
+        { label: 'Patch emergency backup CAT6 uplink temporarily', bonusCash: 28, bonusXp: 14, karma: 1, note: 'Temporary link active.' }
+      ]
+    },
+    {
+      kicker: 'POWER & AC MAINTENANCE',
+      title: 'Voltage Sag Alarm',
+      prompt: 'A wing inverter trips to battery backup while lab workstations stay plugged in.',
+      choices: [
+        { label: 'Balance 3-phase load cleanly & reset online UPS bypass', bonusCash: 48, bonusXp: 20, karma: 3, note: 'Prevented lab shutdown!' },
+        { label: 'Switch wing onto essential circuit & notify warden', bonusCash: 30, bonusXp: 14, karma: 2, note: 'Safe isolation logged.' }
       ]
     }
   ],
@@ -195,8 +287,18 @@ const STOP_SCENARIOS = {
       title: 'Sports & Heat Response',
       prompt: 'A student athlete on the court feels dizzy from Jodhpur afternoon heat with a mild ankle twist.',
       choices: [
-        { label: 'Administer Electral ORS, shade rest & compression ice wrap', bonusCash: 50, bonusXp: 22, karma: 5, note: 'Vitals stabilized! Textbook triage.' },
-        { label: 'Check pulse, hydrate slowly & schedule PHC cart escort', bonusCash: 40, bonusXp: 18, karma: 4, note: 'Safe escort coordinated.' }
+        { label: 'Full heat-stroke vitals check, IV/ORS protocol & RICE wrap [Wellness 25+]', reqSkill: 'wellness', minSkill: 25, bonusCash: 65, bonusXp: 26, karma: 6, note: 'Clinical textbook triage!' },
+        { label: 'Administer Electral ORS, shade rest & compression ice wrap', bonusCash: 48, bonusXp: 20, karma: 4, note: 'Vitals stabilized smoothly.' },
+        { label: 'Hydrate slowly & escort calmly in PHC transport', bonusCash: 38, bonusXp: 16, karma: 3, note: 'Safe escort coordinated.' }
+      ]
+    },
+    {
+      kicker: 'NIGHT / EVENING CALL',
+      title: 'Lab Minor Burn & Exhaustion',
+      prompt: 'A student pulled an all-nighter before project demo and got a mild soldering blister.',
+      choices: [
+        { label: 'Apply sterile burn gel dressing, check BP & advise rest', bonusCash: 45, bonusXp: 20, karma: 5, note: 'Cared cleanly (+5 Karma).' },
+        { label: 'Bandage briskly & issue PHC wellness slip', bonusCash: 30, bonusXp: 14, karma: 2, note: 'Slip logged.' }
       ]
     }
   ],
@@ -206,8 +308,18 @@ const STOP_SCENARIOS = {
       title: 'Checkpoint Incident',
       prompt: 'Two scooters are double-parked blocking the hostel emergency lane and loud speakers are playing past quiet hours.',
       choices: [
-        { label: 'Issue polite student advisory, clear lane & log plate numbers', bonusCash: 50, bonusXp: 24, karma: 5, note: 'Zero-conflict resolution commended!' },
-        { label: 'Escort vehicles to 2-Wheeler Parking & file Security Checkpost note', bonusCash: 40, bonusXp: 20, karma: 4, note: 'Emergency lane cleared.' }
+        { label: 'Coordinate in Cadet Uniform: clear lane & log polite warning [Uniform]', reqUniform: true, bonusCash: 60, bonusXp: 26, karma: 6, note: 'Respected uniform mediation!' },
+        { label: 'Issue polite student advisory, move bikes & log plate numbers', bonusCash: 45, bonusXp: 20, karma: 4, note: 'Zero-conflict resolution!' },
+        { label: 'Escort vehicles to parking & file Checkpost incident slip', bonusCash: 35, bonusXp: 16, karma: 3, note: 'Emergency lane cleared.' }
+      ]
+    },
+    {
+      kicker: 'GATE & ID VERIFICATION',
+      title: 'Unregistered Visitor Cab',
+      prompt: 'A late-evening delivery cab wants entry toward hostels without a GatePass QR.',
+      choices: [
+        { label: 'Verify host student phone confirmation & issue 15-min visitor tag', bonusCash: 48, bonusXp: 22, karma: 4, note: 'Logged cleanly with zero backlog.' },
+        { label: 'Hold parcel at Security Checkpost desk & notify student', bonusCash: 36, bonusXp: 18, karma: 3, note: 'Tight perimeter discipline.' }
       ]
     }
   ]
@@ -244,6 +356,9 @@ export function defaultLifeState(saved = {}) {
     karma: clampInt(saved.karma, 20, -100, 100),
     totalEarned: clampInt(saved.totalEarned, 0, 0, 1e9),
     totalShifts: clampInt(saved.totalShifts, 0, 0, 1e6),
+    totalDeliveries: clampInt(saved.totalDeliveries, 0, 0, 1e6),
+    cleanStreak: clampInt(saved.cleanStreak, 0, 0, 1e5),
+    bestStreak: clampInt(saved.bestStreak, 0, 0, 1e5),
     record: {
       unpaidFines: clampInt(rec.unpaidFines, 0, 0, 1e7),
       offenses: clampInt(rec.offenses, 0, 0, 1e5),
@@ -254,12 +369,46 @@ export function defaultLifeState(saved = {}) {
       incidents: Array.isArray(rec.incidents) ? rec.incidents.slice(0, 16) : []
     },
     contracts: {
+      dayKey: typeof c.dayKey === 'string' ? c.dayKey : localDayKey(),
       shifts: clampInt(c.shifts, 0, 0, 999),
       cleanShifts: clampInt(c.cleanShifts, 0, 0, 999),
       depts: Array.isArray(c.depts) ? c.depts.slice(0, 12) : [],
       claimed: Array.isArray(c.claimed) ? c.claimed.slice(0, 12) : []
     },
     feed: Array.isArray(saved.feed) ? saved.feed.slice(0, 18) : []
+  };
+}
+
+export function ensureDailyContracts(life, today = localDayKey()) {
+  if (!life?.contracts) return false;
+  if (life.contracts.dayKey === today) return false;
+  life.contracts.dayKey = today;
+  life.contracts.shifts = 0;
+  life.contracts.cleanShifts = 0;
+  life.contracts.depts = [];
+  life.contracts.claimed = [];
+  return true;
+}
+
+export function karmaStanding(karma = 0) {
+  if (karma >= 65) return { label: 'Model Citizen', perk: '+10% DoSA defense & high trust' };
+  if (karma >= 20) return { label: 'Good Standing', perk: 'Eligible for Security Cadet wing' };
+  if (karma >= 0) return { label: 'Neutral Record', perk: 'Standard campus standing' };
+  if (karma >= -30) return { label: 'On Watchlist', perk: 'Guards monitor closely · Do clean shifts' };
+  return { label: 'Campus Outlaw', perk: 'Heavy DoSA scrutiny · Do Community Service' };
+}
+
+export function skillBonusSummary(life) {
+  const s = life?.skills || {};
+  const acad = clampInt(s.academics, 10, 0, 100);
+  const logi = clampInt(s.logistics, 10, 0, 100);
+  const engg = clampInt(s.engineering, 10, 0, 100);
+  const well = clampInt(s.wellness, 10, 0, 100);
+  return {
+    academicsBonusCash: Math.floor(acad / 10) * 10,
+    logisticsMult: 1 + Math.round(logi * 0.25) / 100,
+    engineeringMult: 1 + Math.round(engg * 0.25) / 100,
+    wellnessRegenMult: 1 + Math.round(well * 0.8) / 100
   };
 }
 
@@ -329,10 +478,9 @@ export function createCareerShift(careerId, campus, life, playerPos = null, pref
   if (job.id === 'runner') {
     const drops = pickPlaces(campus, ['Hostel B1', 'Hostel G4', 'Hostel I2', 'Hostel O3', 'Hostel Y4', 'Library and Computer Centre', 'Dept. CSE', 'New Mess'], 'walk', 2, used);
     stages = [
-      { label: 'Clock in & pack orders at ' + hqStop.name, actionText: 'Pack Orders', stop: hqStop, scenario: STOP_SCENARIOS.runner[0] },
-      ...drops.map((stop, i) => ({
-        label: `Deliver parcel ${i + 1} to ${stop.name}`, actionText: 'Deliver Parcel', stop, scenario: STOP_SCENARIOS.runner[1]
-      })),
+      { label: 'Clock in & pack orders at ' + hqStop.name, actionText: 'Pack Orders', stop: hqStop, scenario: pickScenario(STOP_SCENARIOS.runnerPrep) },
+      { label: `Deliver parcel 1 to ${(drops[0] || hqStop).name}`, actionText: 'Deliver Parcel', stop: drops[0] || hqStop, scenario: pickScenario(STOP_SCENARIOS.runnerDrop1) },
+      { label: `Deliver parcel 2 to ${(drops[1] || hqStop).name}`, actionText: 'Deliver Parcel', stop: drops[1] || hqStop, scenario: pickScenario(STOP_SCENARIOS.runnerDrop2) },
       { label: 'Return thermal bag & settle UPI at ' + hqStop.name, actionText: 'Settle Shift', stop: hqStop }
     ];
   } else if (job.id === 'ta') {
@@ -340,16 +488,16 @@ export function createCareerShift(careerId, campus, life, playerPos = null, pref
     const hall = pickPlaces(campus, ['LHC', 'LHC 2', 'School of AI&DS', 'Electrical Dept'], 'walk', 1, used)[0] || hqStop;
     const lib = resolveCampusStop(campus, 'Library and Computer Centre', 'walk') || hqStop;
     stages = [
-      { label: 'Collect quiz/lab pack at ' + prep.name, actionText: 'Pick Up Scripts', stop: prep },
-      { label: 'Invigilate & assist session at ' + hall.name, actionText: 'Run Session', stop: hall, scenario: STOP_SCENARIOS.ta[0] },
-      { label: 'Archive graded sheets at ' + lib.name, actionText: 'Archive Records', stop: lib }
+      { label: 'Collect quiz/lab pack at ' + prep.name, actionText: 'Pick Up Scripts', stop: prep, scenario: pickScenario(STOP_SCENARIOS.taPrep) },
+      { label: 'Invigilate & assist session at ' + hall.name, actionText: 'Run Session', stop: hall, scenario: pickScenario(STOP_SCENARIOS.ta) },
+      { label: 'Archive graded sheets at ' + lib.name, actionText: 'Archive Records', stop: lib, scenario: pickScenario(STOP_SCENARIOS.taArchive) }
     ];
   } else if (job.id === 'shuttle') {
     const stops = pickPlaces(campus, ['Hostel G1', 'Exit Gate 2', "Visitor's Hostel", 'LHC', 'Academic Building', 'New Mess', 'Akash Complex'], 'car', 3, used);
     stages = [
       { label: 'Report to Transit Stand at ' + hqStop.name, actionText: 'Begin Route', stop: hqStop },
       { label: 'Board commuters at ' + (stops[0]?.name || 'Hostel G1'), actionText: 'Board Riders', stop: stops[0] || hqStop, scenario: STOP_SCENARIOS.shuttle[0] },
-      { label: 'Express drop-off at ' + (stops[1]?.name || 'LHC'), actionText: 'Drop Riders', stop: stops[1] || hqStop },
+      { label: 'Express drop-off at ' + (stops[1]?.name || 'LHC'), actionText: 'Navigate Drop', stop: stops[1] || hqStop, scenario: STOP_SCENARIOS.shuttle[1] },
       { label: 'Complete loop at ' + (stops[2]?.name || 'Akash Complex'), actionText: 'End Loop', stop: stops[2] || hqStop }
     ];
   } else if (job.id === 'tech') {
@@ -358,21 +506,21 @@ export function createCareerShift(careerId, campus, life, playerPos = null, pref
     stages = [
       { label: 'Grab LAN & PDU toolkit at ' + hqStop.name, actionText: 'Take Toolkit', stop: hqStop },
       { label: 'Diagnose fault at ' + (tickets[0]?.name || 'Hostel Y4'), actionText: 'Diagnose Fault', stop: tickets[0] || hqStop, scenario: STOP_SCENARIOS.tech[0] },
-      { label: 'Verify backup node at ' + (tickets[1]?.name || 'Dept. Civil'), actionText: 'Patch Node', stop: tickets[1] || hqStop },
+      { label: 'Verify backup node at ' + (tickets[1]?.name || 'Dept. Civil'), actionText: 'Patch Node', stop: tickets[1] || hqStop, scenario: STOP_SCENARIOS.tech[1] },
       { label: 'File CPWD work order at ' + cpwd.name, actionText: 'Close Ticket', stop: cpwd }
     ];
   } else if (job.id === 'medic') {
     const call = pickPlaces(campus, ['Akash Complex', 'Cricket Ground', 'Football Field', 'Skatepark', 'B5 Ground', 'Pronite Ground'], 'walk', 1, used)[0] || hqStop;
     stages = [
       { label: 'Stock First-Aid & Electral kit at ' + hqStop.name, actionText: 'Take Med Kit', stop: hqStop },
-      { label: 'Respond & triage call at ' + call.name, actionText: 'Treat Student', stop: call, scenario: STOP_SCENARIOS.medic[0] },
+      { label: 'Respond & triage call at ' + call.name, actionText: 'Treat Student', stop: call, scenario: pickScenario(STOP_SCENARIOS.medic) },
       { label: 'Log medical report back at ' + hqStop.name, actionText: 'File Log', stop: hqStop }
     ];
   } else if (job.id === 'cadet') {
     const posts = pickPlaces(campus, ['Exit Gate 2', 'Admin wing', 'Shamiyana', 'Hostel G1', 'Library and Computer Centre'], 'walk', 2, used);
     stages = [
       { label: 'Clock in at ' + hqStop.name, actionText: 'Start Patrol', stop: hqStop },
-      { label: 'Verify perimeter log at ' + (posts[0]?.name || 'Exit Gate 2'), actionText: 'Check Gate', stop: posts[0] || hqStop },
+      { label: 'Verify gate pass & visitor log at ' + (posts[0]?.name || 'Exit Gate 2'), actionText: 'Inspect Gate', stop: posts[0] || hqStop, scenario: STOP_SCENARIOS.cadet[1] },
       { label: 'Resolve patrol incident at ' + (posts[1]?.name || 'Shamiyana'), actionText: 'Handle Call', stop: posts[1] || hqStop, scenario: STOP_SCENARIOS.cadet[0] },
       { label: 'Submit patrol log at ' + hqStop.name, actionText: 'Submit Log', stop: hqStop }
     ];
@@ -415,7 +563,8 @@ export function createCommunityServiceTask(campus) {
   };
 }
 
-export function claimEligibleContracts(life) {
+export function claimEligibleContracts(life, today = localDayKey()) {
+  ensureDailyContracts(life, today);
   const claimedNow = [];
   for (const contract of DAILY_CONTRACTS) {
     if (life.contracts.claimed.includes(contract.id)) continue;

@@ -2,7 +2,8 @@ import { Wildlife } from './animals.js';
 import { Campus } from './campus.js';
 import {
   CAREERS, DAILY_CONTRACTS, buildJobUniformProfile, careerTier, claimEligibleContracts,
-  createCareerShift, createCommunityServiceTask, defaultLifeState, pushIncident, pushLifeEvent
+  createCareerShift, createCommunityServiceTask, defaultLifeState, ensureDailyContracts,
+  karmaStanding, pushIncident, pushLifeEvent, skillBonusSummary
 } from './campus-life.js';
 import { clamp, heading, project, turnTo, unproject } from './geo.js';
 import { CampusMap } from './minimap.js';
@@ -372,6 +373,7 @@ async function start() {
   let mapSelection = null, lastMini = 0, lastFull = 0, lastTrack = 0, lastMembers = 0, mapPeerKey = '';
   let tag = null, selfie = null, pairMove = null;
   let hp = 100, energy = 100, lastHitAt = -Infinity, koUntil = -Infinity, meleeCooldownUntil = -Infinity;
+  let energyBuffUntil = -Infinity, wellFedUntil = -Infinity;
   let delivery = null, activeActivity = null, activeShift = null, activeSecurityCase = null, lifeTab = 'jobs';
   const pings = new Map();
   const T3 = globalThis.THREE;
@@ -425,21 +427,26 @@ async function start() {
   function updateRpHud() {
     const rankEl = $('rp-rank'), cashEl = $('rp-cash'), enEl = $('rp-energy'), hpEl = $('rp-hp');
     if (!rankEl) return;
+    const now = performance.now();
     const rank = rankTitle(save.xp);
     const eInt = Math.round(energy);
-    const hpStr = koUntil > performance.now() ? '💫KO' : '❤️' + Math.round(hp);
+    const eBuff = energyBuffUntil > now;
+    const hpBuff = wellFedUntil > now;
+    const hpStr = koUntil > now ? '💫KO' : '❤️' + Math.round(hp);
     const heat = security?.heat || 0;
-    const key = rank + '|' + save.cash + '|' + eInt + '|' + hpStr + '|' + heat;
+    const key = rank + '|' + save.cash + '|' + eInt + '|' + hpStr + '|' + heat + '|' + eBuff + '|' + hpBuff;
     if (key === lastRpKey) return;
     lastRpKey = key;
     rankEl.textContent = rank;
     cashEl.textContent = '₹' + save.cash;
-    enEl.textContent = '⚡' + eInt;
+    enEl.textContent = (eBuff ? '⚡+' : '⚡') + eInt;
     enEl.classList.toggle('low', eInt < 20);
+    enEl.classList.toggle('buff', eBuff && eInt >= 20);
     enEl.style.setProperty('--pct', Math.max(0, Math.min(100, eInt)) + '%');
     hpEl.textContent = hpStr;
     hpEl.classList.toggle('low', hp < 35);
-    hpEl.style.setProperty('--pct', (koUntil > performance.now() ? 0 : Math.max(0, Math.min(100, Math.round(hp)))) + '%');
+    hpEl.classList.toggle('buff', hpBuff && hp >= 35 && koUntil <= now);
+    hpEl.style.setProperty('--pct', (koUntil > now ? 0 : Math.max(0, Math.min(100, Math.round(hp)))) + '%');
     const heatEl = $('rp-heat');
     if (heatEl) {
       heatEl.hidden = heat <= 0;
@@ -491,6 +498,12 @@ async function start() {
     const svc = save.life.record.communityService;
     if (!svc) return false;
     return Math.hypot(player.x - svc.x, player.z - svc.z) <= 10;
+  }
+
+  function nearCheckpostDesk() {
+    if (campus.activeInterior || player.mode !== 'walk') return false;
+    if (security.heat <= 0 && save.life.record.unpaidFines <= 0) return false;
+    return Math.hypot(player.x - security.checkpost.x, player.z - security.checkpost.z) <= 11.5;
   }
 
   function selectTarget() {
@@ -606,6 +619,10 @@ async function start() {
     }
     if (player.mode === 'walk' && nearCommunityServiceStop()) {
       completeCommunityService();
+      return true;
+    }
+    if (nearCheckpostDesk()) {
+      openSecurityDesk();
       return true;
     }
     if (player.mode !== 'walk') return false;
@@ -729,17 +746,19 @@ async function start() {
     const button = $('store-action');
     const nearJob = !trial && !riding && nearActiveJobStop() && (player.mode === 'walk' || activeShift?.requiresVehicle || fleet.current?.duty);
     const nearSvc = !trial && !riding && player.mode === 'walk' && nearCommunityServiceStop();
-    if (nearJob || nearSvc) {
+    const nearDesk = !trial && !riding && nearCheckpostDesk();
+    if (nearJob || nearSvc || nearDesk) {
       const text = nearJob
         ? `${activeShift.stages[activeShift.index].actionText} (${activeShift.index + 1}/${activeShift.stages.length})`
-        : 'Complete Campus Service';
+        : nearSvc ? 'Complete Campus Service'
+        : security.heat > 0 ? 'Security Desk · Surrender (-25%)' : 'Security Desk · Pay Fines';
       const label = 'job:' + text;
       button.hidden = false;
       button.onclick = () => triggerBuildingOrStoreAction();
       if (label !== lastStoreLabel) {
         lastStoreLabel = label;
         button.setAttribute('aria-label', text);
-        button.innerHTML = vectorIcon('briefcase') + '<span></span><kbd>E</kbd>';
+        button.innerHTML = vectorIcon(nearDesk ? 'shield' : 'briefcase') + '<span></span><kbd>E</kbd>';
         button.querySelector('span').textContent = text;
       }
       return;
@@ -1034,31 +1053,57 @@ async function start() {
     for (const opt of sc.choices) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.textContent = opt.label;
-      btn.onclick = () => {
-        stage.done = true;
-        closeActivity();
-        if (opt.bonusCash) activeShift.bonusCash += opt.bonusCash;
-        if (opt.bonusXp) activeShift.bonusXp += opt.bonusXp;
-        if (opt.karma) activeShift.bonusKarma += opt.karma;
-        if (opt.energy) energy = Math.max(4, energy + opt.energy);
-        spawnFloatFx(opt.note, '#72e6c7');
-        advanceShiftStage();
-      };
+      const curSkill = opt.reqSkill ? (save.life.skills[opt.reqSkill] || 0) : 0;
+      const lockedSkill = opt.reqSkill && curSkill < (opt.minSkill || 0);
+      const lockedUniform = opt.reqUniform && !activeShift?.uniformProfile;
+      const locked = !!(lockedSkill || lockedUniform);
+      btn.innerHTML = '<span></span>' + (locked ? '<small></small>' : '');
+      btn.querySelector('span').textContent = opt.label;
+      if (locked) {
+        btn.disabled = true;
+        btn.querySelector('small').textContent = lockedSkill
+          ? `Requires ${opt.reqSkill} ${opt.minSkill}+ (current: ${curSkill})`
+          : 'Requires equipping Duty Dress for this shift';
+      } else {
+        if (opt.reqSkill || opt.reqUniform) btn.className = 'primary';
+        btn.onclick = () => {
+          stage.done = true;
+          closeActivity();
+          if (opt.bonusCash) activeShift.bonusCash += opt.bonusCash;
+          if (opt.bonusXp) activeShift.bonusXp += opt.bonusXp;
+          if (opt.karma) activeShift.bonusKarma += opt.karma;
+          if (opt.energy) energy = Math.max(4, energy + opt.energy);
+          spawnFloatFx(opt.note, '#72e6c7');
+          advanceShiftStage();
+        };
+      }
       choices.append(btn);
     }
     $('activity-card').hidden = false;
   }
 
   function finishCareerShift() {
+    const woreUniform = !!activeShift?.uniformProfile;
     const done = activeShift;
     activeShift = null;
     restoreShiftGear(done);
     const life = save.life;
+    ensureDailyContracts(life);
+    if (life.record.probationUntil && Date.now() > life.record.probationUntil) life.record.probationUntil = 0;
+
     const clean = done.violationsDuringShift === 0;
+    life.cleanStreak = clean ? (life.cleanStreak || 0) + 1 : 0;
+    life.bestStreak = Math.max(life.bestStreak || 0, life.cleanStreak);
+
+    const bonusesCfg = skillBonusSummary(life);
+    const skillMult = done.skill === 'logistics' ? bonusesCfg.logisticsMult
+      : done.skill === 'engineering' ? bonusesCfg.engineeringMult : 1;
+    const scaledBase = Math.round(done.basePay * skillMult);
     const cleanBonus = clean ? 35 : 0;
-    const totalPay = done.basePay + done.bonusCash + cleanBonus;
-    const totalXp = done.baseXp + done.bonusXp;
+    const uniformBonus = woreUniform ? 25 : 0;
+    const streakBonus = clean && life.cleanStreak >= 2 ? Math.min(60, (life.cleanStreak - 1) * 15) : 0;
+    const totalPay = scaledBase + done.bonusCash + cleanBonus + uniformBonus + streakBonus;
+    const totalXp = done.baseXp + done.bonusXp + (woreUniform ? 10 : 0);
     energy = Math.max(4, energy - done.energyCost);
     if (done.jobId === 'medic') hp = Math.min(100, hp + 15);
 
@@ -1085,7 +1130,8 @@ async function start() {
       contractXp += c.rewardXp;
       pushLifeEvent(life, 'contract', `Daily Contract "${c.title}" +₹${c.rewardCash}`);
     }
-    pushLifeEvent(life, 'job', `${done.name} shift (+₹${totalPay}${clean ? ', Clean Bonus' : ''})`);
+    const perks = [clean ? 'Clean' : '', woreUniform ? 'Uniform' : '', streakBonus ? `${life.cleanStreak}× Streak` : ''].filter(Boolean).join(', ');
+    pushLifeEvent(life, 'job', `${done.name} shift (+₹${totalPay}${perks ? ' · ' + perks : ''})`);
     if (newTier.level > oldTier) {
       pushLifeEvent(life, 'promo', `Promoted to ${newTier.title} in ${done.name}!`);
     }
@@ -1094,7 +1140,7 @@ async function start() {
     audio.chime();
     if (player.mode === 'walk' && !riding) triggerEmote('cheer', 2200);
     selectTarget();
-    say(`Shift complete! +₹${totalPay}${clean ? ' (incl. ₹35 clean bonus)' : ''}${newTier.level > oldTier ? ' · Promoted to ' + newTier.title + '!' : ''}`);
+    say(`Shift complete! +₹${totalPay}${perks ? ' (' + perks + ')' : ''}${newTier.level > oldTier ? ' · Promoted to ' + newTier.title + '!' : ''}`);
     if (network.session) network.sendChat(`Completed a ${done.name} shift on campus (+₹${totalPay})!`).catch(() => {});
   }
 
@@ -1103,13 +1149,66 @@ async function start() {
     if (!svc) return;
     save.life.record.communityService = null;
     save.life.record.probationUntil = 0;
+    const relief = svc.fineRelief ? Math.min(save.life.record.unpaidFines, svc.fineRelief) : 0;
+    if (relief > 0) save.life.record.unpaidFines -= relief;
     save.life.karma = Math.min(100, save.life.karma + 10);
     energy = Math.max(5, energy - 12);
-    pushLifeEvent(save.life, 'service', `Completed Community Service at ${svc.place} (+10 Karma)`);
-    awardRp(20, 35, '✓ Duty Complete +10 Karma');
+    pushLifeEvent(save.life, 'service', `Completed Community Service at ${svc.place} (+10 Karma${relief ? `, -₹${relief} fines` : ''})`);
+    awardRp(20, 35, relief ? `✓ Duty Complete (-₹${relief} Debt)` : '✓ Duty Complete +10 Karma');
     audio.chime();
     selectTarget();
-    say(`Community Service complete at ${svc.place}! Probation cleared.`);
+    say(`Community Service complete at ${svc.place}!${relief ? ` ₹${relief} challan debt cleared & ` : ' '}Probation cleared.`);
+  }
+
+  function openSecurityDesk() {
+    if (activeActivity || activeSecurityCase) return;
+    releaseLook();
+    resetInput();
+    if (panel.open) panel.close();
+    const summary = security.buildSurrenderSummary(save.life);
+    activeActivity = 'desk';
+    $('act-kicker').textContent = 'SECURITY CHECKPOST · FRONT DESK';
+    $('act-title').textContent = 'IITJ Security Desk';
+    $('act-prompt').textContent = summary.hasCharges
+      ? `Active Wanted Charges (${'★'.repeat(summary.heat)}): ₹${summary.activeFine}. Voluntarily surrender for a 25% honest-citizen challan reduction (₹${summary.surrenderFine}), or settle pending fines (₹${summary.unpaidFines}).`
+      : `Outstanding Campus Fines Tab: ₹${summary.unpaidFines}. Pay your challans or request Community Service fine relief.`;
+    const choices = $('act-choices');
+    choices.replaceChildren();
+    const addDeskBtn = (label, cls, fn) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      if (cls) btn.className = cls;
+      btn.textContent = label;
+      btn.onclick = () => { closeActivity(); fn(); };
+      choices.append(btn);
+    };
+    if (summary.hasCharges) {
+      addDeskBtn(`Voluntary Surrender & Clear Heat (₹${summary.surrenderFine} · +1 Karma)`, 'primary', () => {
+        applyFineOrDebt(summary.surrenderFine, 'Voluntary Surrender at Security Checkpost');
+        save.life.karma = Math.min(100, save.life.karma + 1);
+        security.clearHeat(true);
+        security.bustedCooldownUntil = performance.now() + 12_000;
+        audio.chime();
+        persist();
+        updateRpHud();
+        say(`Surrendered cleanly at Security Desk (₹${summary.surrenderFine}). Heat cleared!`);
+      });
+    }
+    if (summary.unpaidFines > 0) {
+      addDeskBtn(`Pay Pending Fines (Wallet ₹${save.cash} · Due ₹${summary.unpaidFines})`, summary.hasCharges ? '' : 'primary', () => payOutstandingFines());
+      if (!save.life.record.communityService && summary.unpaidFines >= 100) {
+        addDeskBtn('Accept Community Service Shift (-₹100 Fine Relief + 10 Karma)', '', () => {
+          const task = createCommunityServiceTask(campus);
+          task.fineRelief = 100;
+          save.life.record.communityService = task;
+          pushLifeEvent(save.life, 'service', `Took voluntary service at ${task.place} (-₹100 debt relief)`);
+          persist();
+          selectTarget();
+          say(`Assigned Community Service at ${task.place}. Complete it to wipe ₹100 fines!`);
+        });
+      }
+    }
+    $('activity-card').hidden = false;
   }
 
   function payOutstandingFines() {
@@ -1149,7 +1248,11 @@ async function start() {
   function applyBustedVerdict(title, fineAmt, reason) {
     const life = save.life;
     if (fleet.current) {
-      fleet.exit(player);
+      player.speed = 0;
+      if (!fleet.exit(player)) {
+        fleet.park(player);
+        player.setMode('walk');
+      }
       afterVehicleChange();
     }
     if (riding) stopRiding(false);
@@ -1281,7 +1384,7 @@ async function start() {
           'danger',
           () => {
             closeSecurityCard();
-            security.addViolation('evade', 'Fled during on-spot security inspection', performance.now());
+            security.addViolation('evade', 'Fled during on-spot security inspection', performance.now(), { force: true });
             security.alertGraceUntil = performance.now() + 3600;
             if (activeShift) activeShift.violationsDuringShift += 1;
             audio.whistle();
@@ -1376,6 +1479,10 @@ async function start() {
 
   function renderLifePanel() {
     const life = save.life;
+    ensureDailyContracts(life);
+    if (life.record.probationUntil && Date.now() > life.record.probationUntil) life.record.probationUntil = 0;
+    const standing = karmaStanding(life.karma);
+    const perks = skillBonusSummary(life);
     for (const tabBtn of document.querySelectorAll('[data-lifetab]')) {
       tabBtn.setAttribute('aria-pressed', String(tabBtn.dataset.lifetab === lifeTab));
     }
@@ -1385,7 +1492,7 @@ async function start() {
       banner.hidden = false;
       banner.innerHTML = '<div class="life-banner-info"><b></b><small></small></div><div class="life-banner-actions"><button type="button" class="action" id="life-route-btn">Show on Map</button><button type="button" class="secondary" id="life-dress-btn"></button><button type="button" class="secondary" id="life-veh-btn"></button><button type="button" class="secondary" id="life-quit-btn">Clock Out</button></div>';
       banner.querySelector('b').textContent = `On Shift: ${activeShift.name} (Step ${activeShift.index + 1}/${activeShift.stages.length})`;
-      banner.querySelector('small').textContent = `${step?.label || ''} · Est. Payout ₹${activeShift.basePay + activeShift.bonusCash}`;
+      banner.querySelector('small').textContent = `${step?.label || ''} · Est. Payout ₹${activeShift.basePay + activeShift.bonusCash}${activeShift.uniformProfile ? ' (+₹25 Uniform)' : ''}`;
       const dressBtn = $('life-dress-btn');
       if (activeShift.dress) {
         dressBtn.textContent = activeShift.uniformProfile ? 'Wear Personal Clothes' : `Put On ${activeShift.dress.label}`;
@@ -1400,23 +1507,42 @@ async function start() {
       }
       const vehBtn = $('life-veh-btn');
       if (activeShift.vehicle) {
-        vehBtn.textContent = `Issue ${activeShift.vehicle.label}`;
+        const drivingDuty = fleet.current?.duty;
+        vehBtn.textContent = drivingDuty ? `Park ${activeShift.vehicle.label}` : `Issue ${activeShift.vehicle.label}`;
         vehBtn.onclick = () => {
           panel.close();
-          issueShiftVehicle(activeShift);
-          say(`Issued ${activeShift.vehicle.label}`);
+          if (fleet.current?.duty) {
+            fleet.returnDutyVehicle(player);
+            afterVehicleChange();
+            say(`Returned ${activeShift.vehicle.label}`);
+          } else {
+            issueShiftVehicle(activeShift);
+            say(`Issued ${activeShift.vehicle.label}`);
+          }
         };
       } else {
         vehBtn.hidden = true;
       }
       $('life-route-btn').onclick = () => { panel.close(); openPanel('map'); };
       $('life-quit-btn').onclick = () => abandonShift();
+    } else if (delivery) {
+      banner.hidden = false;
+      banner.innerHTML = '<div class="life-banner-info"><b></b><small></small></div><div class="life-banner-actions"><button type="button" class="action" id="life-del-map">Show on Map</button><button type="button" class="secondary" id="life-del-quit">Cancel Gig</button></div>';
+      banner.querySelector('b').textContent = `Active Delivery: ${delivery.item} -> ${delivery.dest.name}`;
+      banner.querySelector('small').textContent = `Picked up from ${delivery.store} · Payout ₹${delivery.pay} (+45 RP)`;
+      $('life-del-map').onclick = () => { panel.close(); openPanel('map'); };
+      $('life-del-quit').onclick = () => {
+        delivery = null;
+        selectTarget();
+        renderLifePanel();
+        say('Delivery gig cancelled.');
+      };
     } else if (life.record.communityService) {
       const svc = life.record.communityService;
       banner.hidden = false;
       banner.innerHTML = '<div class="life-banner-info"><b></b><small></small></div><div class="life-banner-actions"><button type="button" class="action" id="life-svc-btn">Set Waypoint</button></div>';
       banner.querySelector('b').textContent = `Community Service Active: ${svc.title}`;
-      banner.querySelector('small').textContent = `Report to ${svc.place} and press E / tap button to complete.`;
+      banner.querySelector('small').textContent = `Report to ${svc.place} and press E / tap button to complete${svc.fineRelief ? ` (Wipes ₹${svc.fineRelief} fines)` : ''}.`;
       $('life-svc-btn').onclick = () => { selectTarget(); panel.close(); };
     } else {
       banner.hidden = true;
@@ -1428,6 +1554,12 @@ async function start() {
     if (lifeTab === 'jobs') {
       const contractsWrap = document.createElement('div');
       contractsWrap.className = 'contract-list';
+      const hdr = document.createElement('div');
+      hdr.className = 'feed-row';
+      hdr.innerHTML = '<span></span><small></small>';
+      hdr.querySelector('span').textContent = `Daily Campus Contracts (${life.contracts.dayKey}) · Resets Daily`;
+      hdr.querySelector('small').textContent = `Clean Streak: ${life.cleanStreak || 0} (Best: ${life.bestStreak || 0})`;
+      contractsWrap.append(hdr);
       for (const c of DAILY_CONTRACTS) {
         const prog = c.kind === 'depts' ? life.contracts.depts.length : life.contracts[c.kind] || 0;
         const done = life.contracts.claimed.includes(c.id);
@@ -1483,10 +1615,10 @@ async function start() {
       grid.className = 'life-grid';
       for (const [k, v] of [
         ['Rank', rankTitle(save.xp)],
-        ['Wallet', '₹' + save.cash],
-        ['Lifetime Earned', '₹' + life.totalEarned],
-        ['Shifts Completed', String(life.totalShifts)],
-        ['Campus Karma', `${life.karma >= 0 ? '+' : ''}${life.karma}`],
+        ['Standing', `${standing.label} (${life.karma >= 0 ? '+' : ''}${life.karma})`],
+        ['Wallet / Earned', `₹${save.cash} · ₹${life.totalEarned}`],
+        ['Shifts / Deliveries', `${life.totalShifts} · ${life.totalDeliveries || 0}`],
+        ['Clean Shift Streak', `${life.cleanStreak || 0} (Best ${life.bestStreak || 0})`],
         ['Stamps Collected', `${save.stamps.size} / ${campus.destinations.length}`]
       ]) {
         const box = document.createElement('div');
@@ -1500,18 +1632,20 @@ async function start() {
 
       const skills = document.createElement('div');
       skills.className = 'skill-list';
-      for (const [label, val] of [
-        ['Academic Mastery', life.skills.academics],
-        ['Logistics & Transit', life.skills.logistics],
-        ['Campus Engineering', life.skills.engineering],
-        ['Wellness & Athletics', life.skills.wellness]
+      for (const [label, val, caption] of [
+        ['Academic Mastery', life.skills.academics, `+₹${perks.academicsBonusCash} Study Quiz stipend`],
+        ['Logistics & Transit', life.skills.logistics, `+${Math.round((perks.logisticsMult - 1) * 100)}% Delivery & Transit Pay`],
+        ['Campus Engineering', life.skills.engineering, `+${Math.round((perks.engineeringMult - 1) * 100)}% CPWD / IT Shift Pay`],
+        ['Wellness & Athletics', life.skills.wellness, `+${Math.round((perks.wellnessRegenMult - 1) * 100)}% Stamina recovery${life.skills.wellness >= 30 ? ' · 50% PHC discount' : ''}`]
       ]) {
         const row = document.createElement('div');
         row.className = 'skill-row';
-        row.innerHTML = '<div class="skill-top"><span></span><span></span></div><div class="progress-line"><div></div></div>';
+        row.innerHTML = '<div class="skill-top"><span></span><span></span></div><div class="progress-line"><div></div></div><small></small>';
         row.querySelector('.skill-top span:first-child').textContent = label;
         row.querySelector('.skill-top span:last-child').textContent = `${val}/100`;
         row.querySelector('.progress-line > div').style.width = val + '%';
+        row.querySelector('small').textContent = caption;
+        row.querySelector('small').style.cssText = 'display:block;margin-top:4px;font-size:.71rem;color:#9dc4ce';
         skills.append(row);
       }
       host.append(skills);
@@ -1530,8 +1664,10 @@ async function start() {
     } else if (lifeTab === 'record') {
       const grid = document.createElement('div');
       grid.className = 'life-grid';
+      const probLeftMin = life.record.probationUntil > Date.now() ? Math.ceil((life.record.probationUntil - Date.now()) / 60_000) : 0;
       const statusText = security.heat > 0 ? `WANTED ${'★'.repeat(security.heat)}`
         : life.record.communityService ? 'COMMUNITY SERVICE'
+        : probLeftMin > 0 ? `PROBATION (${probLeftMin}m)`
         : life.record.unpaidFines > 0 ? 'FINES DUE' : 'CLEAN RECORD';
       for (const [k, v] of [
         ['Security Status', statusText],
@@ -1539,7 +1675,7 @@ async function start() {
         ['Citations / Offenses', String(life.record.offenses)],
         ['Warnings / Dismissed', String(life.record.warnings)],
         ['Times Busted', String(life.record.bustedCount)],
-        ['Campus Karma', `${life.karma >= 0 ? '+' : ''}${life.karma}`]
+        ['Campus Karma', `${life.karma >= 0 ? '+' : ''}${life.karma} · ${standing.label}`]
       ]) {
         const box = document.createElement('div');
         box.className = 'life-stat';
@@ -1550,11 +1686,21 @@ async function start() {
       }
       host.append(grid);
 
-      if (life.record.unpaidFines > 0) {
+      if (security.heat > 0 || life.record.unpaidFines > 0) {
         const payRow = document.createElement('div');
         payRow.className = 'contract-row';
-        payRow.innerHTML = '<div><b>Settle Outstanding Campus Challans</b><small>Clear unpaid fines to unlock Campus Security Cadet duty</small></div><button type="button" class="action">Pay Fines</button>';
-        payRow.querySelector('button').onclick = payOutstandingFines;
+        payRow.innerHTML = '<div><b></b><small></small></div><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="secondary" id="rec-cp-btn">Checkpost</button><button type="button" class="action" id="rec-pay-btn">Pay Fines</button></div>';
+        payRow.querySelector('b').textContent = life.record.unpaidFines > 0 ? 'Settle Outstanding Campus Challans' : 'Active Security Notice';
+        payRow.querySelector('small').textContent = 'Visit Security Checkpost to voluntarily surrender (-25% challan) or request fine-relief service';
+        payRow.querySelector('#rec-cp-btn').onclick = () => {
+          waypoint = { id: 'checkpost', name: 'Security Checkpost', x: security.checkpost.x, z: security.checkpost.z, marker: security.checkpost, description: 'IITJ Security Desk' };
+          panel.close();
+          selectTarget();
+          say('Waypoint set to Security Checkpost.');
+        };
+        const payBtn = payRow.querySelector('#rec-pay-btn');
+        payBtn.hidden = life.record.unpaidFines <= 0;
+        payBtn.onclick = payOutstandingFines;
         host.append(payRow);
       }
 
@@ -1581,7 +1727,7 @@ async function start() {
         listEl.append(row);
       }
       const note = document.createElement('p');
-      note.textContent = 'Uniformed IITJ Security Guards patrol gates, Shamiyana, LHC, Library, Hostels, and Sports grounds (shown as blue/red dots on your map). Vehicles can drive freely anywhere including lawns and grounds; Security mainly intervenes on brawls right near patrols or deep restricted-block entry (On-Spot Invigilation -> DoSA Hearing).';
+      note.textContent = 'Uniformed IITJ Security Guards patrol gates, Shamiyana, LHC, Library, Hostels, and Sports grounds (shown as blue/red dots on your map). Vehicles can drive freely anywhere including lawns and grounds; Security mainly intervenes on brawls near patrols or deep restricted-block entry (On-Spot Invigilation -> DoSA Hearing). You can visit Security Checkpost anytime to surrender (-25% fine) or request Community Service fine relief.';
       host.append(listEl, note);
     }
   }
@@ -1592,23 +1738,32 @@ async function start() {
     { q: 'Which IITJ hostel block is also named after the Ashok tree?', a: ['Hostel B2', 'Hostel G1', 'Hostel Y3', 'Hostel O4'], ok: 1 },
     { q: 'In 3D graphics & shaders, what does PBR stand for?', a: ['Pixel Buffer Rendering', 'Physically Based Rendering', 'Perspective Bound Ray', 'Path Blend Ratio'], ok: 1 },
     { q: 'Which sports venue on campus houses wooden badminton & squash courts?', a: ['LHC Auditorium', 'New Mess', 'Akash Complex', 'Basic Lab'], ok: 2 },
-    { q: 'What national highway passes right along IIT Jodhpur\'s main gate?', a: ['NH 44', 'NH 62 (Nagaur Road)', 'NH 8', 'NH 27'], ok: 1 }
+    { q: 'What national highway passes right along IIT Jodhpur\'s main gate?', a: ['NH 44', 'NH 62 (Nagaur Road)', 'NH 8', 'NH 27'], ok: 1 },
+    { q: 'Which iconic radial tree court marks the heart of the academic spine at IITJ?', a: ['Brain Tree (Fountain Hub)', 'Banyan Quadrangle', 'Pine Circle', 'Chinar Square'], ok: 0 },
+    { q: 'Where does the campus primary healthcare & first-aid unit operate?', a: ['LHC 2', 'PHC (Primary Health Centre)', 'New Mess', 'CPWD Wing'], ok: 1 },
+    { q: 'Which iconic chai & snack junction sits between the hostels and sports plaza?', a: ['Bermuda Square', 'Shamiyana & New Tapri', 'Library Annex', 'CETSD Hall'], ok: 1 },
+    { q: 'In computer networking, which protocol resolves private IPs across public NAT relays?', a: ['ICE / STUN', 'SMTP', 'ARP', 'SNMP'], ok: 0 },
+    { q: 'Which programming paradigm isolates state updates cleanly using immutable reductions?', a: ['Functional state flow', 'Global goto tables', 'Shared polling locks', 'Manual DMA jumps'], ok: 0 },
+    { q: 'On campus roads at IIT Jodhpur, where is the main centralized student dining complex?', a: ['New Mess', 'Ess 09 Sub Station', 'Workshop Building', 'Gate 2 Hut'], ok: 0 },
+    { q: 'Which campus wing coordinates facilities maintenance & power/network infrastructure?', a: ['Akash Sports Hall', 'CPWD Office & Computer Centre', 'Visitor\'s Hostel', 'IITJ Nursery'], ok: 1 }
   ];
 
   function healAtPhc() {
     if (hp >= 100 && energy >= 100) { say('You\'re already at full health & energy!'); return; }
-    if (save.cash < 30 && hp < 100) {
+    const fee = save.life.skills.wellness >= 30 ? 15 : 30;
+    if (save.cash < fee && hp < 100) {
       hp = 100; energy = Math.max(energy, 85);
       spawnFloatFx('❤️ Treated Free (Student Care)', '#72e6c7');
       say('PHC Free Student Care restored 100 HP!');
       updateRpHud();
       return;
     }
-    if (save.cash < 30) { say('Need ₹30 for PHC checkup (earn via Library Quiz or Delivery).'); return; }
-    awardRp(-30, 15, '❤️ Healed 100 HP');
+    if (save.cash < fee) { say(`Need ₹${fee} for PHC checkup (earn via Library Quiz or Delivery).`); return; }
+    awardRp(-fee, 15, '❤️ Healed 100 HP');
     hp = 100; energy = 100;
+    save.life.skills.wellness = Math.min(100, (save.life.skills.wellness || 10) + 1);
     audio.chime();
-    say('PHC Checkup complete · Full HP & Energy!');
+    say(`PHC Checkup complete (-₹${fee}) · Full HP & Energy!`);
   }
 
   function closeActivity() {
@@ -1625,8 +1780,10 @@ async function start() {
     activeActivity = kind;
     if (kind === 'quiz') {
       const pick = QUIZ_BANK[Math.floor(Math.random() * QUIZ_BANK.length)];
+      const bonus = skillBonusSummary(save.life).academicsBonusCash;
+      const prize = 120 + bonus;
       $('act-kicker').textContent = (campus.activeInterior?.name || 'CAMPUS') + ' · STUDY SESSION';
-      $('act-title').textContent = 'Campus & Tech Quiz (+₹120)';
+      $('act-title').textContent = `Campus & Tech Quiz (+₹${prize})`;
       $('act-prompt').textContent = pick.q;
       pick.a.forEach((opt, i) => {
         const btn = document.createElement('button');
@@ -1636,12 +1793,17 @@ async function start() {
           closeActivity();
           energy = Math.max(5, energy - 15);
           if (i === pick.ok) {
-            awardRp(120, 40, '+₹120 Study Stipend!');
+            save.life.skills.academics = Math.min(100, (save.life.skills.academics || 10) + 3);
+            save.life.totalEarned += prize;
+            pushLifeEvent(save.life, 'study', `Aced Study Quiz (+₹${prize}, +3 Academics)`);
+            awardRp(prize, 40, `+₹${prize} Study Stipend!`);
             audio.chime();
-            say('Correct! Earned ₹120 stipend & +40 RP.');
+            say(`Correct! Earned ₹${prize} stipend, +40 RP & +3 Academics.`);
           } else {
+            save.life.skills.academics = Math.min(100, (save.life.skills.academics || 10) + 1);
+            save.life.totalEarned += 25;
             awardRp(25, 10, '+₹25 Effort RP');
-            say('Nice try! +₹25 & +10 RP for attending.');
+            say('Nice try! +₹25, +10 RP & +1 Academics.');
           }
         };
         choices.append(btn);
@@ -1655,10 +1817,13 @@ async function start() {
           closeActivity();
           energy = 100; hp = Math.min(100, hp + 25);
           const cashWon = 70 + score * 15;
+          save.life.skills.wellness = Math.min(100, (save.life.skills.wellness || 10) + 4);
+          save.life.totalEarned += cashWon;
+          pushLifeEvent(save.life, 'sport', `Akash Badminton Drill (${score}/${total} · +₹${cashWon})`);
           awardRp(cashWon, 30 + score * 8, '+₹' + cashWon + ' Akash Winner!');
           audio.chime();
           triggerEmote('cheer', 2400);
-          say('Badminton Drill complete! Earned ₹' + cashWon + ' & Energy refilled.');
+          say(`Badminton Drill complete! Earned ₹${cashWon}, +4 Wellness & Energy refilled.`);
           return;
         }
         const targetShot = shots[Math.floor(Math.random() * shots.length)];
@@ -1681,6 +1846,26 @@ async function start() {
       nextRally();
     }
     card.hidden = false;
+  }
+
+  function startDeliveryGig(store) {
+    if (trial) { say('End the time trial before starting a delivery.'); return; }
+    if (activeShift || delivery) { say('Finish your current task before taking another gig.'); return; }
+    const candidates = campus.destinations.filter(d =>
+      d.name !== store.name && Math.hypot(d.x - player.x, d.z - player.z) >= 160
+    );
+    const pool = candidates.length ? candidates : campus.destinations.filter(d => d.name !== store.name);
+    const dest = pool[Math.floor(Math.random() * pool.length)] || campus.destinations[0];
+    const items = store.items?.length ? store.items : [{ name: 'Chai & Samosa Pack' }];
+    const item = items[Math.floor(Math.random() * items.length)].name;
+    const dist = Math.hypot((dest.marker?.x ?? dest.x) - player.x, (dest.marker?.z ?? dest.z) - player.z);
+    const base = Math.max(125, Math.min(240, Math.round(115 + dist * 0.14)));
+    const pay = Math.round(base * skillBonusSummary(save.life).logisticsMult);
+    delivery = { store: store.name, item, dest, pay };
+    if (panel.open) panel.close();
+    selectTarget();
+    audio.chime();
+    say(`Picked up ${item} at ${store.name}! Deliver to ${dest.name} for ₹${pay}.`);
   }
 
   function placeRefreshmentOrder(store, item, canServeHere = true) {
@@ -1706,13 +1891,16 @@ async function start() {
     recentOrder = { store: store.name, item: item.name, price: item.price };
     panel.close();
     audio.chime();
+    const now = performance.now();
     hp = Math.min(100, hp + (item.prop === 'snack' ? 35 : 22));
     energy = Math.min(100, energy + (item.prop === 'snack' ? 45 : 35));
-    awardRp(-item.price, 12, '⚡ +Energy & ❤️ Heal');
+    if (item.prop === 'snack') wellFedUntil = Math.max(wellFedUntil, now + 65_000);
+    else energyBuffUntil = Math.max(energyBuffUntil, now + 55_000);
+    awardRp(-item.price, 12, item.prop === 'snack' ? '❤️ +HP & Well-Fed Buff' : '⚡ +Energized Stamina');
     triggerEmote(item.prop || 'tea', 32000);
     const bubbleText = (item.prop === 'tea' ? 'Sipping ' : item.prop === 'coffee' ? 'Enjoying ' : 'Grabbed ') + item.name + '!';
     showSelfBubble(bubbleText);
-    say('Ordered ' + item.name + ' at ' + store.name + ' · -₹' + item.price);
+    say(`Ordered ${item.name} at ${store.name} · -₹${item.price} (${item.prop === 'snack' ? '65s HP Recovery Boost' : '55s Stamina Boost'})`);
     if (network.session) {
       network.sendChat('Ordered ' + item.name + ' from ' + store.name + '!').catch(() => {});
     }
@@ -1758,9 +1946,13 @@ async function start() {
       if (Math.hypot(player.x - dm.x, player.z - dm.z) <= 13 || Math.hypot(player.x - delivery.dest.x, player.z - delivery.dest.z) <= 16) {
         const done = delivery;
         delivery = null;
+        save.life.totalEarned += done.pay;
+        save.life.totalDeliveries = (save.life.totalDeliveries || 0) + 1;
+        save.life.skills.logistics = Math.min(100, (save.life.skills.logistics || 10) + 3);
+        pushLifeEvent(save.life, 'delivery', `Delivered ${done.item} to ${done.dest.name} (+₹${done.pay})`);
         awardRp(done.pay, 45, '+₹' + done.pay + ' Delivered!');
         audio.chime();
-        say('Delivered ' + done.item + ' to ' + done.dest.name + '! +₹' + done.pay + ' & +45 RP');
+        say('Delivered ' + done.item + ' to ' + done.dest.name + '! +₹' + done.pay + ', +45 RP & +3 Logistics');
         if (player.mode === 'walk' && !riding) triggerEmote('cheer', 2200);
         collected = true;
       }
@@ -2466,8 +2658,8 @@ async function start() {
     updatePeerPrompt();
   }
 
-  function reportSecurityCombat() {
-    const secHit = security.reportCombat(player, activeShift?.jobId, performance.now());
+  function reportSecurityCombat(hitPeer = true) {
+    const secHit = security.reportCombat(player, activeShift?.jobId, performance.now(), { hitPeer });
     if (!secHit) return;
     if (activeShift) activeShift.violationsDuringShift += 1;
     audio.whistle();
@@ -2776,8 +2968,9 @@ async function start() {
     energy = Math.max(0, energy - 6);
     triggerEmote(kind, kind === 'kick' ? 620 : 540);
     audio.bump(3.5);
-    reportSecurityCombat();
     const near = network.nearestPeer(player, 2.65);
+    const hittingPeer = !!(near && near.pose?.mode === 'walk' && near.pose?.emote !== 'ko' && !save.passive);
+    reportSecurityCombat(hittingPeer);
     if (!near || near.pose?.mode !== 'walk') return;
     if (near.pose?.emote === 'ko') {
       say(near.peer.name + ' is already knocked out! Press F to Revive.');
@@ -3442,8 +3635,8 @@ async function start() {
         hp = 50;
         if (player.emote === 'ko') player.setEmote('none');
         spawnFloatFx('Recovered ❤️', '#72e6c7');
-      } else if (time - lastHitAt > 7000 && hp < 100) {
-        hp = Math.min(100, hp + dt * 1.8);
+      } else if (time - lastHitAt > (wellFedUntil > time ? 3000 : 7000) && hp < 100) {
+        hp = Math.min(100, hp + dt * (wellFedUntil > time ? 3.0 : 1.8));
       }
       if (carrying && !network.peers.has(carrying.guestId)) {
         dropCarried(false);
@@ -3480,13 +3673,14 @@ async function start() {
         player.gesture = carrying ? (carrying.seat === 'piggyback' ? 'carry-back' : 'carry-host') : null;
       }
       const input = inputState();
+      const staminaRegen = (energyBuffUntil > time ? 1.45 : 1) * skillBonusSummary(save.life).wellnessRegenMult;
       if (player.mode === 'walk' && !riding) {
         const sprinting = input.boost && Math.abs(input.motion) > .05 && energy > 2;
-        if (sprinting) energy = Math.max(0, energy - dt * 11);
-        else energy = Math.min(100, energy + dt * (Math.abs(input.motion) < .05 ? 11 : 4.5));
+        if (sprinting) energy = Math.max(0, energy - dt * (energyBuffUntil > time ? 7.2 : 11));
+        else energy = Math.min(100, energy + dt * (Math.abs(input.motion) < .05 ? 11 : 4.5) * staminaRegen);
         if (energy <= 2) input.boost = false;
       } else {
-        energy = Math.min(100, energy + dt * 6);
+        energy = Math.min(100, energy + dt * 6 * staminaRegen);
       }
       const motionInput = input.motion;
       const steerInput = input.steer;
@@ -3664,6 +3858,9 @@ async function start() {
   }
   $('rp-hud').onclick = () => openPanel('life');
   $('rp-hud').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPanel('life'); } };
+  if ($('rp-heat')) {
+    $('rp-heat').onclick = e => { e.stopPropagation(); lifeTab = 'record'; openPanel('life'); };
+  }
   for (const tabBtn of document.querySelectorAll('[data-lifetab]')) {
     tabBtn.onclick = () => { lifeTab = tabBtn.dataset.lifetab; renderLifePanel(); };
   }
@@ -4318,7 +4515,14 @@ async function start() {
         return;
       }
     }
-    if (panel.open || creatorOpen || activeSecurityCase) return;
+    if (activeSecurityCase) {
+      if ((activeSecurityCase.stage === 'verdict' || activeSecurityCase.stage === 'busted') && (code === 'Escape' || code === 'Enter')) {
+        closeSecurityCard();
+        event.preventDefault();
+      }
+      return;
+    }
+    if (panel.open || creatorOpen) return;
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement ||
       event.target instanceof HTMLSelectElement) {
       if (code === 'Escape') event.target.blur();

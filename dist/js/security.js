@@ -196,12 +196,12 @@ export class SecurityForce {
     return best ? { guard: best, distance: bestDist } : null;
   }
 
-  addViolation(ruleId, note, nowMs = performance.now()) {
+  addViolation(ruleId, note, nowMs = performance.now(), { force = false } = {}) {
     const rule = RULE_BY_ID.get(ruleId);
     if (!rule) return null;
     const cooldown = ruleId === 'evade' ? 12000 : 18000;
     const prev = this.lastViolationAt.get(ruleId) || -Infinity;
-    if (nowMs - prev < cooldown) return null;
+    if (!force && nowMs - prev < cooldown) return null;
     this.lastViolationAt.set(ruleId, nowMs);
 
     const existing = this.charges.find(c => c.id === ruleId);
@@ -218,10 +218,11 @@ export class SecurityForce {
     return { rule, heat: this.heat };
   }
 
-  reportCombat(player, activeJobId, nowMs = performance.now()) {
+  reportCombat(player, activeJobId, nowMs = performance.now(), options = {}) {
     if (activeJobId === 'cadet') return null;
     const near = this.nearestGuard(player.x, player.z);
     const inZeroZone = this.zeroToleranceSpots.some(s => Math.hypot(s.x - player.x, s.z - player.z) < 24);
+    if (options?.hitPeer === false && (!near || near.distance > 7) && !inZeroZone) return null;
     if ((!near || near.distance > 26) && !inZeroZone) return null;
     return this.addViolation('brawl', inZeroZone ? 'Altercation inside academic/admin block' : 'Public scuffle witnessed by Guard', nowMs);
   }
@@ -406,12 +407,30 @@ export class SecurityForce {
   }
 
   /**
+   * Compute voluntary surrender challan summary when turning oneself in at Security Checkpost.
+   */
+  buildSurrenderSummary(life) {
+    const activeFine = this.totalFine();
+    const surrenderFine = activeFine > 0 ? Math.round(activeFine * .75) : 0;
+    return {
+      heat: this.heat,
+      activeFine,
+      surrenderFine,
+      unpaidFines: life?.record?.unpaidFines || 0,
+      hasCharges: this.heat > 0 || activeFine > 0
+    };
+  }
+
+  /**
    * Build Stage 3 Disciplinary Hearing (DISCO / DoSA Tribunal).
    */
   buildHearingCase(invigilation, life, playerRankTitle) {
     const total = invigilation.baseFine;
-    const karmaBonus = life.karma >= 25 ? 0.25 : life.karma >= 0 ? 0.12 : -0.1;
-    const defenseOdds = Math.max(0.2, Math.min(0.9, 0.55 + karmaBonus + (invigilation.hasJobPass ? 0.15 : 0) - (life.record.offenses * 0.05)));
+    const rankMatch = /Lv\.(\d+)/.exec(String(playerRankTitle || ''));
+    const rankLevel = rankMatch ? Math.max(1, Number(rankMatch[1])) : 1;
+    const rankBonus = Math.min(0.14, (rankLevel - 1) * 0.035);
+    const karmaBonus = life.karma >= 65 ? 0.26 : life.karma >= 25 ? 0.2 : life.karma >= 0 ? 0.1 : -0.12;
+    const defenseOdds = Math.max(0.2, Math.min(0.94, 0.46 + rankBonus + karmaBonus + (invigilation.hasJobPass ? 0.14 : 0) - (life.record.offenses * 0.05)));
     return {
       stage: 'hearing',
       guard: invigilation.guard,

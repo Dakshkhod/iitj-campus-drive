@@ -52,7 +52,7 @@ const { World, planModelFacades, realWorldPhase } = await import('../dist/js/sce
 const { StreetFleet } = await import('../dist/js/street.js');
 const { Students } = await import('../dist/js/students.js');
 const { Wildlife } = await import('../dist/js/animals.js');
-const { CAREERS, buildJobUniformProfile, careerTier, claimEligibleContracts, createCareerShift, createCommunityServiceTask, defaultLifeState } = await import('../dist/js/campus-life.js');
+const { CAREERS, buildJobUniformProfile, careerTier, claimEligibleContracts, createCareerShift, createCommunityServiceTask, defaultLifeState, ensureDailyContracts, karmaStanding, skillBonusSummary } = await import('../dist/js/campus-life.js');
 const { SecurityForce } = await import('../dist/js/security.js');
 const { Multiplayer } = await import('../dist/js/multiplayer.js');
 const { buildVegetation } = await import('../dist/js/vegetation.js');
@@ -780,4 +780,49 @@ test('renders remote peer avatars across campus distances and keeps active peers
     if (prevRemove === undefined) delete globalThis.document.removeEventListener;
     else globalThis.document.removeEventListener = prevRemove;
   }
+});
+
+test('supports daily contract resets, skill & rank RP scaling, surrender discounts, and melee guard filters', () => {
+  const life = defaultLifeState({
+    skills: { academics: 40, logistics: 40, engineering: 30, wellness: 50 },
+    karma: 70,
+    record: { unpaidFines: 200 },
+    contracts: { dayKey: '2026-01-01', shifts: 2, cleanShifts: 1, depts: ['runner', 'ta'], claimed: ['c-shifts', 'c-clean', 'c-variety'] }
+  });
+  const reset = ensureDailyContracts(life, '2026-01-02');
+  assert.equal(reset, true);
+  assert.equal(life.contracts.dayKey, '2026-01-02');
+  assert.equal(life.contracts.claimed.length, 0);
+
+  const perks = skillBonusSummary(life);
+  assert.equal(perks.academicsBonusCash, 40);
+  assert.ok(perks.logisticsMult > 1.05 && perks.wellnessRegenMult > 1.3);
+  assert.equal(karmaStanding(70).label, 'Model Citizen');
+  assert.equal(karmaStanding(-40).label, 'Campus Outlaw');
+
+  // Shifts expose varied multi-stage RP scenarios including skill/uniform choices.
+  const taShift = createCareerShift('ta', campus, life, home);
+  assert.ok(taShift.stages.filter(s => s.scenario).length >= 2, 'TA shift offers multiple scenario stops');
+  const techShift = createCareerShift('tech', campus, life, home);
+  assert.ok(techShift.stages.some(s => s.scenario?.choices.some(c => c.reqSkill === 'engineering')));
+
+  // Security: solo shadowboxing away from guards/academic zones does not invent brawl heat;
+  // forced evade bypasses cooldown, Checkpost surrender applies 25% discount, and Rank lifts hearing defense.
+  const sec = new SecurityForce(new THREE.Scene(), campus, 999);
+  const isolatedSpot = { x: home.x, z: home.z };
+  assert.equal(sec.reportCombat(isolatedSpot, null, 10_000, { hitPeer: false }), null, 'solo swing far from guards causes no brawl citation');
+
+  const guard = sec.guards.find(g => g.post === 'LHC') || sec.guards[0];
+  assert.ok(sec.reportCombat({ x: guard.x + 1, z: guard.z + 1 }, null, 20_000, { hitPeer: false }), 'swing right next to guard flags brawl');
+  const evade = sec.addViolation('evade', 'Bolted', 20_500, { force: true });
+  assert.ok(evade && sec.heat >= 3, 'forced evade escalates wanted heat immediately');
+
+  const surrender = sec.buildSurrenderSummary(life);
+  assert.equal(surrender.hasCharges, true);
+  assert.ok(surrender.surrenderFine > 0 && surrender.surrenderFine < surrender.activeFine, 'surrender applies 25% challan discount');
+
+  const inv = sec.buildInvigilationCase(guard, life, taShift);
+  const lowRank = sec.buildHearingCase(inv, life, 'Lv.1 Fresher');
+  const highRank = sec.buildHearingCase(inv, life, 'Lv.5 Campus Legend');
+  assert.ok(highRank.defenseOddsPct > lowRank.defenseOddsPct, 'higher student RP rank boosts DoSA defense credibility');
 });
