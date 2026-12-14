@@ -54,6 +54,7 @@ const { Students } = await import('../dist/js/students.js');
 const { Wildlife } = await import('../dist/js/animals.js');
 const { CAREERS, buildJobUniformProfile, careerTier, claimEligibleContracts, createCareerShift, createCommunityServiceTask, defaultLifeState } = await import('../dist/js/campus-life.js');
 const { SecurityForce } = await import('../dist/js/security.js');
+const { Multiplayer } = await import('../dist/js/multiplayer.js');
 const { buildVegetation } = await import('../dist/js/vegetation.js');
 const { footprintBounds, footprintHits } = await import('../dist/js/footprint.js');
 
@@ -738,4 +739,45 @@ test('deploys uniformed campus security guards with violation detection, pursuit
   assert.ok(svcVerdict.fine < hearing.baseFine);
   const bustedVerdict = security.resolveHearingChoice(hearing, 'defy');
   assert.equal(bustedVerdict.outcome, 'busted');
+});
+
+test('renders remote peer avatars across campus distances and keeps active peers across brief pauses', () => {
+  const prevCreate = globalThis.document.createElement;
+  const prevRemove = globalThis.document.removeEventListener;
+  globalThis.document.removeEventListener = () => {};
+  globalThis.document.createElement = () => ({
+    getContext: () => ({
+      createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData() {}, fillRect() {}, createRadialGradient: () => ({ addColorStop() {} }),
+      beginPath() {}, moveTo() {}, lineTo() {}, rect() {}, arc() {}, fill() {}, fillText() {}, stroke() {},
+      measureText: () => ({ width: 50 })
+    })
+  });
+  const scene = new THREE.Scene();
+  const net = new Multiplayer(scene, Player, () => {});
+  net.transport = 'cloud';
+  net.session = { id: 'web-me', session: 'web-me', room: 'CAMPUS', name: 'Me', profile: defaultProfile('boy') };
+  net.joinMeta = { room: 'CAMPUS', name: 'Me', profile: defaultProfile('boy') };
+  net.emitBus = () => {};
+
+  try {
+    const farPose = { x: home.x + 600, z: home.z, yaw: 1.2, speed: 3, mode: 'car', color: 0x2b9aa0 };
+    net.handleBusMessage({
+      type: 'hello', id: 'web-far', name: 'FarFriend', profile: defaultProfile('girl'), pose: farPose
+    });
+    const peer = net.busPeers.get('web-far');
+    peer.seen = 1000;
+    net.tick(16_000, 0.016, { x: home.x, z: home.z, yaw: 0, speed: 0, mode: 'walk', profile: defaultProfile('boy') });
+    const farState = net.peers.get('web-far');
+    assert.ok(farState?.avatar, 'peer avatar instantiated at 600 m campus range');
+    assert.equal(farState.avatar.root.visible, true, 'peer 600 m away remains visible');
+    assert.equal(farState.avatar.mode, 'car');
+    assert.equal(net.busPeers.has('web-far'), true, 'cloud peer survives 15 s pause without pruning');
+  } finally {
+    net.leave(false);
+    globalThis.document.createElement = prevCreate;
+    if (prevRemove === undefined) delete globalThis.document.removeEventListener;
+    else globalThis.document.removeEventListener = prevRemove;
+  }
 });

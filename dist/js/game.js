@@ -365,7 +365,7 @@ async function start() {
   let activeStoreCategory = 'all';
   let recentOrder = null;
   let lanAvailability;
-  let creatorOpen = false, firstStart = true, previewOrbit = .32, creatorDrag = null;
+  let creatorOpen = false, firstStart = true, previewOrbit = .32, creatorDrag = null, pendingInviteSpawn = null;
   let riding = null, carrying = null, pendingInvite = null, peerRace = null, lastPeerUi = '';
   let selfBubble = null, selfBubbleUntil = 0, emoteResetTimer = 0;
   let chatVisible = false, roomWelcomed = false, chatPeekTimer = 0, peerMenuFor = '';
@@ -1973,20 +1973,31 @@ async function start() {
     $('join-room').hidden = !canOnline;
     if ($('auto-open-server')) $('auto-open-server').checked = !!save.autoOpenServer;
     if ($('passive-mode')) $('passive-mode').checked = !!save.passive;
+    return local;
   }
 
-  async function joinRoomByCode(code, silent = false) {
+  async function resolveTransport() {
+    return (await checkRoomHost()) ? 'lan' : (typeof WebSocket !== 'undefined' ? 'cloud' : 'local');
+  }
+
+  async function joinRoomByCode(code, silent = false, fromInvite = false) {
     const clean = (code || 'CAMPUS').trim().toUpperCase();
     $('room-code').value = clean;
     const name = $('player-name').value.trim() || identity.name || 'Explorer';
     identity.name = name;
     try {
       localStorage.setItem('iitj-campus-drive-name', name);
-      localStorage.setItem(profileKey, JSON.stringify({ name, profile: player.profile }));
+      localStorage.setItem(profileKey, JSON.stringify({ name, profile: identity.profile }));
     } catch {}
-    const transport = (await lanAvailability) ? 'lan' : (typeof WebSocket !== 'undefined' ? 'cloud' : 'local');
+    pendingInviteSpawn = fromInvite ? 'warp' : (player.travel < 2 ? 'unstack' : null);
+    const transport = await resolveTransport();
     await network.join(clean, name, player.profile, transport);
-    if (!silent) say('Connected to server ' + clean);
+    if (network.session) {
+      if (!silent) say('Connected to server ' + clean);
+    } else {
+      pendingInviteSpawn = null;
+      if (!silent) say('Could not connect to server ' + clean + '. Check Wi-Fi or firewall.');
+    }
   }
 
   function updateRoom(error) {
@@ -2002,6 +2013,7 @@ async function start() {
     if (!session) {
       chatVisible = false;
       roomWelcomed = false;
+      pendingInviteSpawn = null;
       $('chat-dock').hidden = true;
       $('toggle-chat').setAttribute('aria-pressed', 'false');
       toggleVoiceDock(false);
@@ -2025,6 +2037,7 @@ async function start() {
     $('room-status').textContent = error || (status === 'joining' ? 'Joining room…'
       : status === 'reconnecting' ? 'Reconnecting to the room…' : online
         ? session.room + ' · ' + count + (count === 1 ? ' explorer' : ' explorers') + modeTag : '');
+    if (error && !panel.open) say(error);
     if (!session) {
       if (tag) endTag('You left the room, so the game of tag ended.');
       return;
@@ -2033,9 +2046,17 @@ async function start() {
     voice.syncPeers(network.peers);
     updateVoiceUi();
     syncTagBadges();
+    const joinedNames = [];
     let addedPeer = false;
-    for (const pid of network.peers.keys()) {
-      if (!knownPeers.has(pid)) { knownPeers.add(pid); addedPeer = true; }
+    for (const [pid, state] of network.peers) {
+      if (!knownPeers.has(pid)) {
+        knownPeers.add(pid);
+        addedPeer = true;
+        if (state.peer?.name) joinedNames.push(state.peer.name);
+      }
+    }
+    if (joinedNames.length && !creatorOpen) {
+      say(joinedNames[0] + (joinedNames.length > 1 ? ` +${joinedNames.length - 1}` : '') + ' joined the room!');
     }
     for (const pid of [...knownPeers]) {
       if (!network.peers.has(pid)) {
@@ -3338,6 +3359,49 @@ async function start() {
     UI.marker.lastElementChild.textContent = target.name + ' · ' + displayDistance(distance);
   }
 
+  function syncRemoteStateAfterTick() {
+    for (const state of network.peers.values()) {
+      const p = state.peer?.pose;
+      if (!p) continue;
+      if (p.vid && p.mode !== 'walk') {
+        fleet.applyRemoteVehicle({ id: p.vid, action: 'b', x: p.x, z: p.z, yaw: p.yaw, driverId: state.peer.id });
+      } else {
+        fleet.releaseDriver(state.peer.id, p);
+      }
+    }
+    if (pendingInviteSpawn) {
+      if (riding || trial || campus.activeInterior || activeShift || player.mode !== 'walk' || player.travel > 12) {
+        pendingInviteSpawn = null;
+      } else {
+        for (const state of network.peers.values()) {
+          const pose = network.poseOf(state);
+          if (!pose) continue;
+          const dist = Math.hypot(pose.x - player.x, pose.z - player.z);
+          if (pendingInviteSpawn === 'warp' || dist < 1.4) {
+            const cos = Math.cos(pose.yaw || 0), sin = Math.sin(pose.yaw || 0);
+            const nearSpot = [
+              [pose.x + cos * 2.2, pose.z + sin * 2.2],
+              [pose.x - cos * 2.2, pose.z - sin * 2.2],
+              [pose.x - sin * 2.2, pose.z + cos * 2.2],
+              [pose.x + sin * 2.2, pose.z - cos * 2.2]
+            ].find(([cx, cz]) => campus.inside(cx, cz) && !campus.blocked(cx, cz, .45) && !fleet.collides(cx, cz, .45));
+            const beside = nearSpot
+              ? { x: nearSpot[0], z: nearSpot[1], yaw: pose.yaw || 0 }
+              : fleet.spawnClear({ x: pose.x + 2.4, z: pose.z + 2.4 }, 'walk', pose.yaw);
+            if (pose.y && Math.abs(pose.y) < 12) beside.elevation = pose.y;
+            player.moveTo(beside);
+            view.walkYaw = player.yaw;
+            forceCamera = true;
+            refreshRoute();
+            if (pendingInviteSpawn === 'warp') say('Spawned near ' + (state.peer?.name || 'friend') + '!');
+          }
+          pendingInviteSpawn = null;
+          break;
+        }
+      }
+    }
+  }
+
   function frame(time) {
     requestAnimationFrame(frame);
     if (contextLost) return;
@@ -3455,15 +3519,7 @@ async function start() {
         refreshRoute();
       }
       network.tick(time, dt, player, riding ? { hostId: riding.hostId, seat: riding.seat } : null);
-      for (const state of network.peers.values()) {
-        const p = state.peer?.pose;
-        if (!p) continue;
-        if (p.vid && p.mode !== 'walk') {
-          fleet.applyRemoteVehicle({ id: p.vid, action: 'b', x: p.x, z: p.z, yaw: p.yaw, driverId: state.peer.id });
-        } else {
-          fleet.releaseDriver(state.peer.id, p);
-        }
-      }
+      syncRemoteStateAfterTick();
       if (voice.updateSpatial(player, cameraHeading(), network.peers, time) && !$('voice-dock').hidden) updateVoiceUi();
       renderVoiceSpeakers();
       fleet.update(player);
@@ -3511,7 +3567,10 @@ async function start() {
       view.targetPitch = 0;
     }
     updatePings(time);
-    if (paused && !document.hidden) network.tick(time, dt, player, riding ? { hostId: riding.hostId, seat: riding.seat } : null);
+    if (paused && !document.hidden) {
+      network.tick(time, dt, player, riding ? { hostId: riding.hostId, seat: riding.seat } : null);
+      syncRemoteStateAfterTick();
+    }
     // The radar redraws at ~30 fps so it turns smoothly with the camera; the open full map at ~16 fps.
     if (time - lastMini > (isTouch() ? 50 : 33)) {
       lastMini = time;
@@ -3623,15 +3682,8 @@ async function start() {
   };
   $('join-room').onsubmit = async event => {
     event.preventDefault();
-    const name = $('player-name').value.trim() || identity.name || 'Explorer';
     const room = $('room-code').value.trim().toUpperCase();
-    identity.name = name;
-    try {
-      localStorage.setItem('iitj-campus-drive-name', name);
-      localStorage.setItem(profileKey, JSON.stringify({ name, profile: player.profile }));
-    } catch {}
-    const transport = (await lanAvailability) ? 'lan' : (typeof WebSocket !== 'undefined' ? 'cloud' : 'local');
-    await network.join(room, name, player.profile, transport);
+    await joinRoomByCode(room, false, false);
   };
   for (const btn of document.querySelectorAll('[data-server]')) {
     btn.onclick = () => {
@@ -3900,7 +3952,7 @@ async function start() {
     if (wasFirst) {
       const targetRoom = invitedRoom || (save.autoOpenServer ? ($('room-code').value.trim().toUpperCase() || 'CAMPUS') : '');
       if (targetRoom && !network.session) {
-        joinRoomByCode(targetRoom, !invitedRoom).catch(() => {});
+        joinRoomByCode(targetRoom, !invitedRoom, !!invitedRoom).catch(() => {});
         if (invitedRoom) openPanel('online');
       }
     }

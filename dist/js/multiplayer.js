@@ -347,9 +347,27 @@ export class Multiplayer {
     this.limits = new Map();
     this.onVisibility = () => {
       this.forceSend = true;
-      if (!document.hidden) this.sendNow();
-      else this.sendHeartbeat(true);
+      if (!document.hidden) {
+        this.relay?.reconnectNow?.();
+        if (this.session && this.bus) this.sendHello(false);
+        this.sendNow();
+      } else {
+        this.sendHeartbeat(true);
+      }
     };
+  }
+
+  sendHello(ack = false) {
+    if (!this.session || !this.bus) return;
+    const msg = {
+      type: 'hello',
+      id: this.session.id,
+      name: this.session.name,
+      profile: this.joinMeta?.profile || null
+    };
+    if (ack) msg.ack = true;
+    if (this.lastPose) msg.pose = this.lastPose;
+    this.emitBus(msg);
   }
 
   get bus() {
@@ -414,7 +432,7 @@ export class Multiplayer {
             if (attempt !== this.joinAttempt || !this.session) return;
             this.profileDirty = true;
             this.forceSend = true;
-            this.emitBus({ type: 'hello', id: this.session.id, name: this.session.name, profile: this.joinMeta?.profile || null });
+            this.sendHello(false);
           }
         });
         if (attempt !== this.joinAttempt) { relay.close(); return; }
@@ -424,18 +442,14 @@ export class Multiplayer {
         this.status = 'online';
         this.startSession();
         this.forceSend = true;
-        this.emitBus({ type: 'hello', id, name: playerName, profile: cleanProfile });
+        this.sendHello(false);
         this.onChange();
         return;
       } catch (error) {
         if (attempt !== this.joinAttempt) return;
-        if (typeof BroadcastChannel !== 'undefined') {
-          this.transport = 'local';
-        } else {
-          this.status = 'offline';
-          this.onChange(error.message);
-          return;
-        }
+        this.status = 'offline';
+        this.onChange(error.message || 'Unable to reach online room relays. Check your connection or firewall.');
+        return;
       }
     }
     if (this.transport === 'local') {
@@ -446,7 +460,7 @@ export class Multiplayer {
       this.status = 'online';
       this.startSession();
       this.forceSend = true;
-      this.emitBus({ type: 'hello', id, name: playerName, profile: cleanProfile });
+      this.sendHello(false);
       this.onChange();
       return;
     }
@@ -532,9 +546,7 @@ export class Multiplayer {
       if (data.type === 'hello' && !data.ack) {
         this.profileDirty = true;
         this.forceSend = true;
-        this.emitBus({
-          type: 'hello', ack: true, id: this.session.id, name: this.session.name, profile: this.joinMeta?.profile || null
-        });
+        this.sendHello(true);
       }
     } else if (data.type === 'leave') {
       if (!validId(data.id) || !this.busPeers.delete(data.id)) return;
@@ -743,7 +755,7 @@ export class Multiplayer {
     if (this.bus) {
       let pruned = false;
       for (const [id, peer] of this.busPeers) {
-        const expiry = peer.pose?.away ? 120_000 : this.transport === 'cloud' ? 9000 : 6000;
+        const expiry = peer.pose?.away ? 180_000 : this.transport === 'cloud' ? 25_000 : 12_000;
         if (time - peer.seen > expiry) { this.busPeers.delete(id); pruned = true; }
       }
       if (pruned) this.setPeers([...this.busPeers.values()]);
@@ -798,7 +810,7 @@ export class Multiplayer {
         if (carrySeat) gesture = carrySeat === 'piggyback' ? 'carry-back' : 'carry-host';
       }
       const distance = Math.hypot(pose.x - player.x, pose.z - player.z);
-      if (distance > 325) {
+      if (distance > 1200) {
         if (state.avatar) state.avatar.root.visible = false;
         return;
       }

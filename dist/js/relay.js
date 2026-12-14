@@ -236,7 +236,7 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
   const secrets = await roomSecrets(roomCode, options.subtle);
   const topic = secrets.topic;
   const Socket = options.WebSocket || globalThis.WebSocket;
-  const timeoutMs = options.timeoutMs || 4500;
+  const timeoutMs = options.timeoutMs || 9000;
   const recent = new RecentIds();
   const links = new Map();
   const retry = new Map();
@@ -279,11 +279,22 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
   };
   const schedule = (url, attempt) => {
     if (closed || retry.has(url)) return;
-    const delay = Math.min(15_000, 1200 * 2 ** Math.min(attempt, 4)) + Math.random() * 400;
+    const delay = Math.min(10_000, 800 * 2 ** Math.min(attempt, 4)) + Math.random() * 400;
     retry.set(url, setTimeout(() => {
       retry.delete(url);
       if (!closed && !links.has(url)) open(url, attempt).catch(() => {});
     }, delay));
+  };
+  const reconnectNow = () => {
+    if (closed) return;
+    for (const url of brokers) {
+      const existing = links.get(url);
+      if (existing?.open) continue;
+      if (existing) { links.delete(url); try { existing.close(); } catch {} }
+      const pendingTimer = retry.get(url);
+      if (pendingTimer) { clearTimeout(pendingTimer); retry.delete(url); }
+      open(url, 0).catch(() => {});
+    }
   };
   const attempts = brokers.map(url => open(url));
   try {
@@ -296,14 +307,14 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
   return {
     get links() { return [...links.values()].filter(link => link.open).length; },
     get urls() { return [...links.keys()]; },
+    reconnectNow,
     send(message, { droppable = false } = {}) {
       if (closed) return;
       if (!message.mid) message.mid = clientId + '.' + (++counter).toString(36);
       const text = JSON.stringify(message);
-      const targets = [...links.values()];
       outbox = outbox.then(async () => {
         const sealed = await secrets.seal(text);
-        for (const link of targets) {
+        for (const link of links.values()) {
           if (droppable && link.backlog > 24_000) continue;
           link.send(sealed);
         }

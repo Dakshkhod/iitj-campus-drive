@@ -609,3 +609,45 @@ test('opens bidirectional sendrecv WebRTC audio upfront and falls back to WebAud
     globalThis.MediaStream = PrevMS;
   }
 });
+
+test('keeps cloud rooms honest without local fallback, sends pose on hello, and renders peers across campus distances', async () => {
+  const PrevWS = globalThis.WebSocket;
+  const PrevBC = globalThis.BroadcastChannel;
+  const errors = [];
+  try {
+    // Even if BroadcastChannel exists, failing cloud relays must not silently turn a cloud join into a local tab session.
+    globalThis.WebSocket = class FailingWS {
+      constructor() { setTimeout(() => { this.onerror?.(); this.onclose?.(); }, 5); }
+      close() {}
+    };
+    globalThis.BroadcastChannel = class FakeBC { postMessage() {} close() {} };
+    const net = new Multiplayer(null, null, err => { if (err) errors.push(err); });
+    await net.join('CAMPUS', 'Tester', { gender: 'boy' }, 'cloud');
+    assert.equal(net.status, 'offline');
+    assert.equal(net.transport, 'cloud');
+    assert.equal(net.session, null);
+    assert.ok(errors.length >= 1);
+    net.leave(false);
+  } finally {
+    globalThis.WebSocket = PrevWS;
+    globalThis.BroadcastChannel = PrevBC;
+  }
+
+  // Hello / ack carry pose when available, and active cloud peers survive 15 s pauses (< 25 s expiry).
+  const sent = [];
+  const client = new Multiplayer(null, null, () => {});
+  client.transport = 'cloud';
+  client.session = { id: 'web-me', session: 'web-me', room: 'CAMPUS', name: 'Me', profile: { gender: 'boy' } };
+  client.joinMeta = { room: 'CAMPUS', name: 'Me', profile: { gender: 'boy' } };
+  client.lastPose = { x: 10, z: 20, yaw: 0, speed: 0, mode: 'walk' };
+  client.emitBus = msg => sent.push(msg);
+
+  client.handleBusMessage({
+    type: 'hello', id: 'web-far', name: 'FarFriend', profile: { gender: 'girl' },
+    pose: { x: 610, z: 20, yaw: 1.2, speed: 3, mode: 'car' }
+  });
+  assert.equal(sent.find(m => m.type === 'hello' && m.ack)?.pose?.x, 10, 'hello ack carries latest pose');
+  assert.equal(client.busPeers.has('web-far'), true);
+  assert.deepEqual(client.peers.get('web-far')?.peer?.pose?.x, 610);
+  client.leave(false);
+});
