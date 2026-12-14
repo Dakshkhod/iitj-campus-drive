@@ -459,6 +459,7 @@ export class CampusMap {
       ctx.fillStyle = ride.mode === 'car' ? '#ffcc62' : ride.mode === 'scooter' ? '#ffad8a' : '#7ad5ff';
       ctx.fillRect(rx - radius, rz - radius, radius * 2, radius * 2);
     }
+    this.drawGuards(ctx, state, xy, (gx, gy) => inside(gx, gy, 4 * ratio), ratio);
     for (const peer of state.peers || []) {
       if (!peer.pose) continue;
       const spot = xy(peer.pose.x, peer.pose.z);
@@ -539,6 +540,29 @@ export class CampusMap {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText((ping.fromName || '?').slice(0, 1).toUpperCase(), x, y + .5 * ratio);
+  }
+
+  drawGuards(ctx, state, xy, visibleCheck, ratio) {
+    for (const guard of state.guards || []) {
+      const [gx, gy] = xy(guard.x, guard.z);
+      if (!visibleCheck(gx, gy)) continue;
+      const alert = guard.state === 'chase' || guard.state === 'warn';
+      if (alert) {
+        const pulse = .5 + .5 * Math.sin((state.time || 0) / 140);
+        ctx.strokeStyle = guard.state === 'chase' ? '#ff4f5e' : '#ffbe4a';
+        ctx.lineWidth = (1.6 + pulse * .8) * ratio;
+        ctx.beginPath();
+        ctx.arc(gx, gy, (6.5 + pulse * 3.5) * ratio, 0, TAU);
+        ctx.stroke();
+      }
+      ctx.fillStyle = guard.state === 'chase' ? '#ff4f5e' : guard.state === 'warn' ? '#ffbe4a' : '#4a9eff';
+      ctx.strokeStyle = '#0e1b26';
+      ctx.lineWidth = 1.4 * ratio;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 3.2 * ratio, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
   drawItRing(ctx, x, y, ratio, time = 0) {
@@ -637,6 +661,7 @@ export class CampusMap {
         ctx.fillRect(rx - radius, rz - radius, radius * 2, radius * 2);
         ctx.strokeRect(rx - radius, rz - radius, radius * 2, radius * 2);
       }
+      this.drawGuards(ctx, state, xy, (gx, gy) => onScreen(gx, gy, 12 * ratio), ratio * 1.15);
     }
 
     // Labels: landmarks always, other places once zoomed in, skipping any that would overlap.

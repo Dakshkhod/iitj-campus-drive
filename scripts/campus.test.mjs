@@ -52,6 +52,8 @@ const { World, planModelFacades, realWorldPhase } = await import('../dist/js/sce
 const { StreetFleet } = await import('../dist/js/street.js');
 const { Students } = await import('../dist/js/students.js');
 const { Wildlife } = await import('../dist/js/animals.js');
+const { CAREERS, careerTier, claimEligibleContracts, createCareerShift, createCommunityServiceTask, defaultLifeState } = await import('../dist/js/campus-life.js');
+const { SecurityForce } = await import('../dist/js/security.js');
 const { buildVegetation } = await import('../dist/js/vegetation.js');
 const { footprintBounds, footprintHits } = await import('../dist/js/footprint.js');
 
@@ -636,4 +638,74 @@ test('supports facial hair profiles and runs GTA-RP combat, romance, and carry a
       assert.ok(actor.assets.walk.node.children.length > 0);
     }
   }
+});
+
+test('simulates multi-stage college career shifts, tier promotions, and daily contracts', () => {
+  const life = defaultLifeState();
+  for (const job of CAREERS) {
+    const shift = createCareerShift(job.id, campus, life, home);
+    assert.ok(shift && !shift.error, job.id + ' shift created');
+    assert.ok(shift.stages.length >= 3, job.id + ' has >= 3 stages');
+    for (const stage of shift.stages) {
+      assert.ok(campus.inside(stage.stop.marker.x, stage.stop.marker.z), job.id + ' stage inside campus: ' + stage.stop.name);
+      assert.equal(campus.blocked(stage.stop.marker.x, stage.stop.marker.z, .5), false, job.id + ' stop reachable');
+    }
+  }
+  assert.equal(careerTier(0).title, 'Intern');
+  assert.equal(careerTier(120).title, 'Junior');
+  assert.equal(careerTier(650).title, 'Lead');
+
+  // Cadet requires clean record and non-negative karma.
+  life.record.unpaidFines = 120;
+  const blockedCadet = createCareerShift('cadet', campus, life, home);
+  assert.ok(blockedCadet.error);
+
+  life.contracts.shifts = 2;
+  life.contracts.cleanShifts = 1;
+  life.contracts.depts = ['runner', 'ta'];
+  const claimed = claimEligibleContracts(life);
+  assert.equal(claimed.length, 3);
+  assert.equal(claimEligibleContracts(life).length, 0);
+
+  const svc = createCommunityServiceTask(campus);
+  assert.ok(svc && campus.inside(svc.x, svc.z));
+});
+
+test('deploys uniformed campus security guards with violation detection, pursuit, invigilation, and hearing verdicts', () => {
+  const scene = new THREE.Scene();
+  const security = new SecurityForce(scene, campus, 12345);
+  assert.ok(security.guards.length >= 6);
+  const firstGuard = security.guards[0];
+  assert.ok(campus.inside(firstGuard.x, firstGuard.z));
+
+  // Fast road driving does not trigger overspeeding; brawl & off-road driving near guard do.
+  const lhcGuard = security.guards.find(g => g.post === 'LHC') || firstGuard;
+  const roadSpot = campus.nearest(lhcGuard.x, lhcGuard.z, 'car', true);
+  const fastRoad = security.update(.05, { x: roadSpot.x, z: roadSpot.z, speed: 18.0, mode: 'car' }, { night: false }, 10_000);
+  assert.equal(fastRoad.violation, null, 'fast road driving does not trigger overspeeding');
+
+  const brawl = security.reportCombat({ x: lhcGuard.x + 1, z: lhcGuard.z + 1 }, null, 20_000);
+  assert.ok(brawl, 'combat near guard/LHC triggers brawl citation');
+  assert.ok(security.heat >= 2);
+
+  // Guard pursues and catches slow player after grace window.
+  const mockPlayer = { x: lhcGuard.x + 2, z: lhcGuard.z + 2, speed: 0, mode: 'walk' };
+  let caught = null;
+  for (let i = 0; i < 60 && !caught; i++) {
+    const stepEv = security.update(.1, mockPlayer, { night: false }, 35_000 + i * 100);
+    if (stepEv.caughtBy) caught = stepEv.caughtBy;
+  }
+  assert.ok(caught, 'pursuing guard catches player');
+  assert.ok(caught.actor?.node.visible, 'guard 3D uniform actor built and visible');
+
+  const life = defaultLifeState();
+  const inv = security.buildInvigilationCase(caught, life, { name: 'Shamiyana & Tapri Runner' });
+  assert.ok(inv.onSpotFine > 0 && inv.onSpotFine < inv.baseFine);
+
+  const hearing = security.buildHearingCase(inv, life, 'Lv.2 Sophomore');
+  const svcVerdict = security.resolveHearingChoice(hearing, 'service');
+  assert.equal(svcVerdict.outcome, 'service');
+  assert.ok(svcVerdict.fine < hearing.baseFine);
+  const bustedVerdict = security.resolveHearingChoice(hearing, 'defy');
+  assert.equal(bustedVerdict.outcome, 'busted');
 });

@@ -23,6 +23,7 @@
   <link rel="modulepreload" href="js/animals.js">
   <link rel="modulepreload" href="js/boundary.js">
   <link rel="modulepreload" href="js/campus.js">
+  <link rel="modulepreload" href="js/campus-life.js">
   <link rel="modulepreload" href="js/facades.js">
   <link rel="modulepreload" href="js/footprint.js">
   <link rel="modulepreload" href="js/geo.js">
@@ -38,6 +39,7 @@
   <link rel="modulepreload" href="js/relay.js">
   <link rel="modulepreload" href="js/roadside.js">
   <link rel="modulepreload" href="js/scene.js">
+  <link rel="modulepreload" href="js/security.js">
   <link rel="modulepreload" href="js/shamiyana-3d.js">
   <link rel="modulepreload" href="js/shamiyana-data.js">
   <link rel="modulepreload" href="js/street.js">
@@ -86,6 +88,8 @@
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4m-3.5 0h7"/></symbol>
     <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M9.5 5.5A3 3 0 0 1 15 7v4m-.5 2.5a3 3 0 0 1-5-2.2V9.5M5.5 10.5a6.5 6.5 0 0 0 10.4 5.2M18.4 12a6.5 6.5 0 0 1-.4 1.5M12 17v4m-3.5 0h7M4 4l16 16"/></symbol>
     <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4 13a8 8 0 0 1 16 0v5a2 2 0 0 1-2 2h-1.5v-6H20m-16 0h3.5v6H6a2 2 0 0 1-2-2v-5Z"/></symbol>
+    <symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m-13 5h18"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8.7 8 10 4.6-1.3 8-5 8-10V6l-8-3Z"/></symbol>
   </svg>
   <main id="game">
     <canvas id="world" aria-label="Playable three-dimensional IIT Jodhpur campus"></canvas>
@@ -102,6 +106,7 @@
       </div>
       <nav class="toolbar" aria-label="Game tools">
         <button id="open-map" class="tool map-tool" aria-label="Open campus map" title="Campus map (M)"><svg><use href="#i-map"/></svg><span>Map</span><kbd>M</kbd></button>
+        <button id="open-life" class="tool life-tool" aria-label="Campus Life and Jobs" title="Campus Life & Jobs (L)"><svg><use href="#i-briefcase"/></svg><span>Life</span><kbd>L</kbd></button>
         <button id="toggle-emote" class="tool" aria-label="Emotes" title="Emotes (Q)"><svg><use href="#i-smile"/></svg></button>
         <button id="toggle-voice" class="tool voice-tool" aria-label="Microphone mute or push-to-talk" title="Voice mic (Z)" aria-pressed="false" hidden><svg><use id="voice-mic-use" href="#i-mic-off"/></svg></button>
         <button id="voice-mode-btn" class="tool voice-mode-pill" aria-label="Voice chat mode and settings" title="Voice settings" aria-expanded="false" hidden><span id="voice-mode-label">Prox</span></button>
@@ -110,6 +115,7 @@
         <div class="more-wrap">
           <button id="more" class="tool" aria-label="More options" aria-haspopup="true" aria-expanded="false" title="More"><svg><use href="#i-more"/></svg></button>
           <div id="more-menu" class="more-menu glass" role="menu" hidden>
+            <button id="m-life" class="touch-only" role="menuitem"><svg><use href="#i-briefcase"/></svg><span>Jobs &amp; Campus Life</span></button>
             <button id="m-passport" class="touch-only" role="menuitem"><svg><use href="#i-book"/></svg><span>Passport</span></button>
             <button id="m-circuit" class="touch-only" role="menuitem"><svg><use href="#i-flag"/></svg><span>Time trials</span></button>
             <button id="camera" role="menuitem" aria-label="Change camera"><svg><use href="#i-camera"/></svg><span>Camera</span><kbd>C</kbd></button>
@@ -125,11 +131,12 @@
     </header>
 
     <section id="mission" class="mission glass" aria-label="Current objective">
-      <div id="rp-hud" class="rp-hud" aria-label="Student status">
+      <div id="rp-hud" class="rp-hud" role="button" tabindex="0" aria-label="Student status — open Campus Life and Jobs" title="Tap or click for Campus Life &amp; Jobs (L)">
         <span id="rp-rank" class="rp-rank">Lv.1 Fresher</span>
         <span id="rp-cash" class="rp-cash">₹500</span>
         <span id="rp-energy" class="rp-stat" title="Energy — eat/drink at Tapri or Shamiyana to refill">⚡100</span>
         <span id="rp-hp" class="rp-stat rp-hp" title="Health — visit PHC or drink Chai to heal">❤️100</span>
+        <span id="rp-heat" class="rp-heat" hidden>★1</span>
       </div>
       <div class="mission-top">
         <span class="mission-icon"><svg><use href="#i-pin"/></svg></span>
@@ -141,6 +148,7 @@
       <div class="mission-actions">
         <button id="passport" class="text-button"><svg><use href="#i-book"/></svg>Passport</button>
         <button id="circuit" class="text-button"><svg><use href="#i-flag"/></svg><span>Time trial</span></button>
+        <button id="open-life-card" class="text-button"><svg><use href="#i-briefcase"/></svg><span>Jobs &amp; Life</span></button>
       </div>
     </section>
     <div id="world-label" class="world-label" hidden><span></span><b></b></div>
@@ -198,6 +206,17 @@
       <p id="act-prompt"></p>
       <div id="act-choices" class="act-choices"></div>
       <button type="button" id="act-close" class="secondary act-close">Close</button>
+    </aside>
+    <aside id="security-card" class="security-card glass" hidden aria-live="assertive">
+      <div class="sec-head">
+        <span class="sec-badge"><svg><use href="#i-shield"/></svg><span id="sec-stage">SECURITY INVIGILATION</span></span>
+        <span id="sec-stars" class="sec-stars">★</span>
+      </div>
+      <h3 id="sec-title">IITJ Campus Security</h3>
+      <p id="sec-officer" class="sec-officer"></p>
+      <ul id="sec-charges" class="sec-charges"></ul>
+      <p id="sec-body" class="sec-body"></p>
+      <div id="sec-actions" class="sec-actions"></div>
     </aside>
     <div id="emote-bar" class="emote-bar glass" aria-label="Character emotes" hidden>
       <button type="button" data-emote="wave">Wave</button>
@@ -339,6 +358,16 @@
           </div>
         </div>
       </section>
+      <section id="life-panel" class="panel-body life-panel" hidden>
+        <div id="life-tabs" class="life-tabs" role="tablist" aria-label="Campus Life sections">
+          <button type="button" class="pill" data-lifetab="jobs" aria-pressed="true">Jobs &amp; Shifts</button>
+          <button type="button" class="pill" data-lifetab="stats" aria-pressed="false">Student Life</button>
+          <button type="button" class="pill" data-lifetab="record" aria-pressed="false">Security &amp; Record</button>
+          <button type="button" class="pill" data-lifetab="rules" aria-pressed="false">Rulebook</button>
+        </div>
+        <div id="life-shift-banner" class="life-banner" hidden></div>
+        <div id="life-body" class="life-body"></div>
+      </section>
       <section id="store-panel" class="panel-body store-panel" hidden>
         <div id="store-tabs" class="store-tabs" role="tablist" aria-label="Shamiyana outlets"></div>
         <div class="store-head">
@@ -358,8 +387,8 @@
         <p id="store-order-status" class="store-order-status" role="status"></p>
       </section>
       <section id="help-panel" class="panel-body" hidden>
-        <dl class="controls-list touch-help"><div><dt>Move</dt><dd>Drag anywhere on the left side</dd></div><div><dt>Look around</dt><dd>Drag on the right side</dd></div><div><dt>Zoom the camera</dt><dd>Pinch with two fingers</dd></div><div><dt>Run</dt><dd>Tap <b>Run</b>; it stops when you let go</dd></div><div><dt>Drive</dt><dd>Joystick steers · <b>Gas</b> / <b>Brake</b> (hold Brake to reverse)</dd></div><div><dt>Tighter turns in the car</dt><dd>Hold <b>Drift</b> while steering</dd></div><div><dt>Get in, order, interact</dt><dd>Tap the button that pops up</dd></div><div><dt>Voice chat</dt><dd>Tap <b>Mic</b> or <b>Prox / Room</b> in the top bar</dd></div><div><dt>Walk / find a ride</dt><dd>Vehicle button under the map</dd></div><div><dt>Campus map</dt><dd>Tap the minimap</dd></div><div><dt>Passport, time trials, time of day</dt><dd>The ··· menu</dd></div></dl>
-        <dl class="controls-list key-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Tighter turn in the car</dt><dd>Hold <kbd>Space</kbd> while steering</dd></div><div><dt>Look around (360°)</dt><dd>Click the scene, then move the mouse · drag on touch</dd></div><div><dt>Zoom / recentre camera / free cursor</dt><dd>Mouse wheel / <kbd>V</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Get in/out, enter building, order or study</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Order refreshments / delivery jobs</dt><dd><kbd>E</kbd> at counter or <kbd>B</kbd> nearby</dd></div><div><dt>Emotes / Room chat / Voice mic</dt><dd><kbd>Q</kbd> / <kbd>Y</kbd> / <kbd>Z</kbd></dd></div><div><dt>Interact with player (hug, kiss, carry, fight, race, gift)</dt><dd><kbd>F</kbd></dd></div><div><dt>Spar / fight on foot (Punch / Kick)</dt><dd><kbd>J</kbd> / <kbd>K</kbd></dd></div><div><dt>Map: pan / zoom / select / waypoint / ping</dt><dd>Drag or <kbd>WASD</kbd> / scroll or <kbd>+</kbd><kbd>−</kbd> / click / double-click or <kbd>Enter</kbd> / right-click or <kbd>P</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer / style</dt><dd><kbd>M</kbd> / <kbd>G</kbd> / <kbd>P</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
+        <dl class="controls-list touch-help"><div><dt>Move</dt><dd>Drag anywhere on the left side</dd></div><div><dt>Look around</dt><dd>Drag on the right side</dd></div><div><dt>Zoom the camera</dt><dd>Pinch with two fingers</dd></div><div><dt>Run</dt><dd>Tap <b>Run</b>; it stops when you let go</dd></div><div><dt>Drive</dt><dd>Joystick steers · <b>Gas</b> / <b>Brake</b> (hold Brake to reverse)</dd></div><div><dt>Tighter turns in the car</dt><dd>Hold <b>Drift</b> while steering</dd></div><div><dt>Jobs &amp; Campus Life</dt><dd>Tap your <b>status bar</b> or the <b>···</b> menu</dd></div><div><dt>Get in, order, job stops</dt><dd>Tap the button that pops up</dd></div><div><dt>Voice chat</dt><dd>Tap <b>Mic</b> or <b>Prox / Room</b> in the top bar</dd></div><div><dt>Walk / find a ride</dt><dd>Vehicle button under the map</dd></div><div><dt>Campus map</dt><dd>Tap the minimap</dd></div><div><dt>Passport, time trials, time of day</dt><dd>The ··· menu</dd></div></dl>
+        <dl class="controls-list key-list"><div><dt>Move and steer</dt><dd><kbd>WASD</kbd> or arrow keys</dd></div><div><dt>Brake / sprint on foot</dt><dd><kbd>Space</kbd> / <kbd>Shift</kbd></dd></div><div><dt>Tighter turn in the car</dt><dd>Hold <kbd>Space</kbd> while steering</dd></div><div><dt>Look around (360°)</dt><dd>Click the scene, then move the mouse · drag on touch</dd></div><div><dt>Zoom / recentre camera / free cursor</dt><dd>Mouse wheel / <kbd>V</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Get in/out, enter building, order or job step</dt><dd><kbd>Enter</kbd> or <kbd>E</kbd></dd></div><div><dt>Order refreshments / delivery</dt><dd><kbd>E</kbd> at counter or <kbd>B</kbd> nearby</dd></div><div><dt>Jobs, Campus Life &amp; Security Record</dt><dd><kbd>L</kbd></dd></div><div><dt>Emotes / Room chat / Voice mic</dt><dd><kbd>Q</kbd> / <kbd>Y</kbd> / <kbd>Z</kbd></dd></div><div><dt>Interact with player (hug, kiss, carry, fight, race, gift)</dt><dd><kbd>F</kbd></dd></div><div><dt>Spar / fight on foot (Punch / Kick)</dt><dd><kbd>J</kbd> / <kbd>K</kbd></dd></div><div><dt>Map: pan / zoom / select / waypoint / ping</dt><dd>Drag or <kbd>WASD</kbd> / scroll or <kbd>+</kbd><kbd>−</kbd> / click / double-click or <kbd>Enter</kbd> / right-click or <kbd>P</kbd></dd></div><div><dt>Walk / find a cycle, scooter, or car</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dd></div><div><dt>Change camera / time of day</dt><dd><kbd>C</kbd> / <kbd>T</kbd></dd></div><div><dt>Open the campus map / multiplayer / style</dt><dd><kbd>M</kbd> / <kbd>G</kbd> / <kbd>P</kbd></dd></div><div><dt>Recover to the road</dt><dd><kbd>R</kbd></dd></div></dl>
         <div class="look-settings">
           <label class="look-range"><span>Look sensitivity <output id="look-sensitivity-value">1.00×</output></span><input id="look-sensitivity" type="range" min="0.25" max="3" step="0.05" value="1"></label>
           <label class="look-range"><span>Steering sensitivity <output id="steer-sensitivity-value">1.00×</output></span><input id="steer-sensitivity" type="range" min="0.5" max="1.6" step="0.05" value="1"></label>

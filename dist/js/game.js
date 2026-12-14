@@ -1,10 +1,15 @@
 import { Wildlife } from './animals.js';
 import { Campus } from './campus.js';
+import {
+  CAREERS, DAILY_CONTRACTS, careerTier, claimEligibleContracts,
+  createCareerShift, createCommunityServiceTask, defaultLifeState, pushIncident, pushLifeEvent
+} from './campus-life.js';
 import { clamp, heading, project, turnTo, unproject } from './geo.js';
 import { CampusMap } from './minimap.js';
 import { unpackModels } from './modelpack.js';
 import { createBubbleSprite, cssColor, Multiplayer, peerColor, seatOffset } from './multiplayer.js';
 import { parsePing } from './protocol.js';
+import { RULES_CATALOG, SecurityForce } from './security.js';
 
 const $ = id => document.getElementById(id);
 // The touch layout (joystick, pedals, slim HUD) follows the pointer actually in use, so a
@@ -51,10 +56,11 @@ function readProgress() {
       cash: Number.isFinite(data.cash) ? Math.max(0, Math.round(data.cash)) : 500,
       xp: Number.isFinite(data.xp) ? Math.max(0, Math.round(data.xp)) : 0,
       autoOpenServer: !!data.autoJoinServer,
-      passive: !!data.passive
+      passive: !!data.passive,
+      life: defaultLifeState(data.life)
     };
   } catch {
-    return { stamps: new Set(), distance: 0, best: {}, cash: 500, xp: 0, autoOpenServer: false, passive: false };
+    return { stamps: new Set(), distance: 0, best: {}, cash: 500, xp: 0, autoOpenServer: false, passive: false, life: defaultLifeState() };
   }
 }
 
@@ -128,6 +134,24 @@ class DriveAudio {
       note.stop(when + .32);
     }
   }
+
+  whistle() {
+    if (!this.enabled) return;
+    const start = this.context.currentTime;
+    for (const [idx, freq] of [2150, 2480].entries()) {
+      const note = this.context.createOscillator(), level = this.context.createGain();
+      const when = start + idx * .11;
+      note.type = 'sine';
+      note.frequency.setValueAtTime(freq, when);
+      level.gain.setValueAtTime(.0001, when);
+      level.gain.exponentialRampToValueAtTime(.06, when + .015);
+      level.gain.exponentialRampToValueAtTime(.0001, when + .09);
+      note.connect(level);
+      level.connect(this.context.destination);
+      note.start(when);
+      note.stop(when + .10);
+    }
+  }
 }
 
 const buttons = new Map([
@@ -190,11 +214,13 @@ async function start() {
   const fleet = new StreetFleet(world.scene, campus, home);
   const player = new Player(world.scene, fleet.startOnFoot(home), identity.profile);
   const students = new Students(world.scene, campus, home);
+  const security = new SecurityForce(world.scene, campus);
   const wildlife = new Wildlife(world.scene, campus);
   // Local development only: a handle for inspecting the running game from the console.
-  if (['127.0.0.1', 'localhost'].includes(location.hostname)) globalThis.__campusDebug = { player, wildlife, world, campus, students, fleet };
+  if (['127.0.0.1', 'localhost'].includes(location.hostname)) globalThis.__campusDebug = { player, wildlife, world, campus, students, security, fleet, save };
   player.obstacleAt = (x, z, radius) => !campus.activeInterior &&
-    (fleet.collides(x, z, radius) || students.collides(x, z, radius) || world.roadside.collides(x, z, radius) || world.boundary.collides(x, z, radius));
+    (fleet.collides(x, z, radius) || students.collides(x, z, radius) || security.collides(x, z, radius) ||
+      world.roadside.collides(x, z, radius) || world.boundary.collides(x, z, radius));
   const map = new CampusMap(campus, $('mini'), $('full-map'));
   const audio = new DriveAudio();
   let voice = null;
@@ -346,7 +372,7 @@ async function start() {
   let mapSelection = null, lastMini = 0, lastFull = 0, lastTrack = 0, lastMembers = 0, mapPeerKey = '';
   let tag = null, selfie = null, pairMove = null;
   let hp = 100, energy = 100, lastHitAt = -Infinity, koUntil = -Infinity, meleeCooldownUntil = -Infinity;
-  let delivery = null, activeActivity = null;
+  let delivery = null, activeActivity = null, activeShift = null, activeSecurityCase = null, lifeTab = 'jobs';
   const pings = new Map();
   const T3 = globalThis.THREE;
   const TAG_SECONDS = 120;
@@ -381,7 +407,8 @@ async function start() {
     try {
       localStorage.setItem(storageKey, JSON.stringify({
         stamps: [...save.stamps], distance: save.distance + player.travel, best: save.best,
-        cash: save.cash, xp: save.xp, autoJoinServer: !!save.autoOpenServer, passive: save.passive
+        cash: save.cash, xp: save.xp, autoJoinServer: !!save.autoOpenServer, passive: save.passive,
+        life: save.life
       }));
     } catch { /* Play can continue when local storage is disabled. */ }
   }
@@ -401,7 +428,8 @@ async function start() {
     const rank = rankTitle(save.xp);
     const eInt = Math.round(energy);
     const hpStr = koUntil > performance.now() ? '💫KO' : '❤️' + Math.round(hp);
-    const key = rank + '|' + save.cash + '|' + eInt + '|' + hpStr;
+    const heat = security?.heat || 0;
+    const key = rank + '|' + save.cash + '|' + eInt + '|' + hpStr + '|' + heat;
     if (key === lastRpKey) return;
     lastRpKey = key;
     rankEl.textContent = rank;
@@ -412,6 +440,11 @@ async function start() {
     hpEl.textContent = hpStr;
     hpEl.classList.toggle('low', hp < 35);
     hpEl.style.setProperty('--pct', (koUntil > performance.now() ? 0 : Math.max(0, Math.min(100, Math.round(hp)))) + '%');
+    const heatEl = $('rp-heat');
+    if (heatEl) {
+      heatEl.hidden = heat <= 0;
+      if (heat > 0) heatEl.textContent = '★'.repeat(heat);
+    }
   }
 
   function spawnFloatFx(text, color = '#72e6c7') {
@@ -433,11 +466,41 @@ async function start() {
     if (label) spawnFloatFx(label, cashDelta >= 0 ? '#ffca56' : '#ff9ba8');
   }
 
+  function activeShiftStop() {
+    if (!activeShift) return null;
+    const stage = activeShift.stages[activeShift.index];
+    if (!stage) return null;
+    return { id: 'shift', name: stage.label, marker: stage.stop.marker, description: stage.label };
+  }
+
+  function activeServiceStop() {
+    const svc = save.life.record.communityService;
+    if (!svc) return null;
+    return { id: 'service', name: svc.title + ' · ' + svc.place, marker: { x: svc.x, z: svc.z }, description: 'Report for Community Service' };
+  }
+
+  function nearActiveJobStop() {
+    if (!activeShift) return false;
+    const stage = activeShift.stages[activeShift.index];
+    if (!stage) return false;
+    const limit = activeShift.requiresVehicle && player.mode !== 'walk' ? 14 : 9.5;
+    return Math.hypot(player.x - stage.stop.marker.x, player.z - stage.stop.marker.z) <= limit;
+  }
+
+  function nearCommunityServiceStop() {
+    const svc = save.life.record.communityService;
+    if (!svc) return false;
+    return Math.hypot(player.x - svc.x, player.z - svc.z) <= 10;
+  }
+
   function selectTarget() {
+    const shiftTarget = activeShiftStop();
+    const serviceTarget = activeServiceStop();
     const next = trial ? points.get(trial.course.checkpoints[trial.index])
       : delivery ? { id: 'delivery', name: 'Deliver · ' + delivery.dest.name, marker: delivery.dest.marker || delivery.dest, description: 'Deliver ' + delivery.item + ' for ₹' + delivery.pay }
-      : rideTarget ? { id: rideTarget.id, name: modes[rideTarget.mode].name + ' near ' + rideTarget.place, marker: rideTarget }
-      : waypoint || (passportGuidance ? campus.destinations.find(place => !save.stamps.has(place.id)) : null);
+      : shiftTarget || serviceTarget
+      || (rideTarget ? { id: rideTarget.id, name: modes[rideTarget.mode].name + ' near ' + rideTarget.place, marker: rideTarget } : null)
+      || waypoint || (passportGuidance ? campus.destinations.find(place => !save.stamps.has(place.id)) : null);
     target = next ? next.marker ? next : campus.placeDestination(next, player.mode) : null;
     world.setMarker(target?.marker);
     refreshRoute();
@@ -451,26 +514,35 @@ async function start() {
   }
 
   function refreshObjective() {
+    const svc = save.life.record.communityService;
     // Free roam needs no briefing: shrink the card so the view stays clear.
-    $('mission').classList.toggle('compact', !trial && !delivery && !rideTarget && !waypoint && !passportGuidance && !tag);
-    UI.kicker.textContent = trial ? trial.course.name.toUpperCase() : delivery ? 'CAMPUS DELIVERY · ₹' + delivery.pay
+    $('mission').classList.toggle('compact', !trial && !delivery && !activeShift && !svc && !rideTarget && !waypoint && !passportGuidance && !tag);
+    UI.kicker.textContent = trial ? trial.course.name.toUpperCase()
+      : delivery ? 'CAMPUS DELIVERY · ₹' + delivery.pay
+      : activeShift ? `${activeShift.name.toUpperCase()} · STEP ${activeShift.index + 1}/${activeShift.stages.length}`
+      : svc ? 'COMMUNITY SERVICE'
       : rideTarget ? 'PARKED VEHICLE' : waypoint ? 'WAYPOINT'
       : passportGuidance ? 'CAMPUS PASSPORT' : 'OPEN WORLD';
     UI.title.textContent = target?.name || (passportGuidance ? 'Passport complete' : 'Free roam');
     UI.detail.textContent = trial ? 'Checkpoint ' + (trial.index + 1) + ' of ' + trial.course.checkpoints.length
       : delivery ? 'Drop ' + delivery.item + ' at ' + delivery.dest.name + ' to earn ₹' + delivery.pay
+      : activeShift ? `${activeShift.tier.title} Shift · Est. ₹${activeShift.basePay + activeShift.bonusCash} (${activeShift.stages[activeShift.index]?.actionText || 'Complete'})`
+      : svc ? `Report to ${svc.place} to clear disciplinary record.`
       : rideTarget ? (isTouch() ? 'Walk up to the vehicle and tap Enter to get in.' : 'Walk up to the vehicle and press Enter to get in.')
       : waypoint ? 'Follow the marker or use the campus map.'
       : target?.description || 'Explore on foot or find a parked ride.';
     readObjectiveDistance();
     UI.progress.style.width = (trial ? trial.index / trial.course.checkpoints.length
+      : activeShift ? activeShift.index / activeShift.stages.length
       : save.stamps.size / campus.destinations.length) * 100 + '%';
     updateRpHud();
   }
 
   function readObjectiveDistance() {
     UI.distance.textContent = target ? displayDistance(Math.hypot(player.x - target.marker.x, player.z - target.marker.z)) : 'Explore';
-    UI.stamp.textContent = trial ? displayTime(trial.time) : save.stamps.size + ' / ' + campus.destinations.length + ' STAMPS';
+    UI.stamp.textContent = trial ? displayTime(trial.time)
+      : activeShift ? `STEP ${activeShift.index + 1}/${activeShift.stages.length}`
+      : save.stamps.size + ' / ' + campus.destinations.length + ' STAMPS';
   }
 
   function resetLook(snap = true) {
@@ -527,7 +599,16 @@ async function start() {
   }
 
   function triggerBuildingOrStoreAction() {
-    if (trial || koUntil > performance.now() || riding || player.mode !== 'walk') return false;
+    if (trial || koUntil > performance.now() || riding) return false;
+    if (nearActiveJobStop() && (player.mode === 'walk' || activeShift?.requiresVehicle)) {
+      completeShiftStage();
+      return true;
+    }
+    if (player.mode === 'walk' && nearCommunityServiceStop()) {
+      completeCommunityService();
+      return true;
+    }
+    if (player.mode !== 'walk') return false;
     if (campus.activeInterior) {
       if (campus.interiors.nearExitDoor(campus.activeInterior, player.x, player.z)) {
         exitBuildingPortal();
@@ -646,6 +727,23 @@ async function start() {
 
   function updateStorePrompt() {
     const button = $('store-action');
+    const nearJob = !trial && !riding && nearActiveJobStop() && (player.mode === 'walk' || activeShift?.requiresVehicle);
+    const nearSvc = !trial && !riding && player.mode === 'walk' && nearCommunityServiceStop();
+    if (nearJob || nearSvc) {
+      const text = nearJob
+        ? `${activeShift.stages[activeShift.index].actionText} (${activeShift.index + 1}/${activeShift.stages.length})`
+        : 'Complete Campus Service';
+      const label = 'job:' + text;
+      button.hidden = false;
+      button.onclick = () => triggerBuildingOrStoreAction();
+      if (label !== lastStoreLabel) {
+        lastStoreLabel = label;
+        button.setAttribute('aria-label', text);
+        button.innerHTML = vectorIcon('briefcase') + '<span></span><kbd>E</kbd>';
+        button.querySelector('span').textContent = text;
+      }
+      return;
+    }
     if (trial || riding || player.mode !== 'walk') {
       button.hidden = true;
       lastStoreLabel = '';
@@ -773,7 +871,7 @@ async function start() {
       card.append(top, note, foot);
       itemsHost.append(card);
     }
-    if (canServeHere && !delivery) {
+    if (canServeHere && !delivery && !activeShift) {
       const gigCard = document.createElement('article');
       gigCard.className = 'store-item';
       gigCard.innerHTML = '<div class="store-item-top"><b>Campus Delivery Gig</b><span class="store-badge">₹140</span></div><p>Grab a hot parcel here and ride across campus to deliver it!</p><div class="store-item-foot"><span class="store-price">+45 RP</span><button type="button" class="action store-order-btn">Accept Gig</button></div>';
@@ -786,22 +884,598 @@ async function start() {
         : 'Walk up to this store counter to order fresh.';
   }
 
-  function startDeliveryGig(store) {
-    if (trial) { say('Finish the time trial first.'); return; }
-    const candidates = campus.destinations.filter(d => Math.hypot(d.x - player.x, d.z - player.z) > 120);
-    const dest = candidates[Math.floor(Math.random() * candidates.length)] || campus.destinations[0];
-    const sampleItem = store.items?.[0]?.name || 'Hot Tiffin Parcel';
-    const dist = Math.hypot(dest.x - player.x, dest.z - player.z);
-    const pay = Math.round(90 + Math.min(110, dist * .12));
-    delivery = { storeName: store.name, item: sampleItem, dest, pay, startedAt: performance.now() };
+  function startCareerShift(careerId, preferredHq = null) {
+    if (trial) { say('End the time trial before starting a shift.'); return; }
+    if (energy < 8) { say('Too exhausted! Drink chai or eat at Tapri / Shamiyana first.'); return; }
+    const created = createCareerShift(careerId, campus, save.life, player, preferredHq);
+    if (!created) return;
+    if (created.error) {
+      say(created.error);
+      lifeTab = 'record';
+      if (panel.open && activePanel === 'life') renderLifePanel();
+      return;
+    }
+    activeShift = created;
     rideTarget = null;
     waypoint = null;
-    panel.close();
+    delivery = null;
+    if (panel.open) panel.close();
     selectTarget();
     audio.chime();
-    triggerEmote('snack', 9000);
-    say('Delivery accepted: ' + sampleItem + ' -> ' + dest.name + ' (₹' + pay + ')');
-    if (network.session) network.sendChat('Heading out to deliver ' + sampleItem + ' to ' + dest.name + '!').catch(() => {});
+    const step = activeShift.stages[activeShift.index];
+    pushLifeEvent(save.life, 'job', `Clocked in: ${activeShift.name}`);
+    persist();
+    say(`Shift started: ${activeShift.name} · ${step.label}`);
+  }
+
+  function abandonShift() {
+    if (!activeShift) return;
+    const ended = activeShift;
+    activeShift = null;
+    pushLifeEvent(save.life, 'job', `Left shift early: ${ended.name}`);
+    persist();
+    selectTarget();
+    if (panel.open && activePanel === 'life') renderLifePanel();
+    say('Clocked out from ' + ended.name + '.');
+  }
+
+  function advanceShiftStage() {
+    if (!activeShift) return;
+    activeShift.index += 1;
+    if (activeShift.index >= activeShift.stages.length) {
+      finishCareerShift();
+      return;
+    }
+    audio.chime();
+    selectTarget();
+    const next = activeShift.stages[activeShift.index];
+    say(`Step ${activeShift.index + 1}/${activeShift.stages.length}: ${next.label}`);
+  }
+
+  function completeShiftStage() {
+    if (!activeShift || activeActivity || activeSecurityCase) return;
+    const stage = activeShift.stages[activeShift.index];
+    if (!stage) return;
+    if (stage.scenario && !stage.done) {
+      openShiftScenario(stage);
+      return;
+    }
+    advanceShiftStage();
+  }
+
+  function openShiftScenario(stage) {
+    releaseLook();
+    resetInput();
+    activeActivity = 'shift';
+    const sc = stage.scenario;
+    $('act-kicker').textContent = sc.kicker;
+    $('act-title').textContent = sc.title;
+    $('act-prompt').textContent = sc.prompt;
+    const choices = $('act-choices');
+    choices.replaceChildren();
+    for (const opt of sc.choices) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = opt.label;
+      btn.onclick = () => {
+        stage.done = true;
+        closeActivity();
+        if (opt.bonusCash) activeShift.bonusCash += opt.bonusCash;
+        if (opt.bonusXp) activeShift.bonusXp += opt.bonusXp;
+        if (opt.karma) activeShift.bonusKarma += opt.karma;
+        if (opt.energy) energy = Math.max(4, energy + opt.energy);
+        spawnFloatFx(opt.note, '#72e6c7');
+        advanceShiftStage();
+      };
+      choices.append(btn);
+    }
+    $('activity-card').hidden = false;
+  }
+
+  function finishCareerShift() {
+    const done = activeShift;
+    activeShift = null;
+    const life = save.life;
+    const clean = done.violationsDuringShift === 0;
+    const cleanBonus = clean ? 35 : 0;
+    const totalPay = done.basePay + done.bonusCash + cleanBonus;
+    const totalXp = done.baseXp + done.bonusXp;
+    energy = Math.max(4, energy - done.energyCost);
+    if (done.jobId === 'medic') hp = Math.min(100, hp + 15);
+
+    const rec = life.careers[done.jobId];
+    const oldTier = careerTier(rec.xp).level;
+    rec.xp += totalXp;
+    rec.shifts += 1;
+    rec.earned += totalPay;
+    const newTier = careerTier(rec.xp);
+    life.totalEarned += totalPay;
+    life.totalShifts += 1;
+    if (done.skill && done.skill !== 'karma') {
+      life.skills[done.skill] = Math.min(100, (life.skills[done.skill] || 10) + 6);
+    }
+    life.karma = Math.max(-100, Math.min(100, life.karma + (clean ? 3 : 0) + done.bonusKarma));
+    life.contracts.shifts += 1;
+    if (clean) life.contracts.cleanShifts += 1;
+    if (!life.contracts.depts.includes(done.jobId)) life.contracts.depts.push(done.jobId);
+
+    const bonuses = claimEligibleContracts(life);
+    let contractCash = 0, contractXp = 0;
+    for (const c of bonuses) {
+      contractCash += c.rewardCash;
+      contractXp += c.rewardXp;
+      pushLifeEvent(life, 'contract', `Daily Contract "${c.title}" +₹${c.rewardCash}`);
+    }
+    pushLifeEvent(life, 'job', `${done.name} shift (+₹${totalPay}${clean ? ', Clean Bonus' : ''})`);
+    if (newTier.level > oldTier) {
+      pushLifeEvent(life, 'promo', `Promoted to ${newTier.title} in ${done.name}!`);
+    }
+
+    awardRp(totalPay + contractCash, totalXp + contractXp, `+₹${totalPay + contractCash} Shift Paid!`);
+    audio.chime();
+    if (player.mode === 'walk' && !riding) triggerEmote('cheer', 2200);
+    selectTarget();
+    say(`Shift complete! +₹${totalPay}${clean ? ' (incl. ₹35 clean bonus)' : ''}${newTier.level > oldTier ? ' · Promoted to ' + newTier.title + '!' : ''}`);
+    if (network.session) network.sendChat(`Completed a ${done.name} shift on campus (+₹${totalPay})!`).catch(() => {});
+  }
+
+  function completeCommunityService() {
+    const svc = save.life.record.communityService;
+    if (!svc) return;
+    save.life.record.communityService = null;
+    save.life.record.probationUntil = 0;
+    save.life.karma = Math.min(100, save.life.karma + 10);
+    energy = Math.max(5, energy - 12);
+    pushLifeEvent(save.life, 'service', `Completed Community Service at ${svc.place} (+10 Karma)`);
+    awardRp(20, 35, '✓ Duty Complete +10 Karma');
+    audio.chime();
+    selectTarget();
+    say(`Community Service complete at ${svc.place}! Probation cleared.`);
+  }
+
+  function payOutstandingFines() {
+    const due = save.life.record.unpaidFines;
+    if (due <= 0) { say('No outstanding fines.'); return; }
+    if (save.cash <= 0) { say('Earn ₹ on campus shifts before paying fines.'); return; }
+    const paid = Math.min(save.cash, due);
+    save.life.record.unpaidFines -= paid;
+    awardRp(-paid, 5, `-₹${paid} Challan Paid`);
+    pushLifeEvent(save.life, 'fine', `Paid ₹${paid} campus security fine`);
+    pushIncident(save.life, 'paid', `Settled ₹${paid} pending fine`, 0);
+    persist();
+    renderLifePanel();
+    say(save.life.record.unpaidFines === 0 ? `All fines settled (₹${paid})!` : `Paid ₹${paid} · Remaining fine ₹${save.life.record.unpaidFines}.`);
+  }
+
+  function applyFineOrDebt(amount, reason) {
+    const paidNow = Math.min(save.cash, amount);
+    const debt = amount - paidNow;
+    if (paidNow > 0) save.cash -= paidNow;
+    if (debt > 0) save.life.record.unpaidFines += debt;
+    save.life.record.offenses += 1;
+    pushIncident(save.life, 'fine', reason, amount);
+    pushLifeEvent(save.life, 'fine', `${reason} (₹${amount}${debt ? `, ₹${debt} on tab` : ''})`);
+    updateRpHud();
+    persist();
+    return { paidNow, debt };
+  }
+
+  function closeSecurityCard() {
+    activeSecurityCase = null;
+    $('security-card').hidden = true;
+    $('security-card').classList.remove('busted');
+    resetInput();
+  }
+
+  function applyBustedVerdict(title, fineAmt, reason) {
+    const life = save.life;
+    if (fleet.current) {
+      fleet.exit(player);
+      afterVehicleChange();
+    }
+    if (riding) stopRiding(false);
+    if (carrying) dropCarried(false);
+    if (activeShift) {
+      pushLifeEvent(life, 'job', `Shift aborted (Detained): ${activeShift.name}`);
+      activeShift = null;
+    }
+    const { paidNow, debt } = applyFineOrDebt(fineAmt, reason);
+    life.record.bustedCount += 1;
+    life.karma = Math.max(-100, life.karma - 12);
+    security.clearHeat(true);
+    security.bustedCooldownUntil = performance.now() + 14_000;
+    const dropPoint = fleet.spawnClear(security.checkpost, 'walk', 0);
+    player.moveTo(dropPoint);
+    view.walkYaw = player.yaw;
+    forceCamera = true;
+    selectTarget();
+    audio.bump(8);
+
+    activeSecurityCase = { stage: 'busted' };
+    const card = $('security-card');
+    card.classList.add('busted');
+    $('sec-stage').textContent = 'BUSTED · SECURITY CUSTODY';
+    $('sec-stars').textContent = 'BUSTED';
+    $('sec-title').textContent = title;
+    $('sec-officer').textContent = 'Processed at Security Checkpost · Main Gate';
+    const listEl = $('sec-charges');
+    listEl.replaceChildren();
+    for (const [lbl, val] of [
+      ['Penalty / Bail Charged', '₹' + fineAmt],
+      ['Paid from Wallet', '₹' + paidNow],
+      ...(debt > 0 ? [['Added to Campus Fines Tab', '₹' + debt]] : []),
+      ['Vehicle Status', 'Impounded / Returned to Campus Stand']
+    ]) {
+      const li = document.createElement('li');
+      li.innerHTML = '<span></span><b></b>';
+      li.querySelector('span').textContent = lbl;
+      li.querySelector('b').textContent = val;
+      listEl.append(li);
+    }
+    $('sec-body').textContent = 'Campus Security escorted you to Security Checkpost. Stay on campus roads and respect restricted zones and peaceful conduct.';
+    const actions = $('sec-actions');
+    actions.replaceChildren();
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'primary';
+    okBtn.innerHTML = '<span>Acknowledge &amp; Step Out</span><small>14s security grace cooldown active</small>';
+    okBtn.onclick = () => {
+      closeSecurityCard();
+      say('Released from Security Checkpost. Drive safe!');
+    };
+    actions.append(okBtn);
+    card.hidden = false;
+    updateRpHud();
+    persist();
+  }
+
+  function renderSecurityCard(data) {
+    releaseLook();
+    resetInput();
+    activeSecurityCase = data;
+    const card = $('security-card');
+    card.classList.remove('busted');
+    const stars = '★'.repeat(Math.max(1, security.heat));
+    $('sec-stars').textContent = stars;
+
+    const listEl = $('sec-charges');
+    listEl.replaceChildren();
+    for (const ch of data.charges) {
+      const li = document.createElement('li');
+      li.innerHTML = '<span></span><b></b>';
+      li.querySelector('span').textContent = ch.label + (ch.count > 1 ? ` (×${ch.count})` : '');
+      li.querySelector('b').textContent = '₹' + ch.fine;
+      listEl.append(li);
+    }
+
+    const actions = $('sec-actions');
+    actions.replaceChildren();
+    const addBtn = (title, sub, cls, onClick) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      if (cls) btn.className = cls;
+      btn.innerHTML = '<span></span><small></small>';
+      btn.querySelector('span').textContent = title;
+      btn.querySelector('small').textContent = sub;
+      btn.onclick = onClick;
+      actions.append(btn);
+    };
+
+    if (data.stage === 'invigilation') {
+      $('sec-stage').textContent = 'ON-SPOT INVIGILATION';
+      $('sec-title').textContent = 'Halt! IITJ Security Inspection';
+      $('sec-officer').textContent = `${data.officer} (${data.badge}) · Post: ${data.post}`;
+      $('sec-body').textContent = data.hasJobPass
+        ? `ID check shows active ${data.jobName} duty pass. Cooperate with Security or contest at a Disciplinary Hearing.`
+        : 'Security Officer stopped you for campus rule verification. Choose how to respond:';
+
+      addBtn(
+        `Cooperate & Pay On-Spot Challan (₹${data.onSpotFine})`,
+        save.cash >= data.onSpotFine ? '20% compliance discount · Clears wanted heat' : 'Adds remainder to Campus Fines tab · Clears heat',
+        'primary',
+        () => {
+          applyFineOrDebt(data.onSpotFine, `On-spot Challan by ${data.officer}`);
+          security.clearHeat(true);
+          security.bustedCooldownUntil = performance.now() + 12_000;
+          closeSecurityCard();
+          audio.chime();
+          say(`Settled on-spot challan (₹${data.onSpotFine}). Follow campus rules!`);
+        }
+      );
+
+      addBtn(
+        'Present ID & Contest -> Disciplinary Hearing',
+        'Appear before DoSA / Chief Security panel (possible dismissal, reduction, or community service)',
+        '',
+        () => {
+          const hearing = security.buildHearingCase(data, save.life, rankTitle(save.xp));
+          renderSecurityCard(hearing);
+        }
+      );
+
+      if (data.canBolt) {
+        addBtn(
+          'Bolt & Run Away!',
+          'Warning: +1 Wanted Star & Evading Inspection charge if caught!',
+          'danger',
+          () => {
+            closeSecurityCard();
+            security.addViolation('evade', 'Fled during on-spot security inspection', performance.now());
+            security.alertGraceUntil = performance.now() + 3600;
+            if (activeShift) activeShift.violationsDuringShift += 1;
+            audio.whistle();
+            updateRpHud();
+            say('You bolted from Security! Break line of sight (>48 m) to lose them!');
+          }
+        );
+      }
+    } else if (data.stage === 'hearing') {
+      $('sec-stage').textContent = 'DISCIPLINARY HEARING · DISCO';
+      $('sec-title').textContent = 'IITJ Security & DoSA Hearing';
+      $('sec-officer').textContent = `Panel: Chief Security Officer & DoSA Rep · Record: ${data.priorOffenses} prior · Karma ${data.karma}`;
+      $('sec-body').textContent = data.severe
+        ? 'Severe offense or maximum Wanted Heat logged on campus CCTV. Committee review in session:'
+        : `Hearing in session for ${data.playerRankTitle}. Current defense credibility: ${data.defenseOddsPct}%.`;
+
+      addBtn(
+        `Formal Defense & Duty Appeal (${data.severe ? 'Low odds' : data.defenseOddsPct + '% clean dismissal chance'})`,
+        'Argue mitigating context / campus duty pass',
+        'primary',
+        () => resolveAndShowHearingVerdict(data, 'defend')
+      );
+
+      addBtn(
+        `Plead Guilty & Accept Community Service (₹${Math.round(data.baseFine * 0.25)})`,
+        '75% fine reduction + complete a short campus service task to restore +10 Karma',
+        '',
+        () => resolveAndShowHearingVerdict(data, 'service')
+      );
+
+      addBtn(
+        'Refuse Committee Authority & Walk Out',
+        'High risk of immediate BUSTED detention & full bail penalty',
+        'danger',
+        () => resolveAndShowHearingVerdict(data, 'defy')
+      );
+    }
+    card.hidden = false;
+  }
+
+  function resolveAndShowHearingVerdict(hearing, choiceId) {
+    const verdict = security.resolveHearingChoice(hearing, choiceId);
+    const life = save.life;
+    life.karma = Math.max(-100, Math.min(100, life.karma + verdict.karmaDelta));
+
+    if (verdict.outcome === 'busted') {
+      applyBustedVerdict('BUSTED · Disciplinary Detention', verdict.fine, 'Contempt at Security Hearing');
+      return;
+    }
+
+    if (verdict.outcome === 'service') {
+      applyFineOrDebt(verdict.fine, 'Hearing Fee + Community Service');
+      life.record.communityService = createCommunityServiceTask(campus);
+      life.record.probationUntil = Date.now() + 10 * 60_000;
+      selectTarget();
+    } else if (verdict.outcome === 'dismissed') {
+      life.record.warnings += 1;
+      pushIncident(life, 'dismissed', 'Hearing verdict: Charges dismissed with caution', 0);
+      pushLifeEvent(life, 'hearing', 'Charges dismissed at Security Hearing');
+    } else {
+      applyFineOrDebt(verdict.fine, `Hearing Verdict (${verdict.outcome})`);
+    }
+
+    security.clearHeat(true);
+    security.bustedCooldownUntil = performance.now() + 14_000;
+    persist();
+    updateRpHud();
+
+    activeSecurityCase = { stage: 'verdict' };
+    const card = $('security-card');
+    $('sec-stage').textContent = 'HEARING VERDICT';
+    $('sec-stars').textContent = verdict.outcome.toUpperCase();
+    $('sec-title').textContent = verdict.outcome === 'dismissed' ? 'Charges Dismissed'
+      : verdict.outcome === 'service' ? 'Community Service Assigned'
+      : verdict.outcome === 'reduced' ? 'Fine Reduced' : 'Full Penalty Ordered';
+    $('sec-officer').textContent = 'IITJ Student Disciplinary Committee';
+    $('sec-charges').replaceChildren();
+    $('sec-body').textContent = verdict.summary + (verdict.outcome === 'service' ? ` Report to ${life.record.communityService.place}.` : '');
+    const actions = $('sec-actions');
+    actions.replaceChildren();
+    const doneBtn = document.createElement('button');
+    doneBtn.type = 'button';
+    doneBtn.className = 'primary';
+    doneBtn.innerHTML = '<span>Return to Campus</span><small>14s security grace active</small>';
+    doneBtn.onclick = () => {
+      closeSecurityCard();
+      say(verdict.outcome === 'service' ? `Waypoint set for Community Service at ${life.record.communityService.place}.` : 'Hearing concluded.');
+    };
+    actions.append(doneBtn);
+    card.hidden = false;
+  }
+
+  function renderLifePanel() {
+    const life = save.life;
+    for (const tabBtn of document.querySelectorAll('[data-lifetab]')) {
+      tabBtn.setAttribute('aria-pressed', String(tabBtn.dataset.lifetab === lifeTab));
+    }
+    const banner = $('life-shift-banner');
+    if (activeShift) {
+      const step = activeShift.stages[activeShift.index];
+      banner.hidden = false;
+      banner.innerHTML = '<div class="life-banner-info"><b></b><small></small></div><div class="life-banner-actions"><button type="button" class="action" id="life-route-btn">Show on Map</button><button type="button" class="secondary" id="life-quit-btn">Clock Out</button></div>';
+      banner.querySelector('b').textContent = `On Shift: ${activeShift.name} (Step ${activeShift.index + 1}/${activeShift.stages.length})`;
+      banner.querySelector('small').textContent = `${step?.label || ''} · Est. Payout ₹${activeShift.basePay + activeShift.bonusCash}`;
+      $('life-route-btn').onclick = () => { panel.close(); openPanel('map'); };
+      $('life-quit-btn').onclick = () => abandonShift();
+    } else if (life.record.communityService) {
+      const svc = life.record.communityService;
+      banner.hidden = false;
+      banner.innerHTML = '<div class="life-banner-info"><b></b><small></small></div><div class="life-banner-actions"><button type="button" class="action" id="life-svc-btn">Set Waypoint</button></div>';
+      banner.querySelector('b').textContent = `Community Service Active: ${svc.title}`;
+      banner.querySelector('small').textContent = `Report to ${svc.place} and press E / tap button to complete.`;
+      $('life-svc-btn').onclick = () => { selectTarget(); panel.close(); };
+    } else {
+      banner.hidden = true;
+    }
+
+    const host = $('life-body');
+    host.replaceChildren();
+
+    if (lifeTab === 'jobs') {
+      const contractsWrap = document.createElement('div');
+      contractsWrap.className = 'contract-list';
+      for (const c of DAILY_CONTRACTS) {
+        const prog = c.kind === 'depts' ? life.contracts.depts.length : life.contracts[c.kind] || 0;
+        const done = life.contracts.claimed.includes(c.id);
+        const row = document.createElement('div');
+        row.className = 'contract-row';
+        row.innerHTML = '<div><b></b><small></small></div><span class="contract-badge"></span>';
+        row.querySelector('b').textContent = `${c.title} (${Math.min(prog, c.target)}/${c.target})`;
+        row.querySelector('small').textContent = c.desc;
+        row.querySelector('.contract-badge').textContent = done ? 'CLAIMED ✓' : `+₹${c.rewardCash}`;
+        contractsWrap.append(row);
+      }
+      host.append(contractsWrap);
+
+      const grid = document.createElement('div');
+      grid.className = 'career-grid';
+      for (const job of CAREERS) {
+        const rec = life.careers[job.id];
+        const tier = careerTier(rec.xp);
+        const pay = Math.round(job.basePay * tier.payMult);
+        const card = document.createElement('article');
+        card.className = 'career-card';
+        card.innerHTML = `
+          <div class="career-head"><div><b></b><small></small></div><span class="career-pay"></span></div>
+          <p></p>
+          <ol class="career-steps"></ol>
+          <div class="career-foot"><small></small><button type="button" class="action"></button></div>`;
+        card.querySelector('.career-head b').textContent = job.name;
+        card.querySelector('.career-head small').textContent = `${job.dept} · ${tier.title} (Shifts: ${rec.shifts})`;
+        card.querySelector('.career-pay').textContent = `₹${pay}+`;
+        card.querySelector('p').textContent = job.summary;
+        const ol = card.querySelector('.career-steps');
+        for (const s of job.steps) {
+          const li = document.createElement('li');
+          li.textContent = s;
+          ol.append(li);
+        }
+        const blockedCadet = job.requiresCleanRecord && (life.karma < 0 || life.record.unpaidFines > 0);
+        card.querySelector('.career-foot small').textContent = `⚡-${job.energyCost} · ${job.modeHint}`;
+        const btn = card.querySelector('.career-foot button');
+        const isCurrent = activeShift?.jobId === job.id;
+        btn.textContent = isCurrent ? 'On Shift' : blockedCadet ? 'Clean Record Req.' : 'Start Shift';
+        btn.disabled = isCurrent || !!activeShift || blockedCadet || !!trial;
+        btn.onclick = () => startCareerShift(job.id);
+        grid.append(card);
+      }
+      host.append(grid);
+    } else if (lifeTab === 'stats') {
+      const grid = document.createElement('div');
+      grid.className = 'life-grid';
+      for (const [k, v] of [
+        ['Rank', rankTitle(save.xp)],
+        ['Wallet', '₹' + save.cash],
+        ['Lifetime Earned', '₹' + life.totalEarned],
+        ['Shifts Completed', String(life.totalShifts)],
+        ['Campus Karma', `${life.karma >= 0 ? '+' : ''}${life.karma}`],
+        ['Stamps Collected', `${save.stamps.size} / ${campus.destinations.length}`]
+      ]) {
+        const box = document.createElement('div');
+        box.className = 'life-stat';
+        box.innerHTML = '<small></small><strong></strong>';
+        box.querySelector('small').textContent = k;
+        box.querySelector('strong').textContent = v;
+        grid.append(box);
+      }
+      host.append(grid);
+
+      const skills = document.createElement('div');
+      skills.className = 'skill-list';
+      for (const [label, val] of [
+        ['Academic Mastery', life.skills.academics],
+        ['Logistics & Transit', life.skills.logistics],
+        ['Campus Engineering', life.skills.engineering],
+        ['Wellness & Athletics', life.skills.wellness]
+      ]) {
+        const row = document.createElement('div');
+        row.className = 'skill-row';
+        row.innerHTML = '<div class="skill-top"><span></span><span></span></div><div class="progress-line"><div></div></div>';
+        row.querySelector('.skill-top span:first-child').textContent = label;
+        row.querySelector('.skill-top span:last-child').textContent = `${val}/100`;
+        row.querySelector('.progress-line > div').style.width = val + '%';
+        skills.append(row);
+      }
+      host.append(skills);
+
+      const feed = document.createElement('div');
+      feed.className = 'life-feed';
+      for (const item of life.feed.length ? life.feed : [{ text: 'No campus shifts or events logged yet. Clock into a job!', time: 'Now' }]) {
+        const row = document.createElement('div');
+        row.className = 'feed-row';
+        row.innerHTML = '<span></span><small></small>';
+        row.querySelector('span').textContent = item.text;
+        row.querySelector('small').textContent = item.time;
+        feed.append(row);
+      }
+      host.append(feed);
+    } else if (lifeTab === 'record') {
+      const grid = document.createElement('div');
+      grid.className = 'life-grid';
+      const statusText = security.heat > 0 ? `WANTED ${'★'.repeat(security.heat)}`
+        : life.record.communityService ? 'COMMUNITY SERVICE'
+        : life.record.unpaidFines > 0 ? 'FINES DUE' : 'CLEAN RECORD';
+      for (const [k, v] of [
+        ['Security Status', statusText],
+        ['Unpaid Fines', '₹' + life.record.unpaidFines],
+        ['Citations / Offenses', String(life.record.offenses)],
+        ['Warnings / Dismissed', String(life.record.warnings)],
+        ['Times Busted', String(life.record.bustedCount)],
+        ['Campus Karma', `${life.karma >= 0 ? '+' : ''}${life.karma}`]
+      ]) {
+        const box = document.createElement('div');
+        box.className = 'life-stat';
+        box.innerHTML = '<small></small><strong></strong>';
+        box.querySelector('small').textContent = k;
+        box.querySelector('strong').textContent = v;
+        grid.append(box);
+      }
+      host.append(grid);
+
+      if (life.record.unpaidFines > 0) {
+        const payRow = document.createElement('div');
+        payRow.className = 'contract-row';
+        payRow.innerHTML = '<div><b>Settle Outstanding Campus Challans</b><small>Clear unpaid fines to unlock Campus Security Cadet duty</small></div><button type="button" class="action">Pay Fines</button>';
+        payRow.querySelector('button').onclick = payOutstandingFines;
+        host.append(payRow);
+      }
+
+      const incList = document.createElement('div');
+      incList.className = 'life-feed';
+      for (const inc of life.record.incidents.length ? life.record.incidents : [{ text: 'Clean student security dossier — 0 infractions on record.', fine: 0, time: 'Clean' }]) {
+        const row = document.createElement('div');
+        row.className = 'feed-row';
+        row.innerHTML = '<span></span><small></small>';
+        row.querySelector('span').textContent = inc.text + (inc.fine ? ` (₹${inc.fine})` : '');
+        row.querySelector('small').textContent = inc.time;
+        incList.append(row);
+      }
+      host.append(incList);
+    } else if (lifeTab === 'rules') {
+      const listEl = document.createElement('div');
+      listEl.className = 'life-feed';
+      for (const r of RULES_CATALOG) {
+        const row = document.createElement('div');
+        row.className = 'feed-row';
+        row.innerHTML = '<span></span><small></small>';
+        row.querySelector('span').textContent = r.label;
+        row.querySelector('small').textContent = `₹${r.fine} · ${'★'.repeat(r.heat)}`;
+        listEl.append(row);
+      }
+      const note = document.createElement('p');
+      note.textContent = 'Uniformed IITJ Security Guards patrol gates, Shamiyana, LHC, Library, Hostels, and Sports grounds (shown as blue/red dots on your map). If caught, you go through On-Spot Invigilation -> optional DoSA Disciplinary Hearing -> Fine / Community Service or Busted Custody at Security Checkpost.';
+      host.append(listEl, note);
+    }
   }
 
   const QUIZ_BANK = [
@@ -1109,10 +1783,11 @@ async function start() {
     if (panel.open && kind === activePanel) { panel.close(); return; }
     releaseLook();
     resetInput();
-    const names = { map: 'Campus map', passport: 'Campus passport', circuit: 'Time trials', online: 'Multiplayer rooms', store: 'Shamiyana Institute Café', help: 'Game controls' };
+    const names = { map: 'Campus map', life: 'Campus life & careers', passport: 'Campus passport', circuit: 'Time trials', online: 'Multiplayer rooms', store: 'Shamiyana Institute Café', help: 'Game controls' };
     for (const id of Object.keys(names)) $(id + '-panel').hidden = id !== kind;
     activePanel = kind;
     $('panel-title').textContent = names[kind];
+    if (kind === 'life') renderLifePanel();
     if (kind === 'passport') fillPassport();
     if (kind === 'circuit') fillCourses();
     if (kind === 'store') renderStorePanel();
@@ -1120,7 +1795,7 @@ async function start() {
       updateRoom();
       checkRoomHost();
     }
-    panel.classList.toggle('wide', kind === 'map');
+    panel.classList.toggle('wide', kind === 'map' || kind === 'life');
     if (kind === 'map') {
       mapSelection = waypoint ? selectionForPlace(waypoint) : null;
       $('destination').value = mapSelection?.place ? String(mapSelection.place.id) : '';
@@ -1662,6 +2337,16 @@ async function start() {
     updatePeerPrompt();
   }
 
+  function reportSecurityCombat() {
+    const secHit = security.reportCombat(player, activeShift?.jobId, performance.now());
+    if (!secHit) return;
+    if (activeShift) activeShift.violationsDuringShift += 1;
+    audio.whistle();
+    spawnFloatFx('🚨 ' + secHit.rule.label, '#ffbe4a');
+    say('Campus Security spotted a brawl! (' + '★'.repeat(secHit.heat) + ')');
+    updateRpHud();
+  }
+
   function sendPeerAction(peer, kind) {
     if (!peer) return;
     const pose = livePeer(peer.id)?.pose || peer.pose;
@@ -1673,6 +2358,7 @@ async function start() {
       triggerEmote('slap', 600);
       audio.bump(6.0);
       spawnFloatFx('👋 SLAP!', '#ff8577');
+      reportSecurityCombat();
       network.sendInteraction(peer.id, 'slap').catch(() => {});
       say('👋 Slapped ' + peer.name + '!');
       return;
@@ -1948,7 +2634,7 @@ async function start() {
   }
 
   function triggerMelee(kind = 'punch') {
-    if (creatorOpen || panel.open || activeActivity) return;
+    if (creatorOpen || panel.open || activeActivity || activeSecurityCase) return;
     if (player.mode !== 'walk' || riding || carrying) {
       say('Step onto your feet before sparring.');
       return;
@@ -1961,6 +2647,7 @@ async function start() {
     energy = Math.max(0, energy - 6);
     triggerEmote(kind, kind === 'kick' ? 620 : 540);
     audio.bump(3.5);
+    reportSecurityCombat();
     const near = network.nearestPeer(player, 2.65);
     if (!near || near.pose?.mode !== 'walk') return;
     if (near.pose?.emote === 'ko') {
@@ -1994,7 +2681,7 @@ async function start() {
   function mapState() {
     return {
       player, heading: cameraHeading(), speed: player.speed, target, route, stamps: save.stamps,
-      selected: mapSelection, peers: peerBlips(), rides: fleet.mapPins(), pings: [...pings.values()],
+      selected: mapSelection, peers: peerBlips(), rides: fleet.mapPins(), guards: security.mapPins(), pings: [...pings.values()],
       time: performance.now(), selfIt: !!tag && tag.it === network.session?.id
     };
   }
@@ -2416,7 +3103,7 @@ async function start() {
       if (player.mode === 'walk') motion = clamp(motion - stick.y, -1, 1);
       else if (Math.abs(stick.y) > .55) motion = clamp(motion - Math.sign(stick.y), -1, 1);
     }
-    if (koUntil > performance.now() || activeActivity) {
+    if (koUntil > performance.now() || activeActivity || activeSecurityCase) {
       return { forward: false, back: false, left: false, right: false, brake: false, boost: false, motion: 0, steer: 0 };
     }
     state.motion = motion;
@@ -2672,6 +3359,32 @@ async function start() {
       renderVoiceSpeakers();
       fleet.update(player);
       students.update(dt, player, world.night);
+      const secEvents = security.update(dt, player, {
+        paused, inActivity: !!activeActivity || !!activeSecurityCase || panel.open,
+        inTrial: !!trial, inInterior: !!campus.activeInterior, activeJobId: activeShift?.jobId, night: world.night
+      }, time);
+      if (secEvents.violation) {
+        if (activeShift) activeShift.violationsDuringShift += 1;
+        audio.whistle();
+        spawnFloatFx('🚨 ' + secEvents.violation.rule.label, '#ffbe4a');
+        say(`Campus Security Alert (${'★'.repeat(secEvents.violation.heat)}): ${secEvents.violation.rule.label}`);
+        updateRpHud();
+      }
+      if (secEvents.evaded) {
+        say('Clear of Campus Security! Heat cooled down.');
+        updateRpHud();
+      }
+      if (secEvents.caughtBy && !activeSecurityCase && !activeActivity && !panel.open) {
+        player.speed = 0;
+        resetInput();
+        audio.whistle();
+        const inv = security.buildInvigilationCase(secEvents.caughtBy, save.life, activeShift);
+        if (security.heat >= 3) {
+          renderSecurityCard(security.buildHearingCase(inv, save.life, rankTitle(save.xp)));
+        } else {
+          renderSecurityCard(inv);
+        }
+      }
       wildlife.update(dt, player, time / 1000);
       world.draw(player, view, time / 1000, dt, forceCamera);
       if (!forceCamera) world.adapt(elapsed * 1000);
@@ -2774,6 +3487,14 @@ async function start() {
   $('photo-close').onclick = () => { $('photo-card').hidden = true; };
 
   for (const id of ['open-map', 'mini-open']) $(id).onclick = () => openPanel('map');
+  for (const id of ['open-life', 'open-life-card', 'm-life']) {
+    if ($(id)) $(id).onclick = () => openPanel('life');
+  }
+  $('rp-hud').onclick = () => openPanel('life');
+  $('rp-hud').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPanel('life'); } };
+  for (const tabBtn of document.querySelectorAll('[data-lifetab]')) {
+    tabBtn.onclick = () => { lifeTab = tabBtn.dataset.lifetab; renderLifePanel(); };
+  }
   $('help').onclick = () => openPanel('help');
   $('online').onclick = () => openPanel('online');
   $('guide-passport').onclick = () => {
@@ -3428,7 +4149,7 @@ async function start() {
         return;
       }
     }
-    if (panel.open || creatorOpen) return;
+    if (panel.open || creatorOpen || activeSecurityCase) return;
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement ||
       event.target instanceof HTMLSelectElement) {
       if (code === 'Escape') event.target.blur();
@@ -3451,7 +4172,7 @@ async function start() {
       KeyE: () => { if (!triggerBuildingOrStoreAction()) interactWithVehicle(); },
       Digit1: () => chooseTransport('walk'), Digit2: () => chooseTransport('cycle'),
       Digit3: () => chooseTransport('scooter'), Digit4: () => chooseTransport('car'),
-      KeyM: () => openPanel('map'), KeyG: () => openPanel('online'), KeyH: () => openPanel('help'),
+      KeyM: () => openPanel('map'), KeyL: () => openPanel('life'), KeyG: () => openPanel('online'), KeyH: () => openPanel('help'),
       KeyB: () => openStorePanel(), KeyP: () => openCreator(false), KeyQ: () => toggleEmoteBar(),
       KeyY: () => { if (network.session) { toggleChat(true); $('chat-input').focus(); } else openPanel('online'); },
       KeyZ: () => {
@@ -3498,6 +4219,7 @@ async function start() {
   world.setDayPhase(dayPhaseNow());
   fleet.update(player);
   students.update(0, player, world.night);
+  security.update(0, player, { paused: true }, 0);
   // Compile every shader now, while the loading screen is up, instead of hitching mid-drive the first
   // time a far-off building or material comes into view.
   try { world.renderer.compile(world.scene, world.camera); } catch {}
