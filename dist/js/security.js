@@ -109,10 +109,9 @@ function makeGuardActor(random) {
 }
 
 export const RULES_CATALOG = [
-  { id: 'offroad', label: 'Driving on Campus Lawns / Pitches / Plaza', fine: 140, heat: 1, severity: 'minor' },
-  { id: 'brawl', label: 'Campus Brawl / Public Assault', fine: 260, heat: 2, severity: 'severe' },
-  { id: 'trespass', label: 'Restricted Block / Curfew Zone Trespass', fine: 150, heat: 1, severity: 'moderate' },
-  { id: 'evade', label: 'Evading Campus Security Inspection', fine: 180, heat: 2, severity: 'severe' }
+  { id: 'brawl', label: 'Campus Brawl / Public Assault', fine: 160, heat: 1, severity: 'moderate' },
+  { id: 'trespass', label: 'Restricted Block Entry', fine: 100, heat: 1, severity: 'minor' },
+  { id: 'evade', label: 'Evading Campus Security Inspection', fine: 120, heat: 2, severity: 'moderate' }
 ];
 
 const RULE_BY_ID = new Map(RULES_CATALOG.map(r => [r.id, r]));
@@ -200,7 +199,7 @@ export class SecurityForce {
   addViolation(ruleId, note, nowMs = performance.now()) {
     const rule = RULE_BY_ID.get(ruleId);
     if (!rule) return null;
-    const cooldown = ruleId === 'evade' ? 9000 : 8500;
+    const cooldown = ruleId === 'evade' ? 12000 : 18000;
     const prev = this.lastViolationAt.get(ruleId) || -Infinity;
     if (nowMs - prev < cooldown) return null;
     this.lastViolationAt.set(ruleId, nowMs);
@@ -208,51 +207,40 @@ export class SecurityForce {
     const existing = this.charges.find(c => c.id === ruleId);
     if (existing) {
       existing.count += 1;
-      existing.fine += Math.round(rule.fine * .65);
+      existing.fine += Math.round(rule.fine * .5);
       if (note) existing.note = note;
     } else {
       this.charges.push({ id: ruleId, label: rule.label, fine: rule.fine, count: 1, note: note || rule.label, severity: rule.severity });
     }
-    this.heat = Math.min(3, Math.max(this.heat + (rule.heat >= 2 ? 2 : 1), rule.heat));
-    this.evadeCooldown = 14;
-    this.alertGraceUntil = nowMs + 2800;
+    this.heat = Math.min(3, this.heat + rule.heat);
+    this.evadeCooldown = 8;
+    this.alertGraceUntil = nowMs + 3400;
     return { rule, heat: this.heat };
   }
 
   reportCombat(player, activeJobId, nowMs = performance.now()) {
     if (activeJobId === 'cadet') return null;
     const near = this.nearestGuard(player.x, player.z);
-    const inZeroZone = this.zeroToleranceSpots.some(s => Math.hypot(s.x - player.x, s.z - player.z) < 42);
-    if ((!near || near.distance > 42) && !inZeroZone) return null;
-    return this.addViolation('brawl', inZeroZone ? 'Assault in zero-tolerance academic/public block' : 'Public brawl witnessed by Security', nowMs);
+    const inZeroZone = this.zeroToleranceSpots.some(s => Math.hypot(s.x - player.x, s.z - player.z) < 24);
+    if ((!near || near.distance > 26) && !inZeroZone) return null;
+    return this.addViolation('brawl', inZeroZone ? 'Altercation inside academic/admin block' : 'Public scuffle witnessed by Guard', nowMs);
   }
 
   /**
-   * Evaluate live movement/position for IITJ campus rule infractions.
+   * Evaluate live movement/position for casual campus security warnings (vehicles may drive freely anywhere).
    */
   evaluateRules(player, context = {}, nowMs = performance.now()) {
     if (nowMs < this.bustedCooldownUntil || context.paused || context.inActivity || context.inTrial || context.inInterior) return null;
-    const kmh = Math.abs(player.speed) * 3.6;
-    const driving = player.mode === 'car' || player.mode === 'scooter';
     const near = this.nearestGuard(player.x, player.z);
     const nearDist = near ? near.distance : Infinity;
     const onCadetShift = context.activeJobId === 'cadet';
     const onTechOrMedic = context.activeJobId === 'tech' || context.activeJobId === 'medic';
 
-    // 1. Restricted zones (Admin wing / Sub Station / Director Bungalow) when entered deeply without duty pass.
+    // Restricted utility/admin core when entered deeply right near a patrol guard without a duty shift.
     if (!onCadetShift && !onTechOrMedic) {
-      const trespass = this.restrictedSpots.find(s => Math.hypot(s.x - player.x, s.z - player.z) < 16);
-      if (trespass && nearDist < 55) {
-        return this.addViolation('trespass', 'Entered restricted administrative/utility perimeter without duty pass', nowMs);
-      }
-    }
-
-    // 2. Off-road / lawns / sports pitches in motorized vehicles.
-    if (driving && kmh > 10) {
-      const surf = this.campus.surface(player.x, player.z).name;
-      const inPlaza = !!this.campus.shamiyana?.insidePlaza?.(player.x, player.z);
-      if ((surf === 'DESERT' || surf === 'TRACK' || inPlaza) && (nearDist < 62 || inPlaza)) {
-        return this.addViolation('offroad', inPlaza ? 'Driving motor vehicle inside Shamiyana pedestrian plaza' : `Off-road vehicle driving on campus turf (${Math.round(kmh)} km/h)`, nowMs);
+      const trespass = this.restrictedSpots.find(s => Math.hypot(s.x - player.x, s.z - player.z) < 9.5);
+      if (trespass && nearDist < 32) {
+        return this.addViolation('trespass', 'Entered restricted utility/admin core without duty pass', nowMs);
       }
     }
 
@@ -279,7 +267,7 @@ export class SecurityForce {
       const maxChasers = this.heat >= 2 ? 2 : 1;
       for (const item of ranked) {
         if (chasers.size >= maxChasers) break;
-        if (item.dist < 110) chasers.add(item.guard);
+        if (item.dist < 72) chasers.add(item.guard);
       }
     }
 
@@ -297,7 +285,7 @@ export class SecurityForce {
         const dx = tx - guard.x, dz = tz - guard.z;
         const gap = Math.hypot(dx, dz) || 1;
         tyaw = heading(dx, dz);
-        speed = this.heat === 3 ? 6.2 : this.heat === 2 ? 5.3 : 3.9;
+        speed = this.heat === 3 ? 5.2 : this.heat === 2 ? 4.4 : 3.2;
         const step = Math.min(gap, speed * dt);
         const nx = guard.x + (dx / gap) * step;
         const nz = guard.z + (dz / gap) * step;
@@ -349,8 +337,8 @@ export class SecurityForce {
       }
 
       // Catch condition: guard reaches close enough when player is slow or cornered.
-      const catchRadius = player.mode === 'walk' ? 2.5 : 4.1;
-      const slowEnough = player.mode === 'walk' || Math.abs(player.speed) * 3.6 < 16;
+      const catchRadius = player.mode === 'walk' ? 2.4 : 3.8;
+      const slowEnough = player.mode === 'walk' || Math.abs(player.speed) * 3.6 < 10;
       if (chasing && !events.caughtBy && nowMs > this.alertGraceUntil && dPlayer <= catchRadius && slowEnough) {
         events.caughtBy = guard;
       }
@@ -358,14 +346,14 @@ export class SecurityForce {
 
     // Cooldown when player gets clear of all pursuing guards.
     if (this.heat > 0) {
-      if (closestPursuerDist > 48 || context.inInterior) {
+      if (closestPursuerDist > 34 || context.inInterior) {
         this.evadeCooldown -= dt;
         if (this.evadeCooldown <= 0) {
           this.clearHeat(false);
           events.evaded = true;
         }
       } else {
-        this.evadeCooldown = Math.min(14, this.evadeCooldown + dt * .4);
+        this.evadeCooldown = Math.min(8, this.evadeCooldown + dt * .3);
       }
     }
 
@@ -422,8 +410,8 @@ export class SecurityForce {
    */
   buildHearingCase(invigilation, life, playerRankTitle) {
     const total = invigilation.baseFine;
-    const karmaBonus = life.karma >= 25 ? 0.25 : life.karma >= 0 ? 0.1 : -0.15;
-    const defenseOdds = Math.max(0.15, Math.min(0.85, 0.45 + karmaBonus + (invigilation.hasJobPass ? 0.15 : 0) - (life.record.offenses * 0.06)));
+    const karmaBonus = life.karma >= 25 ? 0.25 : life.karma >= 0 ? 0.12 : -0.1;
+    const defenseOdds = Math.max(0.2, Math.min(0.9, 0.55 + karmaBonus + (invigilation.hasJobPass ? 0.15 : 0) - (life.record.offenses * 0.05)));
     return {
       stage: 'hearing',
       guard: invigilation.guard,

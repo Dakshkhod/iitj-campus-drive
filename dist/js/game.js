@@ -1473,7 +1473,7 @@ async function start() {
         listEl.append(row);
       }
       const note = document.createElement('p');
-      note.textContent = 'Uniformed IITJ Security Guards patrol gates, Shamiyana, LHC, Library, Hostels, and Sports grounds (shown as blue/red dots on your map). If caught, you go through On-Spot Invigilation -> optional DoSA Disciplinary Hearing -> Fine / Community Service or Busted Custody at Security Checkpost.';
+      note.textContent = 'Uniformed IITJ Security Guards patrol gates, Shamiyana, LHC, Library, Hostels, and Sports grounds (shown as blue/red dots on your map). Vehicles can drive freely anywhere including lawns and grounds; Security mainly intervenes on brawls right near patrols or deep restricted-block entry (On-Spot Invigilation -> DoSA Hearing).';
       host.append(listEl, note);
     }
   }

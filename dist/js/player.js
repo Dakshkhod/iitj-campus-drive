@@ -21,10 +21,10 @@ export const modes = {
 const material = (color, roughness = .78, metalness = .04) => new T.MeshStandardMaterial({ color, roughness, metalness });
 const gold = material(0xf8a71a, .34, .13);
 const goldDark = material(0xb95820, .49, .16);
-const rubber = material(0x222725);
-const black = material(0x1f2428, .48, .12);
-const grey = material(0x727a76, .39, .38);
-const glass = new T.MeshStandardMaterial({ color: 0x2f4b57, roughness: .16, metalness: .38, transparent: true, opacity: .58 });
+const rubber = material(0x131615, .90, .02);
+const black = material(0x111518, .66, .04);
+const grey = material(0x6d7572, .42, .34);
+const glass = new T.MeshStandardMaterial({ color: 0x18262e, roughness: .16, metalness: .36, transparent: true, opacity: .78, depthWrite: false });
 // Procedural seamless normal maps for fabric weave, twill denim, skin relief, and hair strands.
 function makeNormalTex(size, heightAt, strength = 1.6, repeat = 1) {
   const data = new Uint8Array(size * size * 4);
@@ -70,7 +70,7 @@ const irisMat = new T.MeshPhysicalMaterial({ color: 0x2c1b10, roughness: .25, me
 const soleMat = material(0xedeae0, .72, .02);
 const chrome = material(0xd5d8c7, .44, .35);
 const whiteLight = new T.MeshStandardMaterial({ color: 0xfff7d5, emissive: 0xffe6af, emissiveIntensity: .32 });
-const redLight = new T.MeshStandardMaterial({ color: 0xd73525, emissive: 0xe23624, emissiveIntensity: .56 });
+const redLight = new T.MeshStandardMaterial({ color: 0x99120e, roughness: .28, metalness: .08, emissive: 0xb8130d, emissiveIntensity: .36 });
 const red = material(0xf04e4d, .48, .14);
 const shirt = material(0x4ed2b0);
 const pants = material(0x2e3b46);
@@ -347,18 +347,20 @@ function makeCar(driverProfile = null) {
   const trim = goldDark.clone();
   const tail = redLight.clone();
   bodyProfile(model, paint, [[-2.03, .53], [-2.09, .86], [-1.85, 1.13], [-.87, 1.24], [1.70, 1.21], [1.98, 1.13], [2.04, .55], [1.77, .41], [-1.78, .41]], 1.99);
-  // Roof, cabin pillars, and interior seats behind tinted glass.
-  block(model, trim, 0, 1.77, .42, 1.72, .10, 1.92);
+  // Contoured outer cabin surround, A/B/C pillars outside the recessed tinted glass, and slimmed interior seats.
+  bodyProfile(model, trim, [[-.52, 1.72], [-.27, 1.81], [1.22, 1.80], [1.67, 1.66], [1.56, 1.59], [1.18, 1.71], [-.44, 1.71]], 1.78);
   for (const sign of [-1, 1]) {
-    bar(model, trim, [sign * .82, 1.21, -.86], [sign * .79, 1.74, -.46], .055);
-    bar(model, trim, [sign * .83, 1.20, .35], [sign * .81, 1.74, .35], .05);
-    bar(model, trim, [sign * .82, 1.20, 1.56], [sign * .79, 1.73, 1.33], .065);
-    block(model, black, sign * .43, 1.08, .14, .44, .48, .38);
+    bar(model, trim, [sign * .835, 1.19, -.88], [sign * .815, 1.74, -.46], .062);
+    bar(model, trim, [sign * .845, 1.19, .35], [sign * .825, 1.75, .35], .055);
+    bar(model, trim, [sign * .835, 1.19, 1.62], [sign * .815, 1.71, 1.37], .074);
+    bar(model, trim, [sign * .815, 1.74, -.46], [sign * .815, 1.72, 1.37], .054);
+    block(model, black, sign * .43, 1.03, .22, .40, .40, .14);
+    block(model, black, sign * .43, .84, .03, .42, .12, .40);
   }
-  block(model, black, 0, 1.08, 1.05, 1.44, .46, .38);
-  block(model, black, 0, 1.14, -.48, 1.50, .28, .34);
-  bodyProfile(model, glass, [[-.85, 1.23], [-.47, 1.73], [1.26, 1.74], [1.62, 1.60], [1.71, 1.23]], 1.76);
-  block(model, black, 0, 1.83, .48, 1.64, .09, 1.77);
+  block(model, black, 0, .99, 1.10, 1.36, .34, .18);
+  block(model, black, 0, 1.13, -.48, 1.44, .24, .30);
+  bodyProfile(model, glass, [[-.85, 1.23], [-.48, 1.72], [1.23, 1.73], [1.59, 1.59], [1.68, 1.23]], 1.66);
+  block(model, black, 0, 1.835, .48, 1.62, .085, 1.75);
   block(model, black, 0, .55, -2.025, 1.9, .25, .23);
   block(model, black, 0, .52, 2.00, 1.97, .24, .19);
   block(model, black, 0, .86, -2.045, 1.14, .27, .065);
@@ -369,23 +371,23 @@ function makeCar(driverProfile = null) {
   let driver = null;
   if (driverProfile) {
     // Steering wheel inside the front cabin.
-    bar(model, black, [-.42, 1.18, -.32], [-.42, 1.29, -.18], .024);
+    bar(model, black, [-.42, 1.17, -.33], [-.42, 1.28, -.19], .024);
     const wheelRing = new T.Mesh(ring, black);
     wheelRing.scale.set(.15, .15, .06);
-    wheelRing.position.set(-.42, 1.29, -.17);
+    wheelRing.position.set(-.42, 1.28, -.18);
     wheelRing.rotation.x = .38;
     model.add(wheelRing);
 
     driver = person('car', driverProfile);
-    driver.node.position.set(-.42, .40, .08);
+    driver.node.position.set(-.42, .41, .02);
     driver.legs.forEach(({ leg, knee }) => { leg.rotation.x = 1.22; knee.rotation.x = -1.24; });
     driver.arms.forEach(arm => { arm.rotation.x = .92; arm.userData.forearm.rotation.x = .34; });
     model.add(driver.node);
   }
   const wheels = [];
   for (const sign of [-1, 1]) {
-    block(model, black, sign * .916, 1.49, .37, .035, .56, .105);
-    block(model, black, sign * .904, 1.48, 1.13, .041, .58, .09);
+    block(model, black, sign * .86, 1.48, .35, .035, .54, .095);
+    block(model, black, sign * .838, 1.47, 1.06, .035, .52, .085);
     block(model, black, sign * 1.014, 1.28, -.78, .24, .14, .18);
     block(model, grey, sign * 1.142, 1.275, -.77, .025, .09, .13);
     block(model, whiteLight, sign * .72, .93, -2.035, .35, .16, .076);
@@ -2457,7 +2459,7 @@ export class Player {
     }
     if (asset.bars) asset.bars.rotation.y = steerAngle;
     if (asset.crank) asset.crank.rotation.x = -this.phase * 1.4;
-    if (asset.tail && braking !== null) asset.tail.emissiveIntensity = braking ? 2.4 : .56;
+    if (asset.tail && braking !== null) asset.tail.emissiveIntensity = braking ? 1.35 : .36;
     if (this.mode === 'car') asset.body.rotation.z = clamp(lateral * .0024, -.05, .05);
     if (this.mode === 'cycle') {
       const lean = clamp(lateral * .016, -modes.cycle.lean, modes.cycle.lean);

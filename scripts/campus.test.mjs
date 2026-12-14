@@ -678,15 +678,18 @@ test('deploys uniformed campus security guards with violation detection, pursuit
   const firstGuard = security.guards[0];
   assert.ok(campus.inside(firstGuard.x, firstGuard.z));
 
-  // Fast road driving does not trigger overspeeding; brawl & off-road driving near guard do.
+  // Driving fast on roads or across lawns / turf near a guard does not trigger violations.
   const lhcGuard = security.guards.find(g => g.post === 'LHC') || firstGuard;
   const roadSpot = campus.nearest(lhcGuard.x, lhcGuard.z, 'car', true);
   const fastRoad = security.update(.05, { x: roadSpot.x, z: roadSpot.z, speed: 18.0, mode: 'car' }, { night: false }, 10_000);
   assert.equal(fastRoad.violation, null, 'fast road driving does not trigger overspeeding');
+  const lawnPoint = campus.areas.find(a => a.props?.area_type !== 'road')?.center || [lhcGuard.x + 12, lhcGuard.z + 12];
+  const offroadDrive = security.update(.05, { x: lawnPoint[0], z: lawnPoint[1], speed: 14.0, mode: 'car' }, { night: false }, 12_000);
+  assert.equal(offroadDrive.violation, null, 'driving vehicle on lawns / anywhere does not trigger a violation');
 
   const brawl = security.reportCombat({ x: lhcGuard.x + 1, z: lhcGuard.z + 1 }, null, 20_000);
   assert.ok(brawl, 'combat near guard/LHC triggers brawl citation');
-  assert.ok(security.heat >= 2);
+  assert.ok(security.heat >= 1);
 
   // Guard pursues and catches slow player after grace window.
   const mockPlayer = { x: lhcGuard.x + 2, z: lhcGuard.z + 2, speed: 0, mode: 'walk' };
