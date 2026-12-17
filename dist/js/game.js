@@ -238,6 +238,17 @@ async function start() {
     dock.hidden = !open;
     modeBtn.setAttribute('aria-expanded', String(open));
   }
+  function nearestVoiceDistance() {
+    let min = Infinity;
+    for (const state of network.peers.values()) {
+      const pose = network.poseOf(state);
+      if (!pose) continue;
+      const d = Math.hypot(pose.x - player.x, pose.z - player.z);
+      if (d < min) min = d;
+    }
+    return min;
+  }
+
   function updateVoiceUi() {
     const btn = $('toggle-voice');
     const modeBtn = $('voice-mode-btn');
@@ -271,16 +282,24 @@ async function start() {
     $('voice-vol').value = String(voice.masterVolume);
     $('voice-vol-val').textContent = Math.round(voice.masterVolume * 100) + '%';
     $('voice-deafen').checked = voice.deafened;
-    const peerCount = voice.conns.size, liveLinks = voice.connectedPeerCount();
+    const peerCount = voice.conns.size;
+    const p2pLinks = voice.connectedPeerCount();
+    const relayLinks = voice.relayPeerCount();
+    const liveLinks = p2pLinks + relayLinks;
+    const viaTag = p2pLinks > 0 && relayLinks > 0 ? ' (P2P + Relay)' : relayLinks > 0 ? ' (Relay)' : p2pLinks > 0 ? ' (P2P)' : '';
+    const minDist = voice.mode === 'proximity' && peerCount > 0 ? nearestVoiceDistance() : Infinity;
+    const farHint = Number.isFinite(minDist) && minDist >= 36
+      ? ` · Nearest friend ${Math.round(minDist)} m away (tap Prox -> Room Radio)`
+      : '';
     $('voice-status').textContent = voice.hasBlockedAudio()
-      ? 'Click or press any key to unlock voice playback.'
+      ? 'Tap anywhere or press a key to unlock voice playback.'
       : voice.deafened
         ? 'Speakers deafened — incoming voices muted.'
         : !voice.micTrack
-          ? `Connected ${liveLinks}/${peerCount} peer${peerCount === 1 ? '' : 's'}. Click Mic or press Z to talk.`
+          ? `Voice ${liveLinks}/${peerCount}${viaTag}. Tap Mic or press Z to talk.${farHint}`
           : voice.ptt
-            ? `Connected ${liveLinks}/${peerCount} · ${voice.pttHeld ? 'Transmitting (Push-to-Talk)...' : 'Push-to-Talk armed — hold Z.'}`
-            : `Connected ${liveLinks}/${peerCount} · ${voice.micMuted ? 'Mic muted (Z).' : 'Mic live — sending audio.'}`;
+            ? `Voice ${liveLinks}/${peerCount}${viaTag} · ${voice.pttHeld ? 'Transmitting (Push-to-Talk)...' : 'Push-to-Talk armed — hold Z.'}${farHint}`
+            : `Voice ${liveLinks}/${peerCount}${viaTag} · ${voice.micMuted ? 'Mic muted (Z).' : 'Mic live.'}${farHint}`;
   }
   function renderVoiceSpeakers() {
     const strip = $('voice-speakers');
@@ -3957,7 +3976,17 @@ async function start() {
     toggleChat();
     if (chatVisible) $('chat-input').focus();
   };
-  $('toggle-voice').onclick = () => { voice.unlockPlayback(); voice.toggleMic(); };
+  const handleMicToggle = async () => {
+    voice.unlockPlayback();
+    const ok = await voice.toggleMic();
+    if (ok && !voice.effectivelyMuted && voice.mode === 'proximity' && network.peers.size > 0) {
+      const dist = nearestVoiceDistance();
+      if (Number.isFinite(dist) && dist >= 36) {
+        say(`Mic live! Friends are ${Math.round(dist)} m away — tap 'Prox' for Room Radio.`);
+      }
+    }
+  };
+  $('toggle-voice').onclick = handleMicToggle;
   $('voice-mode-btn').onclick = event => { event.stopPropagation(); voice.unlockPlayback(); toggleVoiceDock(); };
   $('voice-dock-close').onclick = () => toggleVoiceDock(false);
   for (const pill of document.querySelectorAll('[data-vmode]')) {
@@ -4550,8 +4579,9 @@ async function start() {
       KeyY: () => { if (network.session) { toggleChat(true); $('chat-input').focus(); } else openPanel('online'); },
       KeyZ: () => {
         if (!network.session) { openPanel('online'); return; }
+        voice.unlockPlayback();
         if (voice.ptt) voice.setPttHeld(true);
-        else voice.toggleMic();
+        else handleMicToggle();
       },
       Slash: () => { if (network.session) { toggleChat(true); $('chat-input').focus(); } },
       KeyF: () => { if (!triggerPrimaryPeerAction()) say('Walk closer to another player to interact.'); },
@@ -4574,7 +4604,10 @@ async function start() {
   });
   window.addEventListener('blur', resetInput);
   window.addEventListener('pagehide', () => { voice?.destroy(); persist(); network.leave(false); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { resetInput(); persist(); } });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { resetInput(); persist(); }
+    else voice?.unlockPlayback();
+  });
   window.addEventListener('resize', () => { world.resize(); redrawMaps(); });
   panel.addEventListener('close', () => {
     activePanel = '';

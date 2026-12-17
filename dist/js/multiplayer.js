@@ -540,7 +540,7 @@ export class Multiplayer {
       if (queued) {
         this.pendingSignals.delete(id);
         for (const item of queued) {
-          if (now - item.at < 5000 && this.allow(item.sig.fromId, 'signal')) {
+          if (now - item.at < 10_000 && this.allow(item.sig.fromId, 'signal')) {
             item.sig.fromName = existing.name;
             this.receiveSignal(item.sig);
           }
@@ -577,7 +577,10 @@ export class Multiplayer {
       if (!this.busPeers.has(clean.fromId)) {
         const list = this.pendingSignals.get(clean.fromId) || [];
         list.push({ sig: clean, at: now });
-        if (list.length > 16) list.shift();
+        if (list.length > 32) {
+          const dropIdx = list.findIndex(item => item.sig.kind !== 'voice-offer' && item.sig.kind !== 'voice-answer');
+          list.splice(dropIdx >= 0 ? dropIdx : 0, 1);
+        }
         this.pendingSignals.set(clean.fromId, list);
         return;
       }
@@ -620,7 +623,10 @@ export class Multiplayer {
     const msg = sanitizeSignal({ fromId: this.session.id, fromName: this.session.name, toId, kind, payload });
     if (!msg) return false;
     if (this.bus) {
-      this.emitBus({ type: 'signal', senderId: this.session.id, payload: { toId: msg.toId, kind: msg.kind, payload: msg.payload } });
+      this.emitBus(
+        { type: 'signal', senderId: this.session.id, payload: { toId: msg.toId, kind: msg.kind, payload: msg.payload } },
+        msg.kind === 'voice-pcm'
+      );
       return true;
     }
     await post('signal', { session: this.session.session, toId: msg.toId, kind: msg.kind, payload: msg.payload });

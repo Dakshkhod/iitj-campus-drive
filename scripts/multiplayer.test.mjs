@@ -8,7 +8,7 @@ import {
 } from '../dist/js/relay.js';
 import { Multiplayer, PoseTrack, peerColor, seatOffset } from '../dist/js/multiplayer.js';
 import { cleanText, parsePing, RateLimit, sanitizeChat, sanitizeInteraction, sanitizePose, sanitizeProfile, sanitizeSignal } from '../dist/js/protocol.js';
-import { computeSpatialMix, PROXIMITY_FULL_DIST, PROXIMITY_MAX_DIST, VoiceChat } from '../dist/js/voice.js';
+import { computeSpatialMix, decodeImaAdpcm, downsampleLinear, encodeImaAdpcm, PROXIMITY_FULL_DIST, PROXIMITY_MAX_DIST, VoiceChat } from '../dist/js/voice.js';
 
 test('exchanges live poses across two clients, keeps rooms separate, and announces departures', async () => {
   const network = createMultiplayer(() => 'http://192.168.1.23:4173');
@@ -876,5 +876,170 @@ test('Multiplayer session primes profileDirty on start and propagates live peer 
   assert.equal(client.peers.get('web-2')?.peer?.name, 'RenamedFriend');
   assert.ok(changes > changesAfterJoin, 'live rename fires onChange update');
   client.leave(false);
+});
+
+test('VoiceChat relays ADPCM voice across stalled cross-network NATs, resumes interrupted iOS AudioContext, and protects early offers', async () => {
+  // 1. voice-pcm signal schema validation
+  assert.ok(sanitizeSignal({
+    kind: 'voice-pcm', fromId: 'web-a', toId: 'all',
+    payload: { r: 11025, i: 12, p: 420, d: 'QUJDREVGR0g=' }
+  }));
+  assert.equal(sanitizeSignal({
+    kind: 'voice-pcm', fromId: 'web-a', toId: 'all',
+    payload: { r: 2000, i: 0, p: 0, d: 'QUJDREVGR0g=' }
+  }), null, 'invalid sample rate rejected');
+  assert.equal(sanitizeSignal({
+    kind: 'voice-pcm', fromId: 'web-a', toId: 'all',
+    payload: { r: 11025, i: 0, p: 0, d: 'not!valid!b64!' }
+  }), null, 'non-base64 payload rejected');
+
+  // 2. Downsample + IMA-ADPCM round-trip
+  const pcm48k = new Float32Array(7680); // ~160ms @ 48kHz -> ~1764 @ 11.025kHz
+  for (let i = 0; i < pcm48k.length; i++) pcm48k[i] = 0.45 * Math.sin((2 * Math.PI * 440 * i) / 48_000);
+  const down = downsampleLinear(pcm48k, 48_000, 11_025);
+  assert.equal(down.length, 1764);
+  const enc = encodeImaAdpcm(down, { predictor: 0, index: 0 });
+  assert.equal(enc.data.length, 882);
+  const dec = decodeImaAdpcm(enc.data, 0, 0);
+  assert.equal(dec.length, 1764);
+  let errSq = 0;
+  for (let i = 0; i < dec.length; i++) errSq += (down[i] - dec[i]) ** 2;
+  assert.ok(Math.sqrt(errSq / dec.length) < 0.08, 'ADPCM round-trip reconstructs speech cleanly');
+
+  // 3. Pending signal queue protects voice-offer when 20+ early ICE packets arrive ahead of hello
+  const replayed = [];
+  const busClient = new Multiplayer(null, null, () => {}, { onSignal: s => replayed.push(s) });
+  busClient.session = { id: 'web-ios', session: 'web-ios', room: 'CAMPUS', name: 'Friend' };
+  const sdp = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
+  busClient.handleBusMessage({
+    type: 'signal', senderId: 'web-droid',
+    payload: { kind: 'voice-offer', toId: 'web-ios', payload: { type: 'offer', sdp } }
+  });
+  for (let k = 0; k < 34; k++) {
+    busClient.handleBusMessage({
+      type: 'signal', senderId: 'web-droid',
+      payload: { kind: 'voice-ice', toId: 'web-ios', payload: { candidate: `candidate:${k} 1 udp 1 0.0.0.0 9 typ host`, sdpMid: '0', sdpMLineIndex: 0 } }
+    });
+  }
+  busClient.handleBusMessage({ type: 'hello', id: 'web-droid', name: 'Droid', pose: { x: 1, z: 1, yaw: 0, speed: 0, mode: 'walk' } });
+  assert.ok(replayed.some(s => s.kind === 'voice-offer'), 'voice-offer survives early ICE overflow before hello');
+  busClient.leave(false);
+
+  // 4. Stalled P2P NAT -> VoiceChat transmits encrypted voice-pcm relay frames & plays back via AudioBufferSourceNode
+  const PrevPC = globalThis.RTCPeerConnection;
+  class StalledPC {
+    constructor() {
+      this.signalingState = 'stable';
+      this.connectionState = 'connecting';
+      this.iceConnectionState = 'checking';
+      this.currentRemoteDescription = null;
+      this.transceivers = [];
+    }
+    addTransceiver() {}
+    addTrack() {}
+    getTransceivers() { return []; }
+    getReceivers() { return []; }
+    async createOffer() { return { type: 'offer', sdp }; }
+    async setLocalDescription(d) { this.localDescription = d; }
+    close() { this.signalingState = 'closed'; }
+  }
+  globalThis.RTCPeerConnection = StalledPC;
+  try {
+    let resumeCount = 0;
+    const sentSignals = [];
+    const scheduledSources = [];
+    const fakeParam = () => ({ val: 0, setTargetAtTime(v) { this.val = v; } });
+    const fakeGain = () => ({ gain: fakeParam(), connect() {}, disconnect() {} });
+    let capturedProc = null;
+
+    const net = {
+      session: { id: 'web-droid', name: 'Android' },
+      peers: new Map([['web-ios', { peer: { id: 'web-ios', name: 'iPhone', pose: { x: 3, z: 0, yaw: 0, mode: 'walk' } } }]]),
+      poseOf: s => s.peer?.pose,
+      sendSignal: async (toId, kind, payload) => { sentSignals.push({ toId, kind, payload }); return true; }
+    };
+    const voice = new VoiceChat(net);
+    voice.audioCtx = {
+      state: 'interrupted',
+      currentTime: 2.0,
+      sampleRate: 48_000,
+      destination: {},
+      resume: async () => { resumeCount += 1; voice.audioCtx.state = 'running'; },
+      createGain: fakeGain,
+      createBiquadFilter: () => ({ type: '', frequency: fakeParam(), connect() {}, disconnect() {} }),
+      createStereoPanner: () => ({ pan: fakeParam(), connect() {}, disconnect() {} }),
+      createMediaStreamSource: () => ({ connect() {}, disconnect() {} }),
+      createAnalyser: () => ({ fftSize: 256, getByteTimeDomainData() {} }),
+      createScriptProcessor: () => (capturedProc = { onaudioprocess: null, connect() {}, disconnect() {} }),
+      createBuffer: (ch, len, rate) => {
+        const ch0 = new Float32Array(len);
+        return { duration: len / rate, getChannelData: () => ch0 };
+      },
+      createBufferSource: () => {
+        const src = { buffer: null, startedAt: null, connect() {}, start(at) { src.startedAt = at; } };
+        scheduledSources.push(src);
+        return src;
+      }
+    };
+
+    // Resumes iOS 'interrupted' AudioContext cleanly
+    voice.ensureAudioCtx();
+    assert.equal(resumeCount, 1);
+
+    voice.syncPeers(net.peers);
+    const peerEntry = voice.conns.get('web-ios');
+    assert.ok(peerEntry);
+
+    // Keeps distant HTMLAudioElement unmuted (volume=0) so iOS Safari never drops remote audio pipeline
+    peerEntry.audioEl = { paused: false, muted: false, volume: 1 };
+    net.peers.get('web-ios').peer.pose = { x: 200, z: 0, yaw: 0, mode: 'walk' };
+    voice.updateSpatial({ x: 0, z: 0, elevation: 0 }, 0, net.peers, 100);
+    assert.equal(peerEntry.audioEl.muted, false);
+    assert.equal(peerEntry.audioEl.volume, 0);
+
+    // Simulate mic open + stalled NAT (> 4.2s) -> speaking triggers voice-pcm relay packet
+    net.peers.get('web-ios').peer.pose = { x: 3, z: 0, yaw: 0, mode: 'walk' };
+    voice.micTrack = { id: 'mic-1', kind: 'audio', readyState: 'live', enabled: true };
+    voice.localStream = { getTracks: () => [] };
+    voice.micMuted = false;
+    voice.localSrc = voice.audioCtx.createMediaStreamSource({});
+    voice.ensureRelayCapture();
+    assert.ok(capturedProc?.onaudioprocess);
+
+    // While P2P is fresh (< 4.2s), relay stays dormant (0 voice-pcm packets)
+    assert.equal(voice.shouldRelayAudio(peerEntry.createdAt + 1000), false);
+    // Simulate > 4.2s NAT stall -> relay activates
+    peerEntry.createdAt = Date.now() - 5000;
+    assert.equal(voice.shouldRelayAudio(), true);
+    assert.equal(voice.relayPeerCount(), 1);
+
+    // Feed 8192 samples (3.7 frames @ 48kHz -> 2 full 11.025kHz frames of active speech)
+    const loud = new Float32Array(2048);
+    for (let i = 0; i < loud.length; i++) loud[i] = 0.35 * Math.sin(i * 0.15);
+    for (let c = 0; c < 4; c++) {
+      capturedProc.onaudioprocess({ inputBuffer: { getChannelData: () => loud } });
+    }
+    const pcmMsgs = sentSignals.filter(m => m.kind === 'voice-pcm');
+    assert.ok(pcmMsgs.length >= 1, 'sends compressed ADPCM relay frame when P2P NAT stalls');
+
+    // Feed a received voice-pcm frame -> schedules AudioBufferSourceNode & marks remote speaking
+    await voice.handleSignal({
+      fromId: 'web-ios', fromName: 'iPhone', toId: 'all', kind: 'voice-pcm',
+      payload: pcmMsgs[0].payload
+    });
+    assert.equal(scheduledSources.length, 1);
+    assert.ok(scheduledSources[0].startedAt >= 2.0);
+    assert.ok(peerEntry.relayGain?.gain.val === 0);
+    voice.updateSpatial({ x: 0, z: 0, elevation: 0 }, 0, net.peers, 200);
+    assert.ok(peerEntry.relayGain.gain.val > 0.8, 'spatial mix opens gain for active relay audio');
+
+    // Once P2P ICE connects, relay sender stops immediately
+    peerEntry.pc.connectionState = 'connected';
+    assert.equal(voice.shouldRelayAudio(), false);
+
+    voice.destroy();
+  } finally {
+    globalThis.RTCPeerConnection = PrevPC;
+  }
 });
 

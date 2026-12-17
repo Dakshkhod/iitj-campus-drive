@@ -25,7 +25,7 @@ export const interactionKinds = new Set([
   'ride-request', 'ride-leave', 'race-invite', 'race-accept', 'race-decline', 'race-finish',
   'tag-invite', 'tag-accept', 'tag-decline', 'tag-it', 'tag-end', 'ping'
 ]);
-export const signalKinds = new Set(['voice-offer', 'voice-answer', 'voice-ice', 'voice-state']);
+export const signalKinds = new Set(['voice-offer', 'voice-answer', 'voice-ice', 'voice-state', 'voice-pcm']);
 const genders = new Set(['boy', 'girl']);
 const outfits = new Set(['jacket', 'hoodie', 'tee', 'kurti']);
 const bottoms = new Set(['jeans', 'cargos', 'shorts', 'skirt', 'palazzo']);
@@ -150,7 +150,7 @@ export function sanitizeInteraction(raw) {
 export function sanitizeSignal(raw) {
   if (!raw || typeof raw !== 'object' || !validId(raw.fromId)) return null;
   if (!signalKinds.has(raw.kind)) return null;
-  if (raw.toId === 'all' && raw.kind !== 'voice-state') return null;
+  if (raw.toId === 'all' && raw.kind !== 'voice-state' && raw.kind !== 'voice-pcm') return null;
   if (raw.toId !== 'all' && !validId(raw.toId)) return null;
   const p = raw.payload;
   if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
@@ -168,6 +168,12 @@ export function sanitizeSignal(raw) {
     if (typeof p.enabled !== 'boolean' || typeof p.muted !== 'boolean') return null;
     if (p.mode !== 'proximity' && p.mode !== 'all') return null;
     payload = { enabled: p.enabled, muted: p.muted, mode: p.mode };
+  } else if (raw.kind === 'voice-pcm') {
+    if (!Number.isInteger(p.r) || p.r < 6000 || p.r > 24_000) return null;
+    if (!Number.isInteger(p.i) || p.i < 0 || p.i > 88) return null;
+    if (!Number.isInteger(p.p) || p.p < -32_768 || p.p > 32_767) return null;
+    if (typeof p.d !== 'string' || p.d.length < 4 || p.d.length > 4096 || !/^[A-Za-z0-9+/=]+$/.test(p.d)) return null;
+    payload = { r: p.r, i: p.i, p: p.p, d: p.d };
   }
   if (!payload) return null;
   return {

@@ -8,13 +8,108 @@
 
 export const PROXIMITY_FULL_DIST = 7;
 export const PROXIMITY_MAX_DIST = 36;
+const RELAY_FALLBACK_MS = 4200;
+const RELAY_SAMPLE_RATE = 11_025;
+const RELAY_FRAME_SAMPLES = 1764; // ~160 ms mono @ 11,025 Hz (even length for 4-bit ADPCM)
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-const ICE_SERVERS = [
-  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun2.l.google.com:19302'] },
-  { urls: 'stun:stun.cloudflare.com:3478' }
+const IMA_INDEX_TABLE = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
+const IMA_STEP_TABLE = [
+  7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107,
+  118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963,
+  1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894,
+  6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
 ];
+
+export function downsampleLinear(input, inRate, outRate = RELAY_SAMPLE_RATE) {
+  if (!input?.length || !Number.isFinite(inRate) || inRate <= 0) return new Float32Array(0);
+  if (Math.abs(inRate - outRate) < 1) {
+    const even = input.length & ~1;
+    return input.subarray ? input.subarray(0, even) : new Float32Array(input.slice(0, even));
+  }
+  const outLen = Math.max(0, Math.floor((input.length * outRate) / inRate + 1e-6));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const pos = (i * inRate) / outRate;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const a = input[idx] || 0;
+    const b = input[Math.min(idx + 1, input.length - 1)] || a;
+    out[i] = a + (b - a) * frac;
+  }
+  return out;
+}
+
+export function encodeImaAdpcm(samples, initState = { predictor: 0, index: 0 }) {
+  const len = samples.length & ~1;
+  const out = new Uint8Array(len >> 1);
+  let predictor = clamp(Math.round(initState.predictor || 0), -32768, 32767);
+  let index = clamp(Math.round(initState.index || 0), 0, 88);
+  let sumSq = 0;
+  for (let i = 0; i < len; i++) {
+    const f = clamp(samples[i], -1, 1);
+    sumSq += f * f;
+    const pcm = Math.round(f * 32767);
+    let diff = pcm - predictor;
+    let code = 0;
+    if (diff < 0) { code = 8; diff = -diff; }
+    const step = IMA_STEP_TABLE[index];
+    let diffq = step >> 3;
+    if (diff >= step) { code |= 4; diff -= step; diffq += step; }
+    if (diff >= (step >> 1)) { code |= 2; diff -= (step >> 1); diffq += (step >> 1); }
+    if (diff >= (step >> 2)) { code |= 1; diffq += (step >> 2); }
+    predictor = clamp(predictor + (code & 8 ? -diffq : diffq), -32768, 32767);
+    index = clamp(index + IMA_INDEX_TABLE[code], 0, 88);
+    if ((i & 1) === 0) out[i >> 1] = code & 0x0f;
+    else out[i >> 1] |= (code & 0x0f) << 4;
+  }
+  return { data: out, predictor, index, rms: len ? Math.sqrt(sumSq / len) : 0 };
+}
+
+export function decodeImaAdpcm(bytes, initPredictor = 0, initIndex = 0) {
+  const out = new Float32Array(bytes.length * 2);
+  let predictor = clamp(Math.round(initPredictor || 0), -32768, 32767);
+  let index = clamp(Math.round(initIndex || 0), 0, 88);
+  for (let b = 0; b < bytes.length; b++) {
+    const byte = bytes[b];
+    for (let n = 0; n < 2; n++) {
+      const code = n === 0 ? (byte & 0x0f) : ((byte >> 4) & 0x0f);
+      const step = IMA_STEP_TABLE[index];
+      let diffq = step >> 3;
+      if (code & 4) diffq += step;
+      if (code & 2) diffq += (step >> 1);
+      if (code & 1) diffq += (step >> 2);
+      predictor = clamp(predictor + (code & 8 ? -diffq : diffq), -32768, 32767);
+      index = clamp(index + IMA_INDEX_TABLE[code], 0, 88);
+      out[b * 2 + n] = predictor / 32768;
+    }
+  }
+  return out;
+}
+
+function bytesToBase64(bytes) {
+  if (typeof Buffer !== 'undefined') return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function base64ToBytes(b64) {
+  if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(b64, 'base64'));
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+const DEFAULT_ICE_SERVERS = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun3.l.google.com:19302', 'stun:stun4.l.google.com:19302'] },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.relay.metered.ca:80' }
+];
+const iceServers = () => Array.isArray(globalThis.CAMPUS_ICE_SERVERS) && globalThis.CAMPUS_ICE_SERVERS.length
+  ? globalThis.CAMPUS_ICE_SERVERS : DEFAULT_ICE_SERVERS;
 
 /* Pure spatial mix computation used per-frame and covered by unit tests. */
 export function computeSpatialMix(listener, listenerYaw, speakerPose, {
@@ -74,6 +169,11 @@ export class VoiceChat {
     this.audioCtx = null;
     this.localAnalyser = null;
     this.localSrc = null;
+    this.relayProc = null;
+    this.relaySink = null;
+    this.relayBuf = [];
+    this.relayAdpcm = { predictor: 0, index: 0 };
+    this.vadHoldUntil = -Infinity;
     this.localSpeaking = false;
     this.lastLocalTalkAt = -Infinity;
     this.rmsBuf = null;
@@ -92,11 +192,30 @@ export class VoiceChat {
     return typeof globalThis.RTCPeerConnection !== 'undefined' && typeof globalThis.navigator !== 'undefined';
   }
 
+  syncAudioSession() {
+    try {
+      if (globalThis.navigator?.audioSession) {
+        globalThis.navigator.audioSession.type = this.micTrack ? 'play-and-record' : 'playback';
+      }
+    } catch {}
+  }
+
   ensureAudioCtx() {
-    const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
-    if (!AudioCtx) return null;
-    if (!this.audioCtx) this.audioCtx = new AudioCtx();
-    if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
+    if (!this.audioCtx) {
+      const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!AudioCtx) return null;
+      this.audioCtx = new AudioCtx();
+      this.audioCtx.onstatechange = () => {
+        if (this.audioCtx?.state === 'running') {
+          this.ensureRelayCapture();
+          this.onState();
+        }
+      };
+    }
+    const state = this.audioCtx.state;
+    if (state === 'suspended' || state === 'interrupted') {
+      this.audioCtx.resume?.().catch(() => {});
+    }
     return this.audioCtx;
   }
 
@@ -116,7 +235,9 @@ export class VoiceChat {
   }
 
   unlockPlayback() {
+    this.syncAudioSession();
     const ctx = this.ensureAudioCtx();
+    if (ctx?.state === 'running' && this.micTrack && !this.relayProc) this.ensureRelayCapture();
     let retried = false;
     for (const entry of this.conns.values()) {
       if (ctx && entry.stream && !entry.source && ctx.state === 'running') {
@@ -138,9 +259,33 @@ export class VoiceChat {
     return retried;
   }
 
+  isPeerP2pConnected(entry) {
+    const cs = entry?.pc?.connectionState;
+    const ics = entry?.pc?.iceConnectionState;
+    return cs === 'connected' || ics === 'connected' || ics === 'completed';
+  }
+
+  isPeerRelayReady(entry, now = Date.now()) {
+    if (!entry) return false;
+    if (now - entry.lastRelayAt < 6000) return true;
+    if (this.isPeerP2pConnected(entry)) return false;
+    return !entry.pc || now - entry.createdAt >= RELAY_FALLBACK_MS;
+  }
+
+  shouldRelayAudio(now = Date.now()) {
+    for (const entry of this.conns.values()) {
+      if (!this.isPeerP2pConnected(entry) && (!entry.pc || now - entry.createdAt >= RELAY_FALLBACK_MS)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   hasBlockedAudio() {
     const waRunning = this.audioCtx?.state === 'running';
+    const now = Date.now();
     for (const entry of this.conns.values()) {
+      if (now - entry.lastRelayAt < 2500 && !waRunning) return true;
       if (!entry.stream) continue;
       const elPaused = entry.autoplayBlocked || !!entry.audioEl?.paused;
       if (elPaused && (!waRunning || !entry.waGain)) return true;
@@ -151,8 +296,15 @@ export class VoiceChat {
   connectedPeerCount() {
     let n = 0;
     for (const entry of this.conns.values()) {
-      const state = entry.pc?.connectionState || entry.pc?.iceConnectionState;
-      if (state === 'connected' || state === 'completed') n++;
+      if (this.isPeerP2pConnected(entry)) n++;
+    }
+    return n;
+  }
+
+  relayPeerCount(now = Date.now()) {
+    let n = 0;
+    for (const entry of this.conns.values()) {
+      if (!this.isPeerP2pConnected(entry) && this.isPeerRelayReady(entry, now)) n++;
     }
     return n;
   }
@@ -233,6 +385,7 @@ export class VoiceChat {
     if (this.micTrack && this.micTrack.readyState === 'live') return true;
     this.micRequested = true;
     try {
+      this.syncAudioSession();
       const stream = await globalThis.navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: false
@@ -246,6 +399,7 @@ export class VoiceChat {
           this.localAnalyser = this.audioCtx.createAnalyser();
           this.localAnalyser.fftSize = 256;
           this.localSrc.connect(this.localAnalyser);
+          this.ensureRelayCapture();
         } catch {}
       }
       this.enabled = true;
@@ -298,19 +452,68 @@ export class VoiceChat {
     }
   }
 
+  ensureRelayCapture() {
+    const ctx = this.audioCtx;
+    if (this.relayProc || !ctx || !this.localSrc || typeof ctx.createScriptProcessor !== 'function') return;
+    try {
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      const sink = ctx.createGain();
+      sink.gain.value = 0;
+      this.relayBuf = [];
+      this.relayAdpcm = { predictor: 0, index: 0 };
+      proc.onaudioprocess = ev => {
+        if (this.effectivelyMuted || !this.shouldRelayAudio()) {
+          this.relayBuf.length = 0;
+          return;
+        }
+        const down = downsampleLinear(ev.inputBuffer.getChannelData(0), ctx.sampleRate || 48_000, RELAY_SAMPLE_RATE);
+        for (let i = 0; i < down.length; i++) this.relayBuf.push(down[i]);
+        while (this.relayBuf.length >= RELAY_FRAME_SAMPLES) {
+          const chunk = new Float32Array(this.relayBuf.splice(0, RELAY_FRAME_SAMPLES));
+          const startP = this.relayAdpcm.predictor;
+          const startI = this.relayAdpcm.index;
+          const enc = encodeImaAdpcm(chunk, this.relayAdpcm);
+          this.relayAdpcm = { predictor: enc.predictor, index: enc.index };
+          const now = performance.now();
+          if (enc.rms > .012) this.vadHoldUntil = now + 450;
+          if (now <= this.vadHoldUntil) {
+            this.network.sendSignal('all', 'voice-pcm', {
+              r: RELAY_SAMPLE_RATE, i: startI, p: startP, d: bytesToBase64(enc.data)
+            }).catch(() => {});
+          }
+        }
+      };
+      this.localSrc.connect(proc);
+      proc.connect(sink);
+      sink.connect(ctx.destination);
+      this.relayProc = proc;
+      this.relaySink = sink;
+    } catch {}
+  }
+
   stopMic() {
+    if (this.relayProc) {
+      try { this.relayProc.onaudioprocess = null; this.relayProc.disconnect(); } catch {}
+      this.relayProc = null;
+    }
+    if (this.relaySink) {
+      try { this.relaySink.disconnect(); } catch {}
+      this.relaySink = null;
+    }
+    this.relayBuf = [];
     if (this.localSrc) {
       try { this.localSrc.disconnect(); } catch {}
       this.localSrc = null;
     }
     this.localAnalyser = null;
     if (this.localStream) {
-      for (const track of this.localStream.getTracks()) track.stop();
+      for (const track of this.localStream.getTracks?.() || []) track.stop?.();
     }
     this.localStream = null;
     this.micTrack = null;
     this.micMuted = true;
     this.pttHeld = false;
+    this.syncAudioSession();
     if (this.localSpeaking) {
       this.localSpeaking = false;
       this.onSpeaking('self', false);
@@ -355,7 +558,16 @@ export class VoiceChat {
   async negotiatePeer(entry, opts = {}) {
     const pc = entry.pc;
     if (!pc || pc.signalingState === 'closed') return;
-    if (pc.signalingState !== 'stable' || entry.makingOffer) {
+    if (pc.signalingState !== 'stable') {
+      if (opts.forceRollback && !entry.makingOffer) {
+        await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+      }
+      if (pc.signalingState !== 'stable') {
+        entry.needsNegotiation = true;
+        return;
+      }
+    }
+    if (entry.makingOffer) {
       entry.needsNegotiation = true;
       return;
     }
@@ -412,7 +624,7 @@ export class VoiceChat {
   connectPeer(peerId, name) {
     const me = this.network?.session?.id;
     if (!me || typeof globalThis.RTCPeerConnection === 'undefined') return null;
-    const pc = new globalThis.RTCPeerConnection({ iceServers: ICE_SERVERS, iceCandidatePoolSize: 2 });
+    const pc = new globalThis.RTCPeerConnection({ iceServers: iceServers(), iceCandidatePoolSize: 2 });
     const entry = {
       peerId,
       name,
@@ -422,12 +634,17 @@ export class VoiceChat {
       needsNegotiation: false,
       ignoreOffer: false,
       initialConnecting: true,
+      restartedIce: false,
       signalGen: 0,
       seenInRoom: false,
       createdAt: Date.now(),
       lastSignalAt: 0,
+      lastRelayAt: -Infinity,
+      relayNextAt: 0,
       retryTimer: 0,
+      iceStallTimer: 0,
       autoplayBlocked: false,
+      analyserActive: false,
       stream: null,
       audioEl: null,
       source: null,
@@ -435,6 +652,9 @@ export class VoiceChat {
       panner: null,
       waGain: null,
       analyser: null,
+      relayFilter: null,
+      relayPanner: null,
+      relayGain: null,
       speaking: false,
       lastSpeakAt: -Infinity,
       remoteState: { enabled: true, muted: true, mode: 'proximity' },
@@ -466,15 +686,40 @@ export class VoiceChat {
       entry.retryTimer = setTimeout(() => {
         entry.retryTimer = 0;
         if (this.conns.get(peerId) !== entry || pc.signalingState === 'closed') return;
-        if (pc.iceConnectionState === 'failed' || pc.connectionState === 'failed') {
+        if (!this.isPeerP2pConnected(entry)) {
           pc.restartIce?.();
-          if (!entry.polite || pc.signalingState === 'stable') this.negotiatePeer(entry, { iceRestart: true });
+          if (!entry.polite) this.negotiatePeer(entry, { iceRestart: true, forceRollback: true });
+          else if (pc.signalingState === 'stable' && this.micTrack) this.negotiatePeer(entry, { iceRestart: true });
         }
       }, 900);
     };
 
+    const watchIceStall = () => {
+      if (this.isPeerP2pConnected(entry)) {
+        entry.restartedIce = false;
+        if (entry.iceStallTimer) { clearTimeout(entry.iceStallTimer); entry.iceStallTimer = 0; }
+        return;
+      }
+      if (entry.iceStallTimer || pc.signalingState === 'closed') return;
+      entry.iceStallTimer = setTimeout(() => {
+        entry.iceStallTimer = 0;
+        if (this.conns.get(peerId) !== entry || pc.signalingState === 'closed') return;
+        if (!this.isPeerP2pConnected(entry)) {
+          if (!entry.restartedIce) {
+            entry.restartedIce = true;
+            pc.restartIce?.();
+            if (!entry.polite) this.negotiatePeer(entry, { iceRestart: true, forceRollback: true });
+          }
+          // Activates encrypted WSS audio relay fallback seamlessly across symmetric mobile NATs.
+          this.onState();
+        }
+      }, RELAY_FALLBACK_MS);
+      entry.iceStallTimer?.unref?.();
+    };
+
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') scheduleRecovery();
+      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') scheduleRecovery();
+      watchIceStall();
       this.onState();
     };
 
@@ -488,19 +733,40 @@ export class VoiceChat {
     };
 
     pc.oniceconnectionstatechange = () => {
-      if (pc.iceConnectionState === 'failed') scheduleRecovery();
+      if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') scheduleRecovery();
+      watchIceStall();
       this.onState();
     };
 
     pc.ontrack = event => {
       const stream = event.streams?.[0] || new MediaStream([event.track]);
-      if (event.track) event.track.onunmute = () => this.unlockPlayback();
+      if (event.track) event.track.onunmute = () => {
+        this.setupRemoteAudio(entry, stream);
+        this.unlockPlayback();
+      };
       this.setupRemoteAudio(entry, stream);
       this.onState();
     };
 
+    watchIceStall();
     if (!entry.polite) this.negotiatePeer(entry);
     return entry;
+  }
+
+  buildSpatialChain(ctx) {
+    if (!ctx || typeof ctx.createGain !== 'function') return null;
+    const filter = typeof ctx.createBiquadFilter === 'function' ? ctx.createBiquadFilter() : null;
+    if (filter) { filter.type = 'lowpass'; filter.frequency.value = 18_000; }
+    const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    let tail = null;
+    const head = filter || panner || gain;
+    if (filter) tail = filter;
+    if (panner) { if (tail) tail.connect(panner); tail = panner; }
+    if (tail) tail.connect(gain);
+    gain.connect(ctx.destination);
+    return { head, filter, panner, gain };
   }
 
   ensureWebAudioGraph(entry, stream) {
@@ -511,19 +777,52 @@ export class VoiceChat {
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 18_000;
-      const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
-      const waGain = ctx.createGain();
-      waGain.gain.value = 0;
+      const chain = this.buildSpatialChain(ctx);
+      if (!chain) return;
       source.connect(analyser);
-      source.connect(filter);
-      if (panner) { filter.connect(panner); panner.connect(waGain); }
-      else filter.connect(waGain);
-      waGain.connect(ctx.destination);
-      Object.assign(entry, { source, filter, panner, waGain, analyser });
+      source.connect(chain.head);
+      Object.assign(entry, { source, analyser, filter: chain.filter, panner: chain.panner, waGain: chain.gain });
     } catch {}
+  }
+
+  ensureRelayGraph(entry, ctx) {
+    if (!ctx || entry.relayGain) return;
+    try {
+      const chain = this.buildSpatialChain(ctx);
+      if (!chain) return;
+      Object.assign(entry, { relayHead: chain.head, relayFilter: chain.filter, relayPanner: chain.panner, relayGain: chain.gain });
+    } catch {}
+  }
+
+  handleRelayPcm(entry, payload) {
+    if (this.deafened || this.peerMutes.has(entry.peerId)) return;
+    const hasLiveP2p = this.isPeerP2pConnected(entry) &&
+      entry.stream?.getAudioTracks?.().some(t => t.readyState === 'live' && !t.muted);
+    if (hasLiveP2p) return;
+    const prevRecent = Date.now() - entry.lastRelayAt < 6000;
+    entry.lastRelayAt = Date.now();
+    if (!prevRecent) this.onState();
+    const ctx = this.audioCtx || this.ensureAudioCtx();
+    if (!ctx || typeof ctx.createBuffer !== 'function' || typeof ctx.createBufferSource !== 'function') return;
+    this.ensureRelayGraph(entry, ctx);
+    if (!entry.relayHead) return;
+    const samples = decodeImaAdpcm(base64ToBytes(payload.d), payload.p, payload.i);
+    if (!samples.length) return;
+    let sumSq = 0;
+    for (let i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i];
+    if (Math.sqrt(sumSq / samples.length) > .015) entry.lastSpeakAt = performance.now();
+    if (ctx.state === 'suspended' || ctx.state === 'interrupted') return;
+    const buf = ctx.createBuffer(1, samples.length, payload.r);
+    buf.getChannelData(0).set(samples);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(entry.relayHead);
+    const nowT = ctx.currentTime;
+    if (!entry.relayNextAt || entry.relayNextAt < nowT + .01 || entry.relayNextAt > nowT + .35) {
+      entry.relayNextAt = nowT + .06;
+    }
+    src.start(entry.relayNextAt);
+    entry.relayNextAt += buf.duration;
   }
 
   ensureRemoteTracksBound(entry) {
@@ -541,7 +840,11 @@ export class VoiceChat {
   setupRemoteAudio(entry, stream) {
     const existingTrack = entry.stream?.getAudioTracks?.()[0];
     const nextTrack = stream?.getAudioTracks?.()[0];
-    if (entry.audioEl && existingTrack && nextTrack && existingTrack === nextTrack) return;
+    if (entry.audioEl && existingTrack && nextTrack && existingTrack === nextTrack) {
+      if (entry.audioEl.srcObject !== stream) entry.audioEl.srcObject = stream;
+      if (entry.audioEl.paused) entry.audioEl.play?.().catch(() => {});
+      return;
+    }
     for (const key of ['source', 'filter', 'panner', 'waGain', 'analyser']) {
       if (entry[key]) {
         try { entry[key].disconnect(); } catch {}
@@ -593,7 +896,7 @@ export class VoiceChat {
       }
       return;
     }
-    if (sig.toId !== me) return;
+    if (sig.toId !== me && !(sig.toId === 'all' && sig.kind === 'voice-pcm')) return;
     let entry = this.conns.get(sig.fromId);
     if (!entry) {
       const peerName = this.network.peers.get(sig.fromId)?.peer?.name || sig.fromName || 'Explorer';
@@ -648,6 +951,8 @@ export class VoiceChat {
           await pc.addIceCandidate(sig.payload);
         }
       } catch {}
+    } else if (sig.kind === 'voice-pcm') {
+      this.handleRelayPcm(entry, sig.payload);
     }
   }
 
@@ -696,7 +1001,8 @@ export class VoiceChat {
       });
       const elPlaying = !!(entry.audioEl && !entry.audioEl.paused && !entry.autoplayBlocked);
       if (entry.audioEl) {
-        const muteEl = this.deafened || this.peerMutes.has(peerId) || !mix.audible;
+        // Keep element unmuted unless deafened/peer-muted so iOS Safari does not suspend its WebRTC decoder pipeline.
+        const muteEl = this.deafened || this.peerMutes.has(peerId);
         if (entry.audioEl.muted !== muteEl) entry.audioEl.muted = muteEl;
         entry.audioEl.volume = mix.audible ? clamp(mix.gain, 0, 1) : 0;
       }
@@ -710,11 +1016,20 @@ export class VoiceChat {
         if (entry.filter) entry.filter.frequency.setTargetAtTime(mix.freq, nowT, .06);
         if (entry.panner) entry.panner.pan.setTargetAtTime(mix.pan, nowT, .045);
       }
+      if (entry.relayGain && ctx) {
+        const relayTarget = waRunning && mix.audible ? mix.gain : 0;
+        entry.relayGain.gain.setTargetAtTime(relayTarget, nowT, .045);
+        if (entry.relayFilter) entry.relayFilter.frequency.setTargetAtTime(mix.freq, nowT, .06);
+        if (entry.relayPanner) entry.relayPanner.pan.setTargetAtTime(mix.pan, nowT, .045);
+      }
       if (mix.audible) {
+        let rms = 0;
         if (entry.analyser) {
-          const rms = this.readRms(entry.analyser);
+          rms = this.readRms(entry.analyser);
+          if (rms > .001) entry.analyserActive = true;
           if (rms > .016) entry.lastSpeakAt = time;
-        } else if (pollStats && entry.pc?.getStats) {
+        }
+        if ((!entry.analyser || !entry.analyserActive) && pollStats && entry.pc?.getStats) {
           entry.pc.getStats().then(stats => {
             stats.forEach(rep => {
               if (rep.type === 'inbound-rtp' && rep.kind === 'audio' && (rep.audioLevel || 0) > .015) {
@@ -759,12 +1074,14 @@ export class VoiceChat {
       entry.audioEl = null;
     }
     entry.autoplayBlocked = false;
-    for (const key of ['source', 'filter', 'panner', 'waGain', 'analyser']) {
+    for (const key of ['source', 'filter', 'panner', 'waGain', 'analyser', 'relayFilter', 'relayPanner', 'relayGain']) {
       if (entry[key]) {
         try { entry[key].disconnect(); } catch {}
         entry[key] = null;
       }
     }
+    entry.relayHead = null;
+    entry.relayNextAt = 0;
     entry.stream = null;
   }
 
@@ -773,6 +1090,8 @@ export class VoiceChat {
     if (!entry) return;
     if (entry.retryTimer) clearTimeout(entry.retryTimer);
     entry.retryTimer = 0;
+    if (entry.iceStallTimer) clearTimeout(entry.iceStallTimer);
+    entry.iceStallTimer = 0;
     if (entry.speaking) {
       entry.speaking = false;
       this.onSpeaking(peerId, false);
