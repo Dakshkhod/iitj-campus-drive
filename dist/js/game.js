@@ -237,8 +237,10 @@ async function start() {
     const modeBtn = $('voice-mode-btn');
     if (!dock || !modeBtn) return;
     const open = force ?? dock.hidden;
+    if (open) closeTouchPopovers('voice');
     dock.hidden = !open;
     modeBtn.setAttribute('aria-expanded', String(open));
+    scheduleTouchLayout();
   }
   function nearestVoiceDistance() {
     let min = Infinity;
@@ -2225,6 +2227,7 @@ async function start() {
   }
 
   function openPanel(kind) {
+    closeTouchPopovers();
     rpDirector.skip();
     if (panel.open && kind === activePanel) { panel.close(); return; }
     releaseLook();
@@ -2487,17 +2490,21 @@ async function start() {
 
   function toggleEmoteBar(force) {
     const next = force ?? $('emote-bar').hidden;
+    if (next) closeTouchPopovers('emote');
     $('emote-bar').hidden = !next;
     $('toggle-emote').setAttribute('aria-pressed', String(next));
+    scheduleTouchLayout();
   }
 
   function toggleChat(force) {
     if (!network.session) return;
     chatVisible = force ?? !chatVisible;
+    if (chatVisible) closeTouchPopovers('chat');
     clearTimeout(chatPeekTimer);
     $('chat-dock').classList.toggle('peek', !chatVisible);
     $('chat-dock').hidden = !chatVisible;
     $('toggle-chat').setAttribute('aria-pressed', String(chatVisible));
+    scheduleTouchLayout();
   }
 
   const rideSeats = new Set(['cycle', 'scooter', 'car']);
@@ -4007,7 +4014,7 @@ async function start() {
   $('fast-travel').onclick = travelToSelection;
   $('photo-close').onclick = () => { $('photo-card').hidden = true; };
 
-  for (const id of ['open-map', 'mini-open']) $(id).onclick = () => openPanel('map');
+  for (const id of ['open-map', 'mini-open', 'm-map']) if ($(id)) $(id).onclick = () => openPanel('map');
   for (const id of ['open-life', 'open-life-card', 'm-life']) {
     if ($(id)) $(id).onclick = () => openPanel('life');
   }
@@ -4086,10 +4093,63 @@ async function start() {
   $('stop-circuit').onclick = cancelCourse;
   $('close-panel').onclick = () => panel.close();
   const moreMenu = $('more-menu');
+  var touchLayoutRaf = 0;
+  function syncTouchLayout() {
+    const rootStyle = document.documentElement.style;
+    if (!isTouch() || creatorOpen) {
+      rootStyle.removeProperty('--hud-top');
+      rootStyle.removeProperty('--speakers-top');
+      rootStyle.removeProperty('--top-dock');
+      return;
+    }
+    const barRect = document.querySelector('.toolbar')?.getBoundingClientRect();
+    const hudTop = barRect && barRect.height ? Math.ceil(barRect.bottom + 8) : 54;
+    rootStyle.setProperty('--hud-top', hudTop + 'px');
+    const missionRect = $('mission')?.getBoundingClientRect();
+    const speakersTop = Math.ceil(Math.max(hudTop + 34, missionRect && missionRect.height ? missionRect.bottom + 8 : hudTop + 36));
+    rootStyle.setProperty('--speakers-top', speakersTop + 'px');
+    const modeEl = document.querySelector('.mode-list');
+    const modeClosed = modeEl && !modeEl.classList.contains('open') ? modeEl.getBoundingClientRect() : null;
+    const locRect = document.querySelector('.location')?.getBoundingClientRect();
+    const leftFloor = Math.ceil(Math.max(modeClosed?.height ? modeClosed.bottom + 8 : 0, locRect?.height ? locRect.bottom + 8 : 0));
+    const topDock = window.innerWidth <= 760 ? Math.max(speakersTop, leftFloor) : speakersTop;
+    rootStyle.setProperty('--top-dock', topDock + 'px');
+  }
+  function scheduleTouchLayout() {
+    if (touchLayoutRaf) return;
+    touchLayoutRaf = requestAnimationFrame(() => {
+      touchLayoutRaf = 0;
+      syncTouchLayout();
+    });
+  }
   const setMore = open => {
+    if (open) closeTouchPopovers('more');
     moreMenu.hidden = !open;
     $('more').setAttribute('aria-expanded', String(open));
+    scheduleTouchLayout();
   };
+  function closeTouchPopovers(except = '') {
+    const more = $('more-menu');
+    const modesEl = document.querySelector('.mode-list');
+    if (except !== 'more' && more && !more.hidden) {
+      more.hidden = true;
+      $('more').setAttribute('aria-expanded', 'false');
+    }
+    if (except !== 'emote' && !$('emote-bar').hidden) {
+      $('emote-bar').hidden = true;
+      $('toggle-emote').setAttribute('aria-pressed', 'false');
+    }
+    if (except !== 'voice' && !$('voice-dock').hidden) {
+      $('voice-dock').hidden = true;
+      $('voice-mode-btn')?.setAttribute('aria-expanded', 'false');
+    }
+    if (except !== 'chat' && isTouch() && chatVisible) {
+      chatVisible = false;
+      $('chat-dock').hidden = true;
+      $('toggle-chat')?.setAttribute('aria-pressed', 'false');
+    }
+    if (except !== 'mode') modesEl?.classList.remove('open');
+  }
   $('more').onclick = event => { event.stopPropagation(); setMore(moreMenu.hidden); };
   moreMenu.addEventListener('click', event => { if (event.target.closest('button') && event.target.closest('#sound') === null) setMore(false); });
   document.addEventListener('touchend', () => voice?.unlockPlayback(), { passive: true, capture: true });
@@ -4098,6 +4158,9 @@ async function start() {
     voice?.unlockPlayback();
     if (!moreMenu.hidden && !event.target.closest('.more-wrap')) setMore(false);
     if (!$('voice-dock').hidden && !event.target.closest('#voice-dock, #voice-mode-btn')) toggleVoiceDock(false);
+    if (!$('emote-bar').hidden && !event.target.closest('#emote-bar, #toggle-emote')) toggleEmoteBar(false);
+    if (isTouch() && chatVisible && !event.target.closest('#chat-dock, #toggle-chat')) toggleChat(false);
+    scheduleTouchLayout();
   });
   setTimeout(() => document.querySelector('.key-help')?.classList.add('faded'), 25_000);
   $('camera').onclick = camera;
@@ -4305,6 +4368,7 @@ async function start() {
   $('creator-close').onclick = () => {
     player.setProfile(activeShift?.uniformProfile || identity.profile);
     closeCreator();
+    scheduleTouchLayout();
   };
   $('creator-form').onsubmit = event => {
     event.preventDefault();
@@ -4322,6 +4386,7 @@ async function start() {
     voice?.unlockPlayback();
     if (!soundMutedByUser && !audio.enabled) audio.toggle().then(() => syncSoundUi()).catch(() => {});
     closeCreator();
+    scheduleTouchLayout();
     updateRpHud();
     say('Welcome to IITJ, ' + chosenName + '!');
     if (wasFirst && isTouch()) {
@@ -4357,14 +4422,25 @@ async function start() {
   const modeList = document.querySelector('.mode-list');
   for (const button of document.querySelectorAll('[data-mode]')) {
     button.onclick = () => {
-      if (isTouch() && !modeList.classList.contains('open')) { modeList.classList.add('open'); return; }
+      if (isTouch() && !modeList.classList.contains('open')) {
+        closeTouchPopovers('mode');
+        modeList.classList.add('open');
+        return;
+      }
       modeList.classList.remove('open');
       chooseTransport(button.dataset.mode);
+      scheduleTouchLayout();
     };
   }
   document.addEventListener('pointerdown', event => {
     if (modeList.classList.contains('open') && !event.target.closest('.mode-list')) modeList.classList.remove('open');
   });
+  if (typeof ResizeObserver !== 'undefined') {
+    const hudObserver = new ResizeObserver(scheduleTouchLayout);
+    for (const el of [document.querySelector('.toolbar'), $('mission'), modeList, document.querySelector('.location')]) {
+      if (el) hudObserver.observe(el);
+    }
+  }
   for (const button of document.querySelectorAll('[data-hold]')) {
     button.onpointerdown = event => {
       try { button.setPointerCapture(event.pointerId); } catch {}
@@ -4764,7 +4840,7 @@ async function start() {
     if (document.hidden) { resetInput(); persist(); }
     else voice?.unlockPlayback();
   });
-  window.addEventListener('resize', () => { world.resize(); redrawMaps(); });
+  window.addEventListener('resize', () => { world.resize(); redrawMaps(); scheduleTouchLayout(); });
   panel.addEventListener('close', () => {
     activePanel = '';
     panel.classList.remove('wide');
@@ -4778,6 +4854,7 @@ async function start() {
   });
 
   selectTarget();
+  syncTouchLayout();
   world.setDayPhase(dayPhaseNow());
   fleet.update(player);
   students.update(0, player, world.night);

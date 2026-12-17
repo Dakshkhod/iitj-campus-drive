@@ -115,16 +115,32 @@
         <div class="more-wrap">
           <button id="more" class="tool" aria-label="More options" aria-haspopup="true" aria-expanded="false" title="More"><svg><use href="#i-more"/></svg></button>
           <div id="more-menu" class="more-menu glass" role="menu" hidden>
-            <button id="m-life" class="touch-only" role="menuitem"><svg><use href="#i-briefcase"/></svg><span>Jobs &amp; Campus Life</span></button>
-            <button id="m-passport" class="touch-only" role="menuitem"><svg><use href="#i-book"/></svg><span>Passport</span></button>
-            <button id="m-circuit" class="touch-only" role="menuitem"><svg><use href="#i-flag"/></svg><span>Time trials</span></button>
-            <button id="camera" role="menuitem" aria-label="Change camera"><svg><use href="#i-camera"/></svg><span>Camera</span><kbd>C</kbd></button>
-            <button id="light" role="menuitem" aria-label="Change time of day"><svg><use href="#i-sun"/></svg><span>Time of day</span><kbd>T</kbd></button>
-            <button id="sound" role="menuitem" aria-label="Enable game audio" aria-pressed="false"><svg><use href="#i-mute"/></svg><span>Sound</span></button>
-            <button id="customize" role="menuitem" aria-label="Customize character"><svg><use href="#i-user"/></svg><span>Character</span><kbd>P</kbd></button>
-            <button id="help" role="menuitem" aria-label="Show game controls"><svg><use href="#i-help"/></svg><span>Controls &amp; settings</span><kbd>H</kbd></button>
-            <button id="m-recover" class="touch-only" role="menuitem"><svg><use href="#i-recover"/></svg><span>Back to road</span></button>
-            <button id="m-fullscreen" class="touch-only" role="menuitem" hidden><svg><use href="#i-expand"/></svg><span>Full screen</span></button>
+            <div class="menu-section touch-only">
+              <p class="menu-lbl">Campus &amp; Roles</p>
+              <div class="menu-grid">
+                <button id="m-map" class="touch-only" role="menuitem"><svg><use href="#i-map"/></svg><span>Campus Map</span></button>
+                <button id="m-life" class="touch-only" role="menuitem"><svg><use href="#i-briefcase"/></svg><span>Jobs &amp; Life</span></button>
+                <button id="m-passport" class="touch-only" role="menuitem"><svg><use href="#i-book"/></svg><span>Passport</span></button>
+                <button id="m-circuit" class="touch-only" role="menuitem"><svg><use href="#i-flag"/></svg><span>Time Trials</span></button>
+              </div>
+            </div>
+            <div class="menu-section">
+              <p class="menu-lbl">View &amp; World</p>
+              <div class="menu-grid">
+                <button id="camera" role="menuitem" aria-label="Change camera"><svg><use href="#i-camera"/></svg><span>Camera</span><kbd>C</kbd></button>
+                <button id="light" role="menuitem" aria-label="Change time of day"><svg><use href="#i-sun"/></svg><span>Time of Day</span><kbd>T</kbd></button>
+                <button id="customize" role="menuitem" aria-label="Customize character"><svg><use href="#i-user"/></svg><span>Character</span><kbd>P</kbd></button>
+                <button id="sound" role="menuitem" aria-label="Enable game audio" aria-pressed="false"><svg><use href="#i-mute"/></svg><span>Sound</span></button>
+              </div>
+            </div>
+            <div class="menu-section">
+              <p class="menu-lbl">Utility &amp; Help</p>
+              <div class="menu-grid">
+                <button id="m-recover" class="touch-only" role="menuitem"><svg><use href="#i-recover"/></svg><span>Road Reset</span></button>
+                <button id="m-fullscreen" class="touch-only" role="menuitem" hidden><svg><use href="#i-expand"/></svg><span>Full Screen</span></button>
+                <button id="help" role="menuitem" aria-label="Show game controls"><svg><use href="#i-help"/></svg><span>Controls &amp; Settings</span><kbd>H</kbd></button>
+              </div>
+            </div>
           </div>
         </div>
       </nav>
@@ -137,6 +153,7 @@
         <span id="rp-energy" class="rp-stat" title="Energy — eat/drink at Tapri or Shamiyana to refill">⚡100</span>
         <span id="rp-hp" class="rp-stat rp-hp" title="Health — visit PHC or drink Chai to heal">❤️100</span>
         <span id="rp-heat" class="rp-heat" hidden>★1</span>
+        <span class="rp-life-cue touch-only" aria-hidden="true">Jobs ▾</span>
       </div>
       <div class="mission-top">
         <span class="mission-icon"><svg><use href="#i-pin"/></svg></span>
