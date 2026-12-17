@@ -1,65 +1,64 @@
 # IITJ Campus Drive
 
-A standalone browser game for exploring the IIT Jodhpur campus on foot, by bicycle, on a scooter, or by car. The public Vercel deployment serves the game, including free roam, the passport and the time trials. For live Wi-Fi rooms, run the included LAN server on a computer on your network.
+A standalone 3D browser game for exploring the **IIT Jodhpur** campus on foot, by bicycle, on a scooter, or by car — featuring live multiplayer, voice chat, and a Campus Life & Roleplay mode.
 
-## Play locally
+**Live deployment:** https://iitj-campus-drive.vercel.app
 
-With Node.js 18 or newer, start the server from this folder.
+## Highlights
+
+- **Open Campus & Walk-in Venues:** Roam real IITJ roads, hostels, academic wings, sports grounds, and landmarks across dynamic time-of-day lighting (`Dawn` → `Night`). Step inside walk-in venues including **PHC**, **Library**, **LHC**, **Akash Sports Complex**, **New Tapri**, and **Shamiyana** stalls.
+- **Campus Life & Career Roleplay (`L`):** Clock into 6 multi-stage campus roles — *Shamiyana & Tapri Runner*, *Teaching & Lab Assistant*, *Campus Shuttle & EV Driver*, *IT & Maintenance Tech*, *PHC & Wellness Responder*, and *Campus Security Cadet* — complete with optional duty uniforms, service vehicles, daily contracts, skill progression, and animated 3D prop handoffs & scenes.
+- **Campus Activities & Security:** Order refreshments at café counters (`B`), earn study/sports payouts with Quizzes & Badminton drills, visit PHC for medical checkups, or deal with patrolling **IITJ Security Guards** (Invigilation, DoSA Hearings, Checkpost surrender, and Community Service).
+- **Multiplayer & Voice Chat (`G`, `Z`):** Join open campus servers or private rooms (up to 16 players) over end-to-end encrypted relays or local Wi-Fi. Includes **Proximity (GTA RP)** and **All-Room** voice chat, live player radar pins, map pings, ride-alongs, sparring (`J` / `K`), emotes (`Q`), selfies, races, and tag.
+- **Mobile & Desktop Ready:** Adapts automatically for touch devices with a floating thumbstick, driving pedals, swipe camera look, organized quick menu, and full-sheet panels.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| `WASD` / Arrow keys | Move and steer |
+| `Space` / `Shift` | Brake or drift / Sprint on foot |
+| `Enter` / `E` | Enter or exit vehicle / Interact with store, door, or job stop |
+| `1` `2` `3` `4` | Switch to Walk, Cycle, Scooter, or Car |
+| `L` / `B` | Campus Life & Jobs / Nearest café order menu |
+| `M` / `P` / `H` | Campus Map / Character customizer / Controls & sensitivity |
+| `F` | Interact with a nearby player (greet, hug, selfie, carry, race, tag, ride along) |
+| `J` / `K` | Spar on foot (Punch / Kick) |
+| `Q` / `Y` / `Z` | Emotes / Room chat / Microphone mute or Push-to-Talk |
+| `C` / `T` / `V` / `R` | Camera view / Time of day / Reset camera / Recover to road |
+
+> **Campus Map (`M`):** Drag to pan, scroll or pinch to zoom, select any building or ground point to set a route or fast travel, right-click or long-press to ping your room, and track teammates live.
+
+## Play Locally
+
+Requires **Node.js 18+**. Start the local server from the project root:
 
 ```powershell
 npm.cmd start
 ```
 
-Open **http://127.0.0.1:4173/** in a WebGL-capable browser. Pass another port as `npm.cmd start -- 4174` if needed. The game and all assets are served from `dist/`.
+Open `http://127.0.0.1:4173/` (pass another port with `npm.cmd start -- 4174`). All client assets are served from `dist/`.
 
-| Control | Action |
+### Play Together on Wi-Fi (LAN)
+
+1. Run the LAN host on one computer:
+   ```powershell
+   npm.cmd run lan
+   ```
+2. Open the printed **Wi-Fi URL** on devices on the same network (allow Node.js through the private network firewall if prompted).
+3. For **microphone access** on Wi-Fi devices, open the **HTTPS** address printed in the terminal and accept the local self-signed certificate once per device (or tap the mic icon twice to switch).
+4. Open **Multiplayer** (`G`), pick a name, and join the same room code or share the invite link.
+
+## Development & Tests
+
+| Command | Purpose |
 | --- | --- |
-| WASD or arrow keys | Move and steer |
-| Space | Brake |
-| Shift | Sprint on foot or pedal faster |
-| Move the mouse or drag on touch | Look around |
-| Enter / E | Get into a nearby vehicle or get out after slowing down |
-| 1 / 2 / 3 / 4 | Return to foot travel or find a cycle, scooter, or car |
-| C / T | Camera / time of day |
-| M / G / H | Campus map / multiplayer / controls |
-| F | Interact with a nearby player (greet, selfie, chai, race, tag, ride along) |
-| Q / Y | Emotes / room chat |
-| R | Recover to a nearby road or restart the active trial |
+| `npm.cmd test` | Run campus geometry/simulation tests and multiplayer/voice integration tests |
+| `npm.cmd run import-campus` | Refresh campus map layers & 3D assets from a sibling IITJ Maps checkout into `dist/` |
 
-Free roam starts on foot next to a parked car. More vehicles are parked outside lecture halls, hostels, and departments. The game keeps a vehicle where you leave it during the session. The chase camera follows the vehicle and settles behind it after you stop looking around. Use the map or travel buttons to find a ride. Student groups walk between real campus destinations, gather near tapris, play around the grounds, and take evening walks. Press T to cycle through lighting, including Night. On phones and tablets the HUD slims down to a minimap, a few tool buttons and mobile-game controls: a floating joystick on the left (walk in any direction, or steer), Run on foot, Gas, Brake/Reverse and Drift pedals in a vehicle, drag to look, pinch to zoom, and pop-up buttons to get in, order or interact. Resolution adapts to keep the frame rate smooth. Collect the eight Campus Passport stamps, enter either checkpoint time trial, or use the campus map to set a waypoint or fast travel. Stamps, distance and personal bests are saved in the current browser.
+## Attribution & Licenses
 
-## Campus map
+Campus geometry and landmark models are derived from **IITJ Maps**, with supplemental skatepark and crossing details from OpenStreetMap saved in `dist/data/campus-details.json`.
 
-Press **M** for the full map. Drag to pan, scroll or pinch to zoom (or use **+**/**−**, **WASD**), and click anything to select it: a landmark, any building or spot on the ground, a player or a ping. Double-click (or **Enter**) sets a waypoint with a route; **Fast travel** jumps there. Right-click or long-press pings the spot to everyone in your room. Select a player to **Track** them with a live route or **Go to** them. The minimap is a radar that turns with your camera, zooms out with speed and keeps off-screen players and waypoints pinned to its edge.
-
-## Play together online
-
-Open **Multiplayer** (G), pick a name and a room code, and share the invite link. Everyone in the room appears on the minimap and full map with their name and colour, along with their distance and ping in the room list. Online rooms connect through three public relays at once. Traffic is end-to-end encrypted with a key derived from the room code, and the relays see only an opaque topic, so treat the code as the room's password: a longer, less guessable code keeps a room private. Online rooms need the page to be served over HTTPS (or from localhost). Players on different networks share whichever relays they can both reach, and each message takes the fastest route. Remote players are replayed from timestamped positions with a small, self-adjusting buffer, so they move smoothly even on jittery mobile connections. A player who switches tabs stays visible and is shown as away.
-
-Near another player, press **F** to wave, high-five, fist-bump, hug, namaste, take a selfie together (the camera swings round and saves a photo), share chai, dance, start a race, play a two-minute game of tag, or hop on their cycle, scooty or car.
-
-## Voice chat
-
-Press **Z** or tap the mic in a room to talk. **Proximity** carries your voice to players within 36 m. **All Room** works like a radio: everyone in the room hears you, and you hear everyone, at any distance. The voice settings (the **Prox**/**Room** button) also have push-to-talk, a microphone picker and a level meter that shows whether the mic picks you up.
-
-Sound travels directly between players when their networks allow it. Otherwise it goes through the same encrypted relays as player positions, including one on port 443 for networks that block everything else. The mic follows headset changes and comes back after phone calls.
-
-## Play together on Wi-Fi
-
-1. On one computer, enter this folder and run `npm.cmd run lan`. Keep the server running while everyone plays.
-2. Open the **Wi-Fi** URL printed by the server on each device connected to the same network. If Windows prompts about the firewall, allow Node.js on your private network.
-3. Open **Multiplayer** in the game, enter a name, and join the same room code. The host can copy an invite link from the room panel.
-
-Browsers only allow the microphone on secure pages. For voice chat, use the **https** address the server also prints, and accept the certificate warning once on each device. Tapping the mic twice on the plain address switches over as well.
-
-Rooms support up to 16 players. You can see nearby players' names, position and travel mode in 3D. Parked vehicles and student activity are simulated independently on each device. Their positions also appear on the minimap and full campus map. Each player controls their own camera and activities. Room state lives in the host's server and ends when that server stops.
-
-## Campus data
-
-The game imports the published map layers and bundled overlay from the sibling IITJ Maps checkout. Real coordinates drive placement, routing, discovery and the minimap. The [skatepark footprint](https://www.openstreetmap.org/way/1525677939), six mapped crossings, and a short service path in the sports district come from a separate OpenStreetMap extract saved in `dist/data/campus-details.json`. Field, running track and crossing surface markings are illustrative and follow mapped footprints or positions. Detailed landmark meshes are baked from the existing 3D builders and Brain Tree OBJ using their existing placements and dimensions. Remaining mapped buildings use footprint-based geometry with inferred heights and façades. The world models campus exteriors on level ground.
-
-To refresh the imported map and models, run `npm.cmd run import-campus`. Pass the full IITJ Maps checkout path after `--` if the checkout is located elsewhere. The importer reads the source checkout and writes the game's assets in `dist/`.
-
-Run `npm.cmd test` to check coordinates, routes, collisions, movement, scene construction, and multiplayer updates between two live HTTP clients.
-
-Campus geometry and landmark models are from IITJ Maps. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL). Third-party license notices for the [Three.js engine](dist/vendor/three-LICENSE.txt), [Inter](dist/fonts/inter-OFL.txt) and [JetBrains Mono](dist/fonts/jetbrains-mono-OFL.txt) are included.
+- Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL)
+- [Three.js](dist/vendor/three-LICENSE.txt), [Inter](dist/fonts/inter-OFL.txt), and [JetBrains Mono](dist/fonts/jetbrains-mono-OFL.txt)
