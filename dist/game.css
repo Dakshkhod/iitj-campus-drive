@@ -352,6 +352,10 @@ main.creating .combat-pad,main.creating :is(.voice-dock,.voice-speakers,.securit
 .voice-vol span{display:flex;justify-content:space-between;align-items:center}
 .voice-vol output{font:650 .75rem var(--mono);color:var(--mint)}
 .voice-vol input{width:100%;accent-color:var(--mint)}
+#voice-mic-select{width:100%;min-height:34px;padding:5px 8px;border-radius:8px;border:1px solid var(--line);background:#10242e;color:#eceadf;font:600 .8rem Inter,sans-serif}
+.touch #voice-mic-select{min-height:38px;font-size:16px}
+.voice-meter{height:7px;border-radius:4px;background:#e7e8d01f;overflow:hidden}
+.voice-meter i{display:block;height:100%;border-radius:4px;background:var(--mint);transform:scaleX(0);transform-origin:left;transition:transform .07s linear}
 .voice-check{font-size:.8rem;color:#f0ece0;display:flex;align-items:center;gap:8px;cursor:pointer}
 .member-actions .pill[data-act=vmute][aria-pressed=true]{color:#ff9a8a;border-color:#ff9a8a85;background:#4a232085}
 /* Multiplayer peer actions, grouped */

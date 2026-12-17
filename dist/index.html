@@ -191,6 +191,12 @@
           <button type="button" class="pill" data-vptt="ptt" aria-pressed="false">Push-to-Talk (Hold Z)</button>
         </div>
       </div>
+      <div class="voice-sec" id="voice-mic-sec" hidden>
+        <label class="voice-lbl" for="voice-mic-select">Microphone</label>
+        <select id="voice-mic-select"></select>
+        <div class="voice-meter" role="img" aria-label="Microphone level"><i id="voice-meter"></i></div>
+        <p id="voice-mic-hint" class="voice-hint"></p>
+      </div>
       <label class="voice-vol">
         <span>Voice volume <output id="voice-vol-val">95%</output></span>
         <input id="voice-vol" type="range" min="0" max="1.5" step="0.05" value="0.95">

@@ -15,7 +15,8 @@ export const roomPattern = /^[A-Z0-9-]{2,16}$/;
 const modes = new Set(['walk', 'cycle', 'scooter', 'car']);
 const emotes = new Set([
   'none', 'wave', 'dance', 'cheer', 'sit', 'tea', 'coffee', 'snack', 'hug', 'highfive',
-  'namaste', 'clap', 'fistbump', 'selfie', 'laugh', 'kiss', 'propose', 'punch', 'kick', 'slap', 'hit', 'ko'
+  'namaste', 'clap', 'fistbump', 'selfie', 'laugh', 'kiss', 'propose', 'punch', 'kick', 'slap', 'hit', 'ko',
+  'parcel', 'handoff', 'repair', 'treat', 'inspect', 'cleanup', 'study', 'badminton'
 ]);
 export const interactionKinds = new Set([
   'wave', 'highfive', 'hug', 'kiss', 'propose', 'propose-accept', 'propose-reject', 'slap',
@@ -174,6 +175,11 @@ export function sanitizeSignal(raw) {
     if (!Number.isInteger(p.p) || p.p < -32_768 || p.p > 32_767) return null;
     if (typeof p.d !== 'string' || p.d.length < 4 || p.d.length > 4096 || !/^[A-Za-z0-9+/=]+$/.test(p.d)) return null;
     payload = { r: p.r, i: p.i, p: p.p, d: p.d };
+    // Frame number (optional: older clients do not send it) used to order and pace playback.
+    if (p.n !== undefined) {
+      if (!Number.isInteger(p.n) || p.n < 0 || p.n > 1e9) return null;
+      payload.n = p.n;
+    }
   }
   if (!payload) return null;
   return {

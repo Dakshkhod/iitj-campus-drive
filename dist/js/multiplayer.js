@@ -345,6 +345,8 @@ export class Multiplayer {
     this.pendingSignals = new Map();
     this.recentEvents = new Set();
     this.limits = new Map();
+    this.voicePosts = 0;
+    this.onNetworkBack = () => this.relay?.reconnectNow?.();
     this.onVisibility = () => {
       this.forceSend = true;
       if (!document.hidden) {
@@ -386,6 +388,7 @@ export class Multiplayer {
     // visible to everyone even while their game loop is paused.
     this.heartbeat = setInterval(() => this.sendHeartbeat(false), 1000);
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisibility);
+    globalThis.addEventListener?.('online', this.onNetworkBack);
   }
 
   sendHeartbeat(force) {
@@ -629,7 +632,12 @@ export class Multiplayer {
       );
       return true;
     }
-    await post('signal', { session: this.session.session, toId: msg.toId, kind: msg.kind, payload: msg.payload });
+    const body = { session: this.session.session, toId: msg.toId, kind: msg.kind, payload: msg.payload };
+    if (msg.kind !== 'voice-pcm') { await post('signal', body); return true; }
+    // Late speech is useless: on a stalled link, skip frames rather than queueing them.
+    if (this.voicePosts >= 6) return false;
+    this.voicePosts += 1;
+    try { await post('signal', body); } finally { this.voicePosts -= 1; }
     return true;
   }
 
@@ -945,6 +953,7 @@ export class Multiplayer {
     clearTimeout(this.reconnectTimer);
     clearInterval(this.heartbeat);
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
+    globalThis.removeEventListener?.('online', this.onNetworkBack);
     this.status = 'offline';
     this.source?.close();
     this.source = null;

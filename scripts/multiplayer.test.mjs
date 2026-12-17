@@ -8,7 +8,7 @@ import {
 } from '../dist/js/relay.js';
 import { Multiplayer, PoseTrack, peerColor, seatOffset } from '../dist/js/multiplayer.js';
 import { cleanText, parsePing, RateLimit, sanitizeChat, sanitizeInteraction, sanitizePose, sanitizeProfile, sanitizeSignal } from '../dist/js/protocol.js';
-import { computeSpatialMix, decodeImaAdpcm, downsampleLinear, encodeImaAdpcm, PROXIMITY_FULL_DIST, PROXIMITY_MAX_DIST, VoiceChat } from '../dist/js/voice.js';
+import { computeSpatialMix, decodeImaAdpcm, downsampleLinear, encodeImaAdpcm, micErrorMessage, PROXIMITY_FULL_DIST, PROXIMITY_MAX_DIST, RelayPacer, StreamResampler, VoiceChat } from '../dist/js/voice.js';
 
 test('exchanges live poses across two clients, keeps rooms separate, and announces departures', async () => {
   const network = createMultiplayer(() => 'http://192.168.1.23:4173');
@@ -520,7 +520,7 @@ test('validates WebRTC voice signals, computes GTA-RP proximity vs Valorant room
   }
 });
 
-test('opens bidirectional sendrecv WebRTC audio upfront and falls back to WebAudio when mobile autoplay pauses <audio>', async () => {
+test('opens one sendrecv audio line per peer, and plays it through WebAudio or <audio>, never both', async () => {
   const PrevPC = globalThis.RTCPeerConnection;
   const PrevMS = globalThis.MediaStream;
   const dirs = [];
@@ -555,7 +555,11 @@ test('opens bidirectional sendrecv WebRTC audio upfront and falls back to WebAud
     async createOffer() { return { type: 'offer', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv\r\n' }; }
     async createAnswer() { return { type: 'answer', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv\r\n' }; }
     async setLocalDescription(d) { this.localDescription = d; }
-    async setRemoteDescription(d) { this.remoteDescription = this.currentRemoteDescription = d; }
+    async setRemoteDescription(d) {
+      // As in browsers: an offered audio line appears on the answering side as a receive-only one.
+      if (d.type === 'offer' && !this.transceivers.length) this.addTransceiver('audio', { direction: 'recvonly' });
+      this.remoteDescription = this.currentRemoteDescription = d;
+    }
     close() { this.signalingState = 'closed'; }
   }
   globalThis.RTCPeerConnection = FakePC;
@@ -577,12 +581,18 @@ test('opens bidirectional sendrecv WebRTC audio upfront and falls back to WebAud
     voice.audioCtx = { state: 'running', currentTime: 1, createGain: () => fakeGain };
 
     voice.syncPeers(net.peers);
-    assert.deepEqual(dirs, ['sendrecv'], 'initial empty peer connection must negotiate bidirectional sendrecv');
+    assert.deepEqual(dirs, [], 'the answering side waits for the offered line instead of adding a second one');
+    net.peers.set('web-c', { peer: { id: 'web-c', name: 'Tablet' } });
+    voice.syncPeers(net.peers);
+    assert.deepEqual(dirs, ['sendrecv'], 'the offering side opens a line that carries sound both ways');
+    net.peers.delete('web-c');
+    voice.syncPeers(net.peers);
 
     const entry = voice.conns.get('web-a');
     const offerSdp = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv\r\n';
     await voice.handleSignal({ kind: 'voice-offer', fromId: 'web-a', toId: 'web-b', payload: { type: 'offer', sdp: offerSdp } });
     assert.ok(entry.stream && entry.stream.getAudioTracks().length === 1, 'remote track bound from receiver even without ontrack');
+    assert.equal(entry.pc.transceivers[0].direction, 'sendrecv', 'answers ready to talk while the mic is still off');
 
     // Simulate mobile autoplay pausing <audio> while WebAudio context is unlocked
     entry.audioEl = { paused: true, muted: false, volume: 1 };
@@ -591,11 +601,15 @@ test('opens bidirectional sendrecv WebRTC audio upfront and falls back to WebAud
     voice.updateSpatial({ x: 0, z: 0, elevation: 0 }, 0, net.peers, 500);
     assert.ok(fakeGain.gain.val > 0.8, 'WebAudio fallback outputs audio when mobile autoplay pauses <audio>');
 
-    // When <audio> plays natively, WebAudio gain drops to 0 to avoid echo/double audio
+    assert.equal(entry.audioEl.muted, true, '<audio> stays silent while the graph plays, so there is no echo');
+
+    // With the audio graph suspended or silent, the element takes over.
     entry.audioEl.paused = false;
     entry.autoplayBlocked = false;
+    entry.graphSilent = true;
     voice.updateSpatial({ x: 0, z: 0, elevation: 0 }, 0, net.peers, 600);
-    assert.equal(fakeGain.gain.val, 0, 'WebAudio mutes when native <audio> plays');
+    assert.equal(fakeGain.gain.val, 0, 'the graph mutes when <audio> plays');
+    assert.ok(!entry.audioEl.muted && entry.audioEl.volume > .8);
 
     // Upgrading later with local mic attaches track & maintains sendrecv
     const fakeMic = { id: 'tx-1', kind: 'audio', readyState: 'live', enabled: true };
@@ -1006,9 +1020,9 @@ test('VoiceChat relays ADPCM voice across stalled cross-network NATs, resumes in
     voice.ensureRelayCapture();
     assert.ok(capturedProc?.onaudioprocess);
 
-    // While P2P is fresh (< 4.2s), relay stays dormant (0 voice-pcm packets)
+    // While P2P is fresh, relay stays dormant (0 voice-pcm packets)
     assert.equal(voice.shouldRelayAudio(peerEntry.createdAt + 1000), false);
-    // Simulate > 4.2s NAT stall -> relay activates
+    // Simulate a NAT stall -> relay activates
     peerEntry.createdAt = Date.now() - 5000;
     assert.equal(voice.shouldRelayAudio(), true);
     assert.equal(voice.relayPeerCount(), 1);
@@ -1043,3 +1057,204 @@ test('VoiceChat relays ADPCM voice across stalled cross-network NATs, resumes in
   }
 });
 
+test('the mic opens under Safari audio session rules and survives busy, unplugged and denied devices', async () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const PrevPC = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = class { constructor() { throw new Error('blocked by policy'); } };
+  const requests = [];
+  let answer = () => null;
+  const track = id => ({
+    id, kind: 'audio', readyState: 'live', muted: false, enabled: true,
+    stop() { this.readyState = 'ended'; }, getSettings: () => ({ deviceId: id })
+  });
+  const streamOf = t => ({ getAudioTracks: () => [t], getTracks: () => [t] });
+  const audioSession = { type: 'auto' };
+  let devices = [];
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', audioSession,
+    mediaDevices: {
+      async getUserMedia({ audio }) {
+        // WebKit's rule, from MediaDevices::getUserMedia.
+        if (audioSession.type !== 'auto' && audioSession.type !== 'play-and-record') {
+          throw Object.assign(new Error('AudioSession category is not compatible with audio capture.'), { name: 'InvalidStateError' });
+        }
+        requests.push(audio);
+        const result = answer(audio);
+        if (result instanceof Error) throw result;
+        return result;
+      },
+      async enumerateDevices() { return devices; }
+    }
+  } });
+  const fail = name => Object.assign(new Error(name), { name });
+  try {
+    const sent = [], toasts = [];
+    const net = {
+      session: { id: 'web-b', name: 'Me' }, peers: new Map([['web-a', { peer: { id: 'web-a', name: 'A' } }]]),
+      poseOf: () => ({ x: 1, z: 0 }), sendSignal: async (to, kind, payload) => { sent.push({ to, kind, payload }); return true; }
+    };
+    const voice = new VoiceChat(net, { onToast: msg => toasts.push(msg) });
+
+    // Taps before the mic is on select the loud listening session; turning the mic on must undo that first.
+    voice.unlockPlayback();
+    assert.equal(audioSession.type, 'playback');
+    const first = track('mic-1');
+    answer = () => streamOf(first);
+    assert.equal(await voice.toggleMic(), true, 'the mic opens on iPhone');
+    assert.equal(audioSession.type, 'play-and-record');
+    assert.equal(first.enabled, true);
+    assert.equal(voice.conns.get('web-a').pc, null);
+    assert.equal(voice.shouldRelayAudio(), true, 'without WebRTC, speech goes through the relay at once');
+
+    // Unplugged: the mic is reopened without the player doing anything, and stays unmuted.
+    const second = track('mic-2');
+    answer = () => streamOf(second);
+    first.readyState = 'ended';
+    first.onended();
+    await new Promise(r => setTimeout(r, 420));
+    assert.equal(voice.micTrack, second);
+    assert.equal(second.enabled, true);
+
+    // The default mic is busy: another one is used instead.
+    voice.stopMic();
+    assert.equal(audioSession.type, 'playback');
+    devices = [{ kind: 'audioinput', deviceId: 'spare', label: 'Headset', groupId: 'g' }];
+    const spare = track('spare');
+    answer = audio => audio.deviceId?.exact === 'spare' ? streamOf(spare) : fail('NotReadableError');
+    assert.equal(await voice.toggleMic(), true);
+    assert.equal(voice.micTrack, spare);
+    assert.deepEqual(voice.micDevices, [{ id: 'spare', label: 'Headset' }]);
+
+    // Denied: asked once, explained, and the listening session comes back.
+    voice.stopMic();
+    requests.length = 0;
+    answer = () => fail('NotAllowedError');
+    assert.equal(await voice.toggleMic(), false);
+    assert.equal(requests.length, 1);
+    assert.match(toasts.at(-1), /Website Settings/);
+    assert.equal(audioSession.type, 'playback');
+    assert.match(micErrorMessage(fail('NotFoundError')), /No microphone/);
+
+    // Switching to room radio tells the others, and theirs makes them audible here from anywhere.
+    voice.setMode('all');
+    assert.equal(sent.at(-1).payload.mode, 'all');
+    voice.setMode('proximity');
+    net.poseOf = () => ({ x: 500, z: 0 });
+    const entry = voice.conns.get('web-a');
+    const gain = { gain: { val: 0, setTargetAtTime(v) { this.val = v; } }, disconnect() {} };
+    voice.audioCtx = { state: 'running', currentTime: 1, close() {} };
+    entry.relayGain = gain;
+    voice.updateSpatial({ x: 0, z: 0 }, 0, net.peers, 100);
+    assert.equal(gain.gain.val, 0);
+    await voice.handleSignal({ kind: 'voice-state', fromId: 'web-a', toId: 'all', payload: { enabled: true, muted: false, mode: 'all' } });
+    voice.updateSpatial({ x: 0, z: 0 }, 0, net.peers, 200);
+    assert.ok(gain.gain.val > .9, 'a speaker on room radio is heard across the campus');
+    voice.destroy();
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', saved);
+    globalThis.RTCPeerConnection = PrevPC;
+  }
+});
+
+test('relayed speech is resampled without seams and paced without overlaps on jittery networks', () => {
+  // Blocks of any size give the same signal as one long pass, at the exact output length.
+  const tone = Float32Array.from({ length: 48_000 }, (_, i) => Math.sin(2 * Math.PI * 300 * i / 48_000));
+  for (const rate of [48_000, 44_100]) {
+    const whole = [], parts = [];
+    new StreamResampler(rate, 16_000).process(tone, v => whole.push(v));
+    const stream = new StreamResampler(rate, 16_000);
+    for (let i = 0; i < tone.length; i += 1024) stream.process(tone.subarray(i, i + 1024), v => parts.push(v));
+    assert.deepEqual(parts, whole);
+    assert.ok(Math.abs(whole.length - 48_000 * 16_000 / rate) <= 1);
+    assert.ok(Math.max(...whole) > .97);
+  }
+
+  // 120 ms frames with up to 250 ms of jitter, one 900 ms stall and one repeat.
+  const pacer = new RelayPacer();
+  let seed = 7;
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  let end = 0, arrived = 0, played = 0, worst = 0, late = 0;
+  for (let n = 0; n < 400; n++) {
+    arrived = Math.max(arrived, n * .12 + random() * .25 + (n >= 200 && n < 208 ? .9 - (n - 200) * .12 : 0));
+    const slot = pacer.schedule(arrived, .12, n);
+    if (!slot) continue;
+    assert.ok(slot.at >= end - 1e-9, 'frames never play on top of each other');
+    assert.ok(slot.at >= arrived, 'frames are never scheduled in the past');
+    if (n > 20 && slot.at > end + 1e-6) late++;
+    end = slot.at + .12;
+    played++;
+    worst = Math.max(worst, slot.at - n * .12);
+  }
+  assert.ok(played > 385, 'nearly every frame is heard: ' + played);
+  assert.ok(late <= 6, 'gaps are rare once the buffer has adapted: ' + late);
+  assert.ok(worst < 2, 'delay stays bounded: ' + worst);
+  assert.equal(pacer.schedule(arrived, .12, 398), null, 'repeats are ignored');
+});
+
+test('frequent traffic uses only relays that reach everyone, and follows a player onto another relay', async () => {
+  const brokers = ['wss://one', 'wss://two', 'wss://three'];
+  const counts = new Map(brokers.map(url => [url, 0]));
+  const sockets = new Set();
+  const make = blocked => class {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      sockets.add(this);
+      setTimeout(() => {
+        if (blocked.has(url)) { this.onerror?.(); this.onclose?.(); return; }
+        this.readyState = 1;
+        this.onopen?.();
+      }, 1);
+    }
+    reply(bytes) { setTimeout(() => this.onmessage?.({ data: Uint8Array.from(bytes).buffer }), 1); }
+    send(data) {
+      const type = data[0] & 0xf0;
+      if (type === 0x10) this.reply([0x20, 2, 0, 0]);
+      else if (type === 0x80) { this.joined = true; this.reply([0x90, 3, 0, 1, 0]); }
+      else if (type === 0x30) {
+        counts.set(this.url, counts.get(this.url) + 1);
+        for (const other of sockets) if (other !== this && other.joined && other.url === this.url && other.readyState === 1) other.reply(data);
+      }
+    }
+    close() { this.readyState = 3; }
+  };
+  const settle = () => new Promise(r => setTimeout(r, 60));
+  const join = (id, blocked, got) => connectRoomRelay('ROOM', id, { onMessage: m => got.push(m) }, brokers,
+    { WebSocket: make(new Set(blocked)), timeoutMs: 500 });
+  const heardA = [], heardB = [], heardC = [];
+  const a = await join('a', [], heardA), b = await join('b', [], heardB);
+  await settle();
+  b.send({ type: 'hello', id: 'b' });
+  await settle();
+  counts.forEach((_, url) => counts.set(url, 0));
+  a.send({ type: 'pose', id: 'a' }, { droppable: true });
+  await settle();
+  assert.deepEqual([...counts.values()], [1, 1, 0], 'two relays are enough when everyone is on them');
+  assert.equal(heardB.length, 1);
+
+  // A player behind a firewall that only allows the third relay still gets everything.
+  const c = await join('c', ['wss://one', 'wss://two'], heardC);
+  c.send({ type: 'hello', id: 'c' });
+  await settle();
+  a.send({ type: 'pose', id: 'a' }, { droppable: true });
+  await settle();
+  assert.equal(heardC.length, 1);
+  for (const link of [a, b, c]) link.close();
+});
+
+test('the LAN host offers HTTPS with a usable certificate, which browsers require for the mic', async () => {
+  const { selfSignedCertificate } = await import('./self-signed.mjs');
+  const { X509Certificate } = await import('node:crypto');
+  const https = await import('node:https');
+  const identity = selfSignedCertificate(['192.168.1.20']);
+  const parsed = new X509Certificate(identity.cert);
+  assert.ok(parsed.verify(parsed.publicKey));
+  assert.ok(parsed.checkIP('192.168.1.20') && parsed.checkHost('localhost'));
+  const secure = https.createServer(identity, (request, response) => response.end('ok')).listen(0, '127.0.0.1');
+  await new Promise(resolve => secure.once('listening', resolve));
+  const body = await new Promise((resolve, reject) => https.get({ host: '127.0.0.1', port: secure.address().port, ca: identity.cert },
+    response => response.on('data', chunk => resolve(String(chunk)))).on('error', reject));
+  assert.equal(body, 'ok');
+  secure.close();
+  secure.closeAllConnections();
+});

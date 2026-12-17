@@ -3,8 +3,13 @@ const textDecoder = new TextDecoder();
 
 export const cloudBrokers = [
   'wss://broker.emqx.io:8084/mqtt',
-  'wss://broker.hivemq.com:8884/mqtt'
+  'wss://broker.hivemq.com:8884/mqtt',
+  // Port 443: reachable from campus, office and hotel networks that block every unusual port.
+  'wss://public.cloud.shiftr.io'
 ];
+
+// Published guest logins for relays that require one.
+const guestLogins = { 'wss://public.cloud.shiftr.io': ['public', 'public'] };
 
 function concatBytes(...chunks) {
   const total = chunks.reduce((sum, item) => sum + item.length, 0);
@@ -34,11 +39,12 @@ function encodePacket(headerByte, body) {
   return concatBytes(new Uint8Array([headerByte, ...lens]), body);
 }
 
-export function encodeConnect(clientId, keepaliveSeconds = 25) {
+export function encodeConnect(clientId, keepaliveSeconds = 25, login = null) {
   return encodePacket(0x10, concatBytes(
     encodeString('MQTT'),
-    new Uint8Array([4, 2, keepaliveSeconds >> 8, keepaliveSeconds & 255]),
-    encodeString(clientId)
+    new Uint8Array([4, login ? 0xc2 : 2, keepaliveSeconds >> 8, keepaliveSeconds & 255]),
+    encodeString(clientId),
+    ...(login ? login.map(encodeString) : [])
   ));
 }
 
@@ -160,7 +166,7 @@ function connectSingle(url, topic, clientId, handlers, timeoutMs = 4500, Socket 
       }
     };
     const timer = setTimeout(() => fail('Connection timed out.'), timeoutMs);
-    ws.onopen = () => ws.send(encodeConnect(clientId));
+    ws.onopen = () => ws.send(encodeConnect(clientId, 25, guestLogins[url]));
     ws.onerror = () => {
       if (!settled) fail('Relay connection failed.');
     };
@@ -250,7 +256,13 @@ export class RecentIds {
  * when one relay is blocked or slow for them. Each message goes out on every link and the first copy
  * to arrive wins, so latency follows the fastest relay both players share. Dropped links reconnect on
  * their own with backoff. `onLinks(count)` reports how many relays are connected.
+ *
+ * Frequent droppable traffic (poses, relayed voice) skips links nobody needs: the relay remembers which
+ * links each player was heard on, and two links that reach everyone are enough.
  */
+const heardWindowMs = 15_000;
+const frequentLinks = 2;
+
 export async function connectRoomRelay(roomCode, clientId, handlers, brokers = cloudBrokers, options = {}) {
   const secrets = await roomSecrets(roomCode, options.subtle);
   const topic = secrets.topic;
@@ -265,8 +277,27 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
   // Encryption is asynchronous; chaining keeps messages in the order they were sent and received.
   let outbox = Promise.resolve();
   let inbox = Promise.resolve();
+  const heard = new Map(); // player id -> Map(relay url -> last time heard there)
+  const noteHeard = (url, id) => {
+    if (typeof id !== 'string' || !id || id.length > 40) return;
+    let on = heard.get(id);
+    if (!on) {
+      if (heard.size > 64) heard.clear();
+      heard.set(id, on = new Map());
+    }
+    on.set(url, Date.now());
+  };
+  const frequentRoute = () => {
+    const all = [...links.values()];
+    const since = Date.now() - heardWindowMs;
+    const active = [...heard.values()].filter(on => [...on.values()].some(at => at > since));
+    if (!active.length) return all;
+    const covering = all.filter(link => link.open && active.every(on => (on.get(link.url) || 0) > since));
+    if (!covering.length) return all;
+    return covering.sort((a, b) => brokers.indexOf(a.url) - brokers.indexOf(b.url)).slice(0, frequentLinks);
+  };
   const report = () => handlers.onLinks?.([...links.values()].filter(link => link.open).length);
-  const receive = payload => {
+  const receive = (url, payload) => {
     if (closed) return;
     inbox = inbox.then(async () => {
       const text = await secrets.open(payload);
@@ -274,13 +305,15 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
       let message;
       try { message = JSON.parse(text); } catch { return; }
       if (!message || typeof message !== 'object' || Array.isArray(message)) return;
+      if (message.type === 'leave') heard.delete(message.id);
+      else noteHeard(url, message.id || message.senderId || message.from);
       if (typeof message.mid === 'string' && recent.seen(message.mid)) return;
       handlers.onMessage?.(message);
     }).catch(() => {});
   };
   const open = (url, attempt = 0) => {
     const linkId = clientId + '-' + Math.random().toString(36).slice(2, 6);
-    const linkHandlers = { onPayload: receive, onClose: null };
+    const linkHandlers = { onPayload: payload => receive(url, payload), onClose: null };
     return connectSingle(url, topic, linkId, linkHandlers, timeoutMs, Socket, { pingMs }).then(link => {
       if (closed) { link.close(); return link; }
       if (!link.open) {
@@ -339,7 +372,7 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
       const text = JSON.stringify(message);
       outbox = outbox.then(async () => {
         const sealed = await secrets.seal(text);
-        for (const link of links.values()) {
+        for (const link of droppable ? frequentRoute() : links.values()) {
           if (droppable && link.backlog > 24_000) continue;
           link.send(sealed);
         }

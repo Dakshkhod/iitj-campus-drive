@@ -47,7 +47,9 @@ globalThis.document = {
     })
   })
 };
-const { Player, modes, defaultProfile, normalizeProfile, characterOptions } = await import('../dist/js/player.js');
+const { Player, modes, defaultProfile, normalizeProfile, characterOptions, makeStudent, animateStudent, disposeStudent, randomProfile } = await import('../dist/js/player.js');
+const { RpDirector } = await import('../dist/js/rp-scenes.js');
+const { sanitizePose } = await import('../dist/js/protocol.js');
 const { World, planModelFacades, realWorldPhase } = await import('../dist/js/scene.js');
 const { StreetFleet } = await import('../dist/js/street.js');
 const { Students } = await import('../dist/js/students.js');
@@ -825,4 +827,118 @@ test('supports daily contract resets, skill & rank RP scaling, surrender discoun
   const lowRank = sec.buildHearingCase(inv, life, 'Lv.1 Fresher');
   const highRank = sec.buildHearingCase(inv, life, 'Lv.5 Campus Legend');
   assert.ok(highRank.defenseOddsPct > lowRank.defenseOddsPct, 'higher student RP rank boosts DoSA defense credibility');
+});
+
+test('animates all roleplay task gestures, props, director cutscenes, and security citation state', () => {
+  const rpEmotes = ['parcel', 'handoff', 'repair', 'treat', 'inspect', 'cleanup', 'study', 'badminton'];
+  for (const emote of rpEmotes) {
+    const clean = sanitizePose({ x: 0, z: 0, yaw: 0, speed: 0, mode: 'walk', emote });
+    assert.ok(clean, `${emote} pose should sanitize cleanly`);
+    assert.equal(clean.emote, emote, `${emote} is allowed in multiplayer pose sync`);
+  }
+
+  const propExpectation = {
+    parcel: 'parcel',
+    handoff: 'parcel',
+    repair: 'wrench',
+    treat: 'medkit',
+    inspect: 'clipboard',
+    cleanup: 'broom',
+    study: 'book',
+    badminton: 'racket',
+    injured: null
+  };
+  const testScene = new THREE.Scene();
+  const actor = makeStudent(randomProfile('boy'));
+  testScene.add(actor.node);
+  for (const [gesture, expectedProp] of Object.entries(propExpectation)) {
+    animateStudent(actor, 1.2, gesture === 'injured' ? 0 : 0.4, gesture, 2.3, 1);
+    for (const [propName, mesh] of Object.entries(actor.props)) {
+      assert.equal(mesh.visible, propName === expectedProp, `${gesture} expects only ${expectedProp || 'no'} prop`);
+    }
+    assert.ok(Number.isFinite(actor.spine.rotation.x), `${gesture} produces finite spine pitch`);
+    assert.ok(Number.isFinite(actor.arms[0].rotation.x), `${gesture} produces finite arm rotation`);
+  }
+  disposeStudent(actor);
+  assert.equal(testScene.children.length, 0, 'disposeStudent removes actor from scene');
+
+  // RpDirector orchestrates vehicle exit, handoff progression, prop transitions, skip(), and clear().
+  const scene = new THREE.Scene();
+  const fleet = new StreetFleet(scene, campus, home);
+  const player = new Player(scene, fleet.startOnFoot(home), defaultProfile('boy'));
+  let vehicleChanges = 0;
+  const director = new RpDirector(scene, campus, player, fleet, () => { vehicleChanges += 1; });
+  const baselineChildren = scene.children.length;
+
+  fleet.issueDutyVehicle(player, { mode: 'scooter', color: 0xf97316, label: 'Delivery Scooter' }, player);
+  assert.equal(player.mode, 'scooter');
+
+  let midCalls = 0;
+  let doneCalls = 0;
+  director.play('delivery-handoff', {
+    onMidpoint: () => { midCalls += 1; },
+    onComplete: () => { doneCalls += 1; }
+  });
+  assert.equal(player.mode, 'walk', 'delivery-handoff dismounts duty ride cleanly');
+  assert.ok(vehicleChanges >= 1);
+  assert.equal(director.blocking, true);
+  assert.equal(midCalls, 0);
+  assert.equal(player.emote, 'handoff');
+  assert.ok(scene.children.length > baselineChildren, 'spawns customer NPC in scene');
+
+  // Advance past midpoint (~1.07 s) into handoff completion.
+  for (let i = 0; i < 30; i++) director.update(0.05, 10 + i * 0.05);
+  assert.equal(midCalls, 1, 'midpoint reward fires once mid-scene');
+  assert.equal(player.emote, 'namaste');
+  for (let i = 0; i < 30; i++) director.update(0.05, 12 + i * 0.05);
+  assert.equal(doneCalls, 1, 'completion callback fires cleanly');
+  assert.equal(director.blocking, false);
+  for (let i = 0; i < 45; i++) director.update(0.05, 14 + i * 0.05);
+  assert.equal(scene.children.length, baselineChildren, 'lingering NPC cleans up completely');
+
+  // Shuttle stop keeps player inside driver seat.
+  fleet.issueDutyVehicle(player, { mode: 'car', color: 0x0f766e, label: 'Campus EV Shuttle' }, player);
+  player.speed = 6.5;
+  director.play('shuttle-stop', { action: 'exchange' });
+  assert.equal(player.mode, 'car', 'shuttle-stop keeps driver seated in EV shuttle');
+  assert.equal(player.speed, 0, 'shuttle-stop brakes shuttle cleanly');
+  assert.equal(director.skip(), true, 'skip() completes active blocking scene immediately');
+  assert.equal(director.blocking, false);
+  director.clear();
+
+  // Exercise all remaining RP scene types cleanly including tech fault LED & kitchen parcel persistence.
+  const otherScenes = [
+    ['kitchen-prep', { keepEmote: 'parcel' }],
+    ['cafe-order', { itemGesture: 'tea', keepEmote: 'tea', blocking: false }],
+    ['ta-session', {}],
+    ['tech-repair', {}],
+    ['medic-triage', {}],
+    ['cadet-patrol', {}],
+    ['community-service', {}],
+    ['study-quiz', { blocking: false }],
+    ['badminton-drill', { blocking: false }]
+  ];
+  for (const [kind, opts] of otherScenes) {
+    fleet.park(player);
+    player.setMode('walk');
+    let mid = false, done = false;
+    director.play(kind, { ...opts, onMidpoint: () => { mid = true; }, onComplete: () => { done = true; } });
+    for (let s = 0; s < 55; s++) director.update(0.05, 30 + s * 0.05);
+    assert.equal(mid, true, `${kind} fires midpoint`);
+    assert.equal(done, true, `${kind} fires complete`);
+  }
+  director.clear();
+  assert.equal(scene.children.length, baselineChildren, 'all scene props and actors cleanly disposed');
+
+  // Security guard enters inspecting clipboard pose during invigilation/hearing.
+  const secScene = new THREE.Scene();
+  const sec = new SecurityForce(secScene, campus, 777);
+  const g = sec.guards[0];
+  sec.update(0.05, { x: g.x + 1.5, z: g.z }, { inspectingGuardId: g.id, inspectTarget: { x: g.x + 1.5, z: g.z }, inActivity: true }, 1000);
+  assert.equal(g.state, 'inspect');
+  assert.equal(g.actor.props.clipboard.visible, true);
+  assert.equal(g.actor.baton.visible, false);
+  sec.update(0.05, { x: g.x + 1.5, z: g.z }, { inspectingGuardId: null, inActivity: false }, 1100);
+  assert.equal(g.state, 'patrol');
+  assert.equal(g.actor.baton.visible, true);
 });

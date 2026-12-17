@@ -68,6 +68,12 @@ const shadeLens = new T.MeshStandardMaterial({ color: 0x121820, roughness: .12, 
 const eyeWhite = new T.MeshPhysicalMaterial({ color: 0xf4f2ed, roughness: .22, metalness: 0, clearcoat: .65, clearcoatRoughness: .15 });
 const irisMat = new T.MeshPhysicalMaterial({ color: 0x2c1b10, roughness: .25, metalness: .04, clearcoat: .75, clearcoatRoughness: .1 });
 const soleMat = material(0xedeae0, .72, .02);
+const rpKraft = material(0xc48e54, .82);
+const rpOrange = material(0xe67b2e, .64);
+const rpPaper = material(0xf4efe3, .62);
+const rpRedCross = material(0xd83b48, .52);
+const rpNavy = material(0x284366, .58);
+const rpTeal = material(0x3ec49f, .38, .12);
 const chrome = material(0xd5d8c7, .44, .35);
 const whiteLight = new T.MeshStandardMaterial({ color: 0xfff7d5, emissive: 0xffe6af, emissiveIntensity: .32 });
 const redLight = new T.MeshStandardMaterial({ color: 0x99120e, roughness: .28, metalness: .08, emissive: 0xb8130d, emissiveIntensity: .36 });
@@ -1686,6 +1692,76 @@ function person(pose = 'walk', rawProfile = {}, lod = false) {
     ringBox.visible = false;
     rArm.add(ringBox);
     props.propose = ringBox;
+
+    // Roleplay mission props (delivery parcel, wrench/meter, PHC medkit, clipboard, textbook, broom, racket).
+    const parcel = new T.Group();
+    block(parcel, rpKraft, 0, 0, 0, .25, .14, .21);
+    block(parcel, rpOrange, 0, .052, 0, .256, .042, .216);
+    block(parcel, rpPaper, 0, .073, 0, .075, .005, .214);
+    parcel.position.set(.105, -.20, -.09);
+    parcel.rotation.x = .32;
+    parcel.visible = false;
+    forearm.add(parcel);
+    props.parcel = parcel;
+
+    const wrench = new T.Group();
+    block(wrench, chrome, 0, -.02, -.08, .024, .016, .20);
+    block(wrench, chrome, 0, -.02, -.17, .058, .016, .046);
+    block(wrench, rpTeal, -.016, -.005, -.05, .036, .022, .06);
+    wrench.position.set(0, -.23, -.02);
+    wrench.visible = false;
+    rArm.add(wrench);
+    props.wrench = wrench;
+
+    const medkit = new T.Group();
+    block(medkit, rpPaper, 0, 0, 0, .22, .16, .085);
+    block(medkit, rpRedCross, 0, .01, -.044, .075, .022, .006);
+    block(medkit, rpRedCross, 0, .01, -.044, .022, .075, .006);
+    block(medkit, black, 0, .095, 0, .09, .024, .024);
+    medkit.position.set(.05, -.22, -.06);
+    medkit.rotation.set(.3, 0, .12);
+    medkit.visible = false;
+    forearm.add(medkit);
+    props.medkit = medkit;
+
+    const clipboard = new T.Group();
+    block(clipboard, rpKraft, 0, 0, 0, .19, .26, .014);
+    block(clipboard, rpPaper, 0, -.006, -.009, .165, .22, .004);
+    block(clipboard, gold, 0, .112, -.012, .07, .026, .012);
+    clipboard.position.set(.02, -.21, -.06);
+    clipboard.rotation.set(.78, .12, -.08);
+    clipboard.visible = false;
+    forearm.add(clipboard);
+    props.clipboard = clipboard;
+
+    const book = new T.Group();
+    block(book, rpNavy, 0, 0, 0, .19, .25, .032);
+    block(book, rpPaper, .005, 0, -.016, .17, .23, .018);
+    book.position.set(.04, -.21, -.07);
+    book.rotation.set(.84, .18, -.1);
+    book.visible = false;
+    forearm.add(book);
+    props.book = book;
+
+    const broom = new T.Group();
+    block(broom, rpKraft, 0, -.12, 0, .022, .95, .022, rod);
+    block(broom, rpOrange, 0, -.58, 0, .24, .055, .055);
+    block(broom, gold, 0, -.64, 0, .25, .11, .05);
+    broom.position.set(0, -.19, -.05);
+    broom.rotation.set(.48, 0, .14);
+    broom.visible = false;
+    rArm.add(broom);
+    props.broom = broom;
+
+    const racket = new T.Group();
+    block(racket, black, 0, -.12, -.02, .018, .34, .018, rod);
+    block(racket, rpTeal, 0, .02, -.02, .024, .12, .024, rod);
+    block(racket, rpOrange, 0, -.38, -.02, .18, .22, .016, ring);
+    racket.position.set(0, -.21, -.03);
+    racket.rotation.set(1.42, 0, 0);
+    racket.visible = false;
+    rArm.add(racket);
+    props.racket = racket;
   }
   rig(model, true, lod);
   return { node: model, spine, legs, arms, base, props, lids, blinkSeed: Math.random() * 9 };
@@ -1724,9 +1800,11 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     // Positive X rotation bends a downward forearm forward at the elbow.
     arm.userData.forearm.rotation.x = moving ? .24 + run * 1.05 : .14;
   }
+  const gestureProp = { handoff: 'parcel', inspect: 'clipboard', repair: 'wrench', treat: 'medkit', cleanup: 'broom', study: 'book', badminton: 'racket' };
   const hand = actor.arms[side > 0 ? 0 : 1];
   if (actor.props) {
-    for (const [kind, mesh] of Object.entries(actor.props)) mesh.visible = kind === gesture;
+    const activeProp = gestureProp[gesture] || gesture;
+    for (const [kind, mesh] of Object.entries(actor.props)) mesh.visible = kind === activeProp;
   }
   if (gesture === 'chat') {
     hand.rotation.x = .38 + Math.max(0, Math.sin(beat * 3.1)) * .34;
@@ -1822,6 +1900,106 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
       arm.rotation.set(.42, 0, (i ? -1 : 1) * .2);
       arm.userData.forearm.rotation.x = 1.32;
     }
+  }
+  if (gesture === 'parcel') {
+    const bob = Math.sin(beat * 3.8) * .02;
+    actor.spine.rotation.x = Math.min(actor.spine.rotation.x, -.04);
+    actor.arms[0].rotation.set(.56 + bob, .28, -.16);
+    actor.arms[0].userData.forearm.rotation.x = 1.02;
+    actor.arms[1].rotation.set(.56 + bob, -.28, .16);
+    actor.arms[1].userData.forearm.rotation.x = 1.02;
+  }
+  if (gesture === 'handoff') {
+    const t = clamp(beat / 1.9, 0, 1);
+    const reach = Math.sin(t * Math.PI);
+    const nod = t > .55 ? Math.sin(((t - .55) / .45) * Math.PI) * .16 : 0;
+    actor.spine.rotation.set(-.18 * reach - nod, 0, 0);
+    actor.arms[0].rotation.set(.62 + .52 * reach, .24 * (1 - .5 * reach), -.12);
+    actor.arms[0].userData.forearm.rotation.x = 1.02 - .64 * reach;
+    actor.arms[1].rotation.set(.62 + .52 * reach, -.24 * (1 - .5 * reach), .12);
+    actor.arms[1].userData.forearm.rotation.x = 1.02 - .64 * reach;
+  }
+  if (gesture === 'repair') {
+    const crank = Math.sin(beat * 7.2);
+    actor.spine.position.y = actor.base - .22;
+    actor.spine.rotation.set(-.34, crank * .08, 0);
+    for (const [i, { leg, knee }] of actor.legs.entries()) {
+      leg.position.y = actor.base - .22;
+      leg.rotation.set(i ? .78 : .42, 0, (i ? 1 : -1) * .08);
+      knee.rotation.x = i ? -1.04 : -.68;
+    }
+    actor.arms[0].rotation.set(.86, .16, -.16);
+    actor.arms[0].userData.forearm.rotation.x = .94;
+    actor.arms[1].rotation.set(.98 + crank * .24, -.12, .08 + crank * .16);
+    actor.arms[1].userData.forearm.rotation.x = .82 - crank * .22;
+    return;
+  }
+  if (gesture === 'treat') {
+    const rub = Math.sin(beat * 5.2);
+    actor.spine.position.y = actor.base - .34;
+    actor.spine.rotation.set(-.28, -.06 + rub * .08, 0);
+    actor.legs[0].leg.position.y = actor.base - .34;
+    actor.legs[0].leg.rotation.set(1.36, -.05, -.05);
+    actor.legs[0].knee.rotation.set(-1.38, 0, 0);
+    actor.legs[1].leg.position.y = actor.base - .34;
+    actor.legs[1].leg.rotation.set(-.18, 0, .06);
+    actor.legs[1].knee.rotation.set(-1.32, 0, 0);
+    actor.arms[0].rotation.set(.56, .24, -.14);
+    actor.arms[0].userData.forearm.rotation.x = 1.05;
+    actor.arms[1].rotation.set(1.06 + rub * .18, -.22, .12 + rub * .14);
+    actor.arms[1].userData.forearm.rotation.x = .62 + rub * .26;
+    return;
+  }
+  if (gesture === 'inspect') {
+    const scan = Math.sin(beat * 1.6);
+    const write = Math.sin(beat * 6.4);
+    actor.spine.rotation.y += scan * .18;
+    actor.spine.rotation.x = Math.min(actor.spine.rotation.x, -.04);
+    actor.arms[0].rotation.set(.68, .22, -.12);
+    actor.arms[0].userData.forearm.rotation.x = 1.12;
+    actor.arms[1].rotation.set(.74 + write * .08, -.28 + write * .08, .12);
+    actor.arms[1].userData.forearm.rotation.x = 1.18 + write * .16;
+  }
+  if (gesture === 'cleanup') {
+    const sweep = Math.sin(beat * 4.4);
+    actor.spine.rotation.set(-.22, sweep * .26, sweep * .05);
+    actor.arms[0].rotation.set(.72 + sweep * .22, .22, -.10);
+    actor.arms[0].userData.forearm.rotation.x = .64;
+    actor.arms[1].rotation.set(.62 - sweep * .26, -.12 + sweep * .22, .14);
+    actor.arms[1].userData.forearm.rotation.x = .52;
+  }
+  if (gesture === 'study') {
+    const flip = Math.pow(Math.max(0, Math.sin(beat * 1.5)), 4);
+    actor.spine.rotation.set(-.12, 0, 0);
+    actor.arms[0].rotation.set(.64, .22, -.12);
+    actor.arms[0].userData.forearm.rotation.x = 1.24;
+    actor.arms[1].rotation.set(.62 + flip * .26, -.28, .10);
+    actor.arms[1].userData.forearm.rotation.x = 1.28 - flip * .32;
+  }
+  if (gesture === 'badminton') {
+    const swing = Math.sin(beat * 5.6);
+    actor.node.position.y = Math.abs(Math.cos(beat * 2.8)) * .05;
+    actor.spine.rotation.set(-.10 + swing * .14, -swing * .38, .08);
+    actor.arms[0].rotation.set(.52, 0, -.28);
+    actor.arms[0].userData.forearm.rotation.x = .92;
+    actor.arms[1].rotation.set(1.55 + swing * 1.05, -.16, .28 - swing * .24);
+    actor.arms[1].userData.forearm.rotation.x = .58 - swing * .38;
+  }
+  if (gesture === 'injured') {
+    const wave = Math.sin(beat * 4.2);
+    actor.spine.position.y = actor.base - .42;
+    actor.spine.rotation.set(-.24, .12, .08);
+    actor.legs[0].leg.position.y = actor.base - .40;
+    actor.legs[0].leg.rotation.set(1.26, 0, -.08);
+    actor.legs[0].knee.rotation.x = -1.24;
+    actor.legs[1].leg.position.y = actor.base - .40;
+    actor.legs[1].leg.rotation.set(.85, 0, .14);
+    actor.legs[1].knee.rotation.x = -.42;
+    actor.arms[0].rotation.set(.74, .2, -.12);
+    actor.arms[0].userData.forearm.rotation.x = .94;
+    actor.arms[1].rotation.set(1.38 + wave * .22, 0, .62 + wave * .14);
+    actor.arms[1].userData.forearm.rotation.x = .52;
+    return;
   }
   if (gesture === 'pair') hand.rotation.z = side * .19;
   if (gesture === 'hug') {
@@ -2190,6 +2368,9 @@ function contactShadow() {
   return mesh;
 }
 
+export function disposeStudent(actor) {
+  disposeAsset(actor);
+}
 function disposeAsset(asset) {
   if (!asset) return;
   asset.node.removeFromParent();
@@ -2433,7 +2614,7 @@ export class Player {
     }
     this.elevation = onFoot && campus.elevation ? campus.elevation(this.x, this.z, this.elevation) : 0;
     this.phase += moved * (this.speed < 0 ? -1 : 1);
-    const keepOnMove = ['tea', 'coffee', 'snack', 'punch', 'kick', 'slap', 'hit'].includes(this.emote);
+    const keepOnMove = ['tea', 'coffee', 'snack', 'parcel', 'inspect', 'punch', 'kick', 'slap', 'hit'].includes(this.emote);
     if (onFoot && moved > 0) {
       this.stride += dt * (4.2 + Math.abs(this.speed) * 1.15);
       if (this.emote !== 'none' && !keepOnMove && Math.abs(this.speed) > .20) this.emote = 'none';

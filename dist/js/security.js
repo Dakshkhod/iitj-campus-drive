@@ -97,6 +97,7 @@ function makeGuardActor(random) {
   baton.position.set(.005, -.22, -.12);
   baton.rotation.x = Math.PI * .42;
   actor.arms[1].userData.forearm.add(baton);
+  actor.baton = baton;
 
   // Overhead alert diamond (visible when guard spots violation / pursues).
   const alertMat = new T.MeshBasicMaterial({ color: 0xffb347 });
@@ -274,11 +275,19 @@ export class SecurityForce {
 
     let closestPursuerDist = Infinity;
     for (const { guard, dist } of ranked) {
-      const chasing = chasers.has(guard);
-      guard.state = chasing ? (this.heat >= 2 ? 'chase' : 'warn') : 'patrol';
+      const inspecting = context.inspectingGuardId === guard.id;
+      const chasing = !inspecting && chasers.has(guard);
+      guard.state = inspecting ? 'inspect' : chasing ? (this.heat >= 2 ? 'chase' : 'warn') : 'patrol';
 
       let tx, tz, tyaw, speed;
-      if (chasing) {
+      if (inspecting) {
+        const target = context.inspectTarget || player;
+        const dx = target.x - guard.x, dz = target.z - guard.z;
+        if (Math.hypot(dx, dz) > 0.05) {
+          guard.yaw += turnTo(guard.yaw, heading(dx, dz)) * Math.min(1, Math.max(dt, 0.016) * 8);
+        }
+        speed = 0;
+      } else if (chasing) {
         closestPursuerDist = Math.min(closestPursuerDist, dist);
         const targetPos = standClear(this.campus, player.x, player.z, { x: guard.x, z: guard.z });
         tx = targetPos.x;
@@ -324,7 +333,9 @@ export class SecurityForce {
         actor.node.position.set(guard.x, 0, guard.z);
         actor.node.rotation.y = -guard.yaw;
         guard.phase += dt * speed * 5.8;
-        animateStudent(actor, guard.phase, speed, chasing && dPlayer < 7 ? 'wave' : 'idle', time + guard.offset, 1);
+        if (actor.baton) actor.baton.visible = !inspecting;
+        const guardGesture = inspecting ? 'inspect' : chasing && dPlayer < 7 ? 'wave' : 'idle';
+        animateStudent(actor, guard.phase, speed, guardGesture, time + guard.offset, 1);
         if (actor.alertMarker) {
           actor.alertMarker.visible = chasing;
           if (chasing) {

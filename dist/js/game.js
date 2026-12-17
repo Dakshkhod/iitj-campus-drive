@@ -10,6 +10,7 @@ import { CampusMap } from './minimap.js';
 import { unpackModels } from './modelpack.js';
 import { createBubbleSprite, cssColor, Multiplayer, peerColor, seatOffset } from './multiplayer.js';
 import { parsePing } from './protocol.js';
+import { RpDirector } from './rp-scenes.js';
 import { RULES_CATALOG, SecurityForce } from './security.js';
 
 const $ = id => document.getElementById(id);
@@ -217,8 +218,9 @@ async function start() {
   const students = new Students(world.scene, campus, home);
   const security = new SecurityForce(world.scene, campus);
   const wildlife = new Wildlife(world.scene, campus);
+  const rpDirector = new RpDirector(world.scene, campus, player, fleet, () => afterVehicleChange());
   // Local development only: a handle for inspecting the running game from the console.
-  if (['127.0.0.1', 'localhost'].includes(location.hostname)) globalThis.__campusDebug = { player, wildlife, world, campus, students, security, fleet, save };
+  if (['127.0.0.1', 'localhost'].includes(location.hostname)) globalThis.__campusDebug = { player, wildlife, world, campus, students, security, fleet, save, rpDirector };
   player.obstacleAt = (x, z, radius) => !campus.activeInterior &&
     (fleet.collides(x, z, radius) || students.collides(x, z, radius) || security.collides(x, z, radius) ||
       world.roadside.collides(x, z, radius) || world.boundary.collides(x, z, radius));
@@ -277,8 +279,8 @@ async function start() {
       pill.setAttribute('aria-pressed', String(voice.ptt === (pill.dataset.vptt === 'ptt')));
     }
     $('voice-mode-hint').textContent = voice.mode === 'all'
-      ? 'Room radio (Valorant / PUBG): hear everyone in this room clearly at full range.'
-      : 'Proximity audio (GTA RP): hear nearby players clearly within 7 m; fades to silence at 36 m.';
+      ? 'Room radio (Valorant / PUBG): talk to and hear everyone in this room at full range.'
+      : 'Proximity audio (GTA RP): talk to and hear nearby players, clear within 7 m and silent past 36 m.';
     $('voice-vol').value = String(voice.masterVolume);
     $('voice-vol-val').textContent = Math.round(voice.masterVolume * 100) + '%';
     $('voice-deafen').checked = voice.deafened;
@@ -300,6 +302,30 @@ async function start() {
           : voice.ptt
             ? `Voice ${liveLinks}/${peerCount}${viaTag} · ${voice.pttHeld ? 'Transmitting (Push-to-Talk)...' : 'Push-to-Talk armed — hold Z.'}${farHint}`
             : `Voice ${liveLinks}/${peerCount}${viaTag} · ${voice.micMuted ? 'Mic muted (Z).' : 'Mic live.'}${farHint}`;
+    renderMicPicker();
+  }
+  function renderMicPicker() {
+    $('voice-mic-sec').hidden = !voice.micTrack;
+    if (!voice.micTrack) { micHeardAt = 0; return; }
+    const select = $('voice-mic-select');
+    const key = voice.micDevices.map(device => device.id + device.label).join('|');
+    if (select.dataset.key !== key) {
+      select.dataset.key = key;
+      select.replaceChildren(...voice.micDevices.map(device => new Option(device.label, device.id)));
+    }
+    select.hidden = voice.micDevices.length < 2;
+    if (document.activeElement !== select) select.value = voice.currentMicId;
+  }
+  let micHeardAt = 0;
+  function updateMicMeter(time) {
+    if (!voice.micTrack) return;
+    const live = !voice.effectivelyMuted;
+    if (!micHeardAt || !live || voice.micLevel > .004) micHeardAt = time;
+    $('voice-meter').style.transform = 'scaleX(' + Math.min(1, Math.sqrt(voice.micLevel) * 1.9).toFixed(3) + ')';
+    const hint = !live ? 'Turn the mic on to test it.'
+      : time - micHeardAt > 6000 ? 'No sound from this mic. Check its mute switch' + (voice.micDevices.length > 1 ? ' or pick another one above.' : '.')
+        : 'Speak: the bar should move.';
+    if ($('voice-mic-hint').textContent !== hint) $('voice-mic-hint').textContent = hint;
   }
   function renderVoiceSpeakers() {
     const strip = $('voice-speakers');
@@ -335,7 +361,7 @@ async function start() {
     onToast: msg => say(msg),
     onSpeaking: (id, talking) => { network.setSpeaking(id, talking); renderVoiceSpeakers(); updateVoiceUi(); }
   });
-  if (globalThis.__campusDebug) Object.assign(globalThis.__campusDebug, { network, map });
+  if (globalThis.__campusDebug) Object.assign(globalThis.__campusDebug, { network, map, voice });
   const save = readProgress();
   const validStamps = new Set(campus.destinations.map(place => place.id));
   for (const id of save.stamps) if (!validStamps.has(id)) save.stamps.delete(id);
@@ -385,6 +411,7 @@ async function start() {
   let activeStoreCategory = 'all';
   let recentOrder = null;
   let lanAvailability;
+  let lanSecurePort = 0;
   let creatorOpen = false, firstStart = true, previewOrbit = .32, creatorDrag = null, pendingInviteSpawn = null;
   let riding = null, carrying = null, pendingInvite = null, peerRace = null, lastPeerUi = '';
   let selfBubble = null, selfBubbleUntil = 0, emoteResetTimer = 0;
@@ -631,7 +658,7 @@ async function start() {
   }
 
   function triggerBuildingOrStoreAction() {
-    if (trial || koUntil > performance.now() || riding) return false;
+    if (trial || koUntil > performance.now() || riding || rpDirector.blocking) return false;
     if (nearActiveJobStop() && (player.mode === 'walk' || activeShift?.requiresVehicle || fleet.current?.duty)) {
       completeShiftStage();
       return true;
@@ -753,7 +780,7 @@ async function start() {
     const verb = fleet.current ? 'Exit ' : 'Enter ';
     const text = available ? verb + modes[available.mode].name.toLowerCase() : '';
     const button = $('ride-action');
-    button.hidden = !available || !!trial;
+    button.hidden = !available || !!trial || rpDirector.blocking;
     if (!available || text === lastRideLabel) return;
     lastRideLabel = text;
     button.setAttribute('aria-label', text);
@@ -763,6 +790,19 @@ async function start() {
 
   function updateStorePrompt() {
     const button = $('store-action');
+    if (rpDirector.blocking) {
+      const text = rpDirector.statusLabel || 'Action in progress · Skip';
+      const label = 'rp:' + text;
+      button.hidden = false;
+      button.onclick = () => { rpDirector.skip(); updateStorePrompt(); };
+      if (label !== lastStoreLabel) {
+        lastStoreLabel = label;
+        button.setAttribute('aria-label', text);
+        button.innerHTML = vectorIcon('briefcase') + '<span></span><kbd>Space</kbd>';
+        button.querySelector('span').textContent = text;
+      }
+      return;
+    }
     const nearJob = !trial && !riding && nearActiveJobStop() && (player.mode === 'walk' || activeShift?.requiresVehicle || fleet.current?.duty);
     const nearSvc = !trial && !riding && player.mode === 'walk' && nearCommunityServiceStop();
     const nearDesk = !trial && !riding && nearCheckpostDesk();
@@ -1025,6 +1065,7 @@ async function start() {
 
   function abandonShift() {
     if (!activeShift) return;
+    rpDirector.clear();
     const ended = activeShift;
     activeShift = null;
     restoreShiftGear(ended);
@@ -1033,6 +1074,63 @@ async function start() {
     selectTarget();
     if (panel.open && activePanel === 'life') renderLifePanel();
     say('Clocked out from ' + ended.name + '. Personal gear restored.');
+  }
+
+  function shiftStageScene(shift, index) {
+    const id = shift?.jobId;
+    if (id === 'runner') {
+      if (index === 0) return { kind: 'kitchen-prep', keepEmote: 'parcel', label: 'Packing hot order bag at counter...' };
+      if (index === 1) return { kind: 'delivery-handoff', keepEmote: 'parcel', label: 'Handing over parcel 1...' };
+      if (index === 2) return { kind: 'delivery-handoff', keepEmote: 'none', label: 'Handing over parcel 2...' };
+      return { kind: 'kitchen-prep', keepEmote: 'none', label: 'Returning thermal bag & settling UPI...' };
+    }
+    if (id === 'ta') {
+      if (index === 0) return { kind: 'kitchen-prep', keepEmote: 'inspect', label: 'Collecting quiz & lab scripts...' };
+      if (index === 1) return { kind: 'ta-session', keepEmote: 'inspect', label: 'Invigilating & debugging student code...' };
+      return { kind: 'ta-session', keepEmote: 'none', label: 'Archiving graded sheets with librarian...' };
+    }
+    if (id === 'shuttle') {
+      if (index === 0) return { kind: 'shuttle-stop', action: 'board', label: 'Checking manifest & boarding riders...' };
+      if (index === 1) return { kind: 'shuttle-stop', action: 'exchange', label: 'Dropping & boarding commuters...' };
+      return { kind: 'shuttle-stop', action: 'drop', label: 'Disembarking shuttle commuters...' };
+    }
+    if (id === 'tech') {
+      if (index === 0) return { kind: 'kitchen-prep', keepEmote: 'inspect', label: 'Picking up LAN & PDU diagnostic kit...' };
+      if (index === 1 || index === 2) return { kind: 'tech-repair', keepEmote: 'inspect', label: 'Diagnosing & fixing fault unit...' };
+      return { kind: 'ta-session', keepEmote: 'none', label: 'Filing CPWD completion order...' };
+    }
+    if (id === 'medic') {
+      if (index === 0) return { kind: 'kitchen-prep', keepEmote: 'none', label: 'Stocking First-Aid & Electral kit...' };
+      if (index === 1) return { kind: 'medic-triage', keepEmote: 'none', label: 'Treating injured student athlete...' };
+      return { kind: 'ta-session', keepEmote: 'none', label: 'Filing medical incident report at PHC...' };
+    }
+    if (id === 'cadet') {
+      if (index < 3) {
+        return {
+          kind: 'cadet-patrol',
+          keepEmote: 'inspect',
+          label: index === 0 ? 'Briefing & inspecting checkpost...' : index === 1 ? 'Verifying gate pass & visitor log...' : 'Mediating patrol incident...'
+        };
+      }
+      return { kind: 'ta-session', keepEmote: 'none', label: 'Submitting shift log at Checkpost...' };
+    }
+    return { kind: 'ta-session', keepEmote: 'none', label: 'Completing shift duty...' };
+  }
+
+  function playStageSceneAndAdvance(shift, index, fxNote = null) {
+    if (!shift) return;
+    const spec = shiftStageScene(shift, index);
+    say(spec.label);
+    rpDirector.play(spec.kind, {
+      ...spec,
+      onMidpoint: () => {
+        if (fxNote) spawnFloatFx(fxNote, '#72e6c7');
+        audio.chime();
+      },
+      onComplete: () => {
+        if (activeShift === shift) advanceShiftStage();
+      }
+    });
   }
 
   function advanceShiftStage() {
@@ -1049,14 +1147,14 @@ async function start() {
   }
 
   function completeShiftStage() {
-    if (!activeShift || activeActivity || activeSecurityCase) return;
+    if (!activeShift || activeActivity || activeSecurityCase || rpDirector.blocking) return;
     const stage = activeShift.stages[activeShift.index];
     if (!stage) return;
     if (stage.scenario && !stage.done) {
       openShiftScenario(stage);
       return;
     }
-    advanceShiftStage();
+    playStageSceneAndAdvance(activeShift, activeShift.index, null);
   }
 
   function openShiftScenario(stage) {
@@ -1086,14 +1184,15 @@ async function start() {
       } else {
         if (opt.reqSkill || opt.reqUniform) btn.className = 'primary';
         btn.onclick = () => {
+          const shiftRef = activeShift;
+          const stageIdx = shiftRef ? shiftRef.index : 0;
           stage.done = true;
           closeActivity();
-          if (opt.bonusCash) activeShift.bonusCash += opt.bonusCash;
-          if (opt.bonusXp) activeShift.bonusXp += opt.bonusXp;
-          if (opt.karma) activeShift.bonusKarma += opt.karma;
+          if (opt.bonusCash && shiftRef) shiftRef.bonusCash += opt.bonusCash;
+          if (opt.bonusXp && shiftRef) shiftRef.bonusXp += opt.bonusXp;
+          if (opt.karma && shiftRef) shiftRef.bonusKarma += opt.karma;
           if (opt.energy) energy = Math.max(4, energy + opt.energy);
-          spawnFloatFx(opt.note, '#72e6c7');
-          advanceShiftStage();
+          playStageSceneAndAdvance(shiftRef, stageIdx, opt.note);
         };
       }
       choices.append(btn);
@@ -1165,18 +1264,23 @@ async function start() {
 
   function completeCommunityService() {
     const svc = save.life.record.communityService;
-    if (!svc) return;
+    if (!svc || rpDirector.blocking) return;
     save.life.record.communityService = null;
-    save.life.record.probationUntil = 0;
-    const relief = svc.fineRelief ? Math.min(save.life.record.unpaidFines, svc.fineRelief) : 0;
-    if (relief > 0) save.life.record.unpaidFines -= relief;
-    save.life.karma = Math.min(100, save.life.karma + 10);
-    energy = Math.max(5, energy - 12);
-    pushLifeEvent(save.life, 'service', `Completed Community Service at ${svc.place} (+10 Karma${relief ? `, -₹${relief} fines` : ''})`);
-    awardRp(20, 35, relief ? `✓ Duty Complete (-₹${relief} Debt)` : '✓ Duty Complete +10 Karma');
-    audio.chime();
-    selectTarget();
-    say(`Community Service complete at ${svc.place}!${relief ? ` ₹${relief} challan debt cleared & ` : ' '}Probation cleared.`);
+    rpDirector.play('community-service', {
+      label: `Sweeping & cleaning at ${svc.place}...`,
+      onMidpoint: () => {
+        save.life.record.probationUntil = 0;
+        const relief = svc.fineRelief ? Math.min(save.life.record.unpaidFines, svc.fineRelief) : 0;
+        if (relief > 0) save.life.record.unpaidFines -= relief;
+        save.life.karma = Math.min(100, save.life.karma + 10);
+        energy = Math.max(5, energy - 12);
+        pushLifeEvent(save.life, 'service', `Completed Community Service at ${svc.place} (+10 Karma${relief ? `, -₹${relief} fines` : ''})`);
+        awardRp(20, 35, relief ? `✓ Duty Complete (-₹${relief} Debt)` : '✓ Duty Complete +10 Karma');
+        audio.chime();
+        selectTarget();
+        say(`Community Service complete at ${svc.place}!${relief ? ` ₹${relief} challan debt cleared & ` : ' '}Probation cleared.`);
+      }
+    });
   }
 
   function openSecurityDesk() {
@@ -1211,6 +1315,7 @@ async function start() {
         persist();
         updateRpHud();
         say(`Surrendered cleanly at Security Desk (₹${summary.surrenderFine}). Heat cleared!`);
+        if (player.mode === 'walk' && !riding) triggerEmote('namaste', 1800);
       });
     }
     if (summary.unpaidFines > 0) {
@@ -1265,6 +1370,7 @@ async function start() {
   }
 
   function applyBustedVerdict(title, fineAmt, reason) {
+    rpDirector.clear();
     const life = save.life;
     if (fleet.current) {
       player.speed = 0;
@@ -1824,6 +1930,7 @@ async function start() {
             awardRp(25, 10, '+₹25 Effort RP');
             say('Nice try! +₹25, +10 RP & +1 Academics.');
           }
+          rpDirector.play('study-quiz', { blocking: false, onFoot: false, keepEmote: 'none', duration: 2.0 });
         };
         choices.append(btn);
       });
@@ -1841,7 +1948,7 @@ async function start() {
           pushLifeEvent(save.life, 'sport', `Akash Badminton Drill (${score}/${total} · +₹${cashWon})`);
           awardRp(cashWon, 30 + score * 8, '+₹' + cashWon + ' Akash Winner!');
           audio.chime();
-          triggerEmote('cheer', 2400);
+          rpDirector.play('badminton-drill', { blocking: false, onFoot: false, keepEmote: 'none', duration: 2.1 });
           say(`Badminton Drill complete! Earned ₹${cashWon}, +4 Wellness & Energy refilled.`);
           return;
         }
@@ -1885,6 +1992,12 @@ async function start() {
     selectTarget();
     audio.chime();
     say(`Picked up ${item} at ${store.name}! Deliver to ${dest.name} for ₹${pay}.`);
+    if (player.mode === 'walk') {
+      rpDirector.play('kitchen-prep', {
+        blocking: false, onFoot: false, duration: 1.6, keepEmote: 'parcel',
+        label: `Packing ${item} at ${store.name}...`
+      });
+    }
   }
 
   function placeRefreshmentOrder(store, item, canServeHere = true) {
@@ -1916,7 +2029,12 @@ async function start() {
     if (item.prop === 'snack') wellFedUntil = Math.max(wellFedUntil, now + 65_000);
     else energyBuffUntil = Math.max(energyBuffUntil, now + 55_000);
     awardRp(-item.price, 12, item.prop === 'snack' ? '❤️ +HP & Well-Fed Buff' : '⚡ +Energized Stamina');
-    triggerEmote(item.prop || 'tea', 32000);
+    const itemEmote = item.prop || 'tea';
+    rpDirector.play('cafe-order', {
+      blocking: false, onFoot: false, itemGesture: itemEmote, keepEmote: itemEmote,
+      label: `Serving ${item.name} at ${store.name}...`,
+      onMidpoint: () => { if (player.mode === 'walk') triggerEmote(itemEmote, 32000); }
+    });
     const bubbleText = (item.prop === 'tea' ? 'Sipping ' : item.prop === 'coffee' ? 'Enjoying ' : 'Grabbed ') + item.name + '!';
     showSelfBubble(bubbleText);
     say(`Ordered ${item.name} at ${store.name} · -₹${item.price} (${item.prop === 'snack' ? '65s HP Recovery Boost' : '55s Stamina Boost'})`);
@@ -1960,19 +2078,26 @@ async function start() {
       if (player.mode === 'walk') triggerEmote('cheer', 2600);
       network.sendInteraction('all', 'race-finish', finishedDest.id).catch(() => {});
     }
-    if (delivery) {
+    if (delivery && !rpDirector.blocking) {
       const dm = delivery.dest.marker || delivery.dest;
       if (Math.hypot(player.x - dm.x, player.z - dm.z) <= 13 || Math.hypot(player.x - delivery.dest.x, player.z - delivery.dest.z) <= 16) {
         const done = delivery;
         delivery = null;
-        save.life.totalEarned += done.pay;
-        save.life.totalDeliveries = (save.life.totalDeliveries || 0) + 1;
-        save.life.skills.logistics = Math.min(100, (save.life.skills.logistics || 10) + 3);
-        pushLifeEvent(save.life, 'delivery', `Delivered ${done.item} to ${done.dest.name} (+₹${done.pay})`);
-        awardRp(done.pay, 45, '+₹' + done.pay + ' Delivered!');
-        audio.chime();
-        say('Delivered ' + done.item + ' to ' + done.dest.name + '! +₹' + done.pay + ', +45 RP & +3 Logistics');
-        if (player.mode === 'walk' && !riding) triggerEmote('cheer', 2200);
+        selectTarget();
+        say(`Customer coming out at ${done.dest.name}...`);
+        rpDirector.play('delivery-handoff', {
+          label: `Handing over ${done.item} at ${done.dest.name}...`,
+          onMidpoint: () => {
+            save.life.totalEarned += done.pay;
+            save.life.totalDeliveries = (save.life.totalDeliveries || 0) + 1;
+            save.life.skills.logistics = Math.min(100, (save.life.skills.logistics || 10) + 3);
+            pushLifeEvent(save.life, 'delivery', `Delivered ${done.item} to ${done.dest.name} (+₹${done.pay})`);
+            awardRp(done.pay, 45, '+₹' + done.pay + ' Delivered!');
+            audio.chime();
+            say('Delivered ' + done.item + ' to ' + done.dest.name + '! +₹' + done.pay + ', +45 RP & +3 Logistics');
+            persist();
+          }
+        });
         collected = true;
       }
     }
@@ -2099,6 +2224,7 @@ async function start() {
   }
 
   function openPanel(kind) {
+    rpDirector.skip();
     if (panel.open && kind === activePanel) { panel.close(); return; }
     releaseLook();
     resetInput();
@@ -2173,7 +2299,10 @@ async function start() {
     if (!lanAvailability) {
       lanAvailability = fetch('multiplayer/status', { cache: 'no-store' })
         .then(response => response.ok ? response.json() : null)
-        .then(status => status?.transport === 'lan-host')
+        .then(status => {
+          lanSecurePort = status?.securePort || 0;
+          return status?.transport === 'lan-host';
+        })
         .catch(() => false);
     }
     const local = await lanAvailability;
@@ -2974,7 +3103,7 @@ async function start() {
   }
 
   function triggerMelee(kind = 'punch') {
-    if (creatorOpen || panel.open || activeActivity || activeSecurityCase) return;
+    if (creatorOpen || panel.open || activeActivity || activeSecurityCase || rpDirector.blocking) return;
     if (player.mode !== 'walk' || riding || carrying) {
       say('Step onto your feet before sparring.');
       return;
@@ -3444,7 +3573,7 @@ async function start() {
       if (player.mode === 'walk') motion = clamp(motion - stick.y, -1, 1);
       else if (Math.abs(stick.y) > .55) motion = clamp(motion - Math.sign(stick.y), -1, 1);
     }
-    if (koUntil > performance.now() || activeActivity || activeSecurityCase) {
+    if (koUntil > performance.now() || activeActivity || activeSecurityCase || rpDirector.blocking) {
       return { forward: false, back: false, left: false, right: false, brake: false, boost: false, motion: 0, steer: 0 };
     }
     state.motion = motion;
@@ -3738,11 +3867,17 @@ async function start() {
       network.tick(time, dt, player, riding ? { hostId: riding.hostId, seat: riding.seat } : null);
       syncRemoteStateAfterTick();
       if (voice.updateSpatial(player, cameraHeading(), network.peers, time) && !$('voice-dock').hidden) updateVoiceUi();
+      if (!$('voice-dock').hidden) updateMicMeter(time);
       renderVoiceSpeakers();
       fleet.update(player);
       students.update(dt, player, world.night);
+      rpDirector.update(dt, time / 1000);
       const secEvents = security.update(dt, player, {
-        paused, inActivity: !!activeActivity || !!activeSecurityCase || panel.open,
+        paused, inActivity: !!activeActivity || !!activeSecurityCase || panel.open || rpDirector.blocking,
+        inspectingGuardId: (activeSecurityCase?.stage === 'invigilation' || activeSecurityCase?.stage === 'hearing')
+          ? activeSecurityCase.guard?.id || null
+          : null,
+        inspectTarget: player,
         inTrial: !!trial, inInterior: !!campus.activeInterior, activeJobId: activeShift?.jobId, night: world.night
       }, time);
       if (secEvents.violation) {
@@ -3976,8 +4111,18 @@ async function start() {
     toggleChat();
     if (chatVisible) $('chat-input').focus();
   };
+  let secureHopAt = -Infinity;
   const handleMicToggle = async () => {
     voice.unlockPlayback();
+    if (!globalThis.isSecureContext && lanSecurePort && !voice.micTrack) {
+      const secure = new URL(network.invite || location.href);
+      secure.protocol = 'https:';
+      secure.port = lanSecurePort;
+      if (performance.now() - secureHopAt < 12_000) { location.href = secure.href; return; }
+      secureHopAt = performance.now();
+      say('The mic needs the secure page. Tap the mic again to switch, then accept the certificate warning.');
+      return;
+    }
     const ok = await voice.toggleMic();
     if (ok && !voice.effectivelyMuted && voice.mode === 'proximity' && network.peers.size > 0) {
       const dist = nearestVoiceDistance();
@@ -3996,6 +4141,7 @@ async function start() {
     pill.onclick = () => voice.setPtt(pill.dataset.vptt === 'ptt');
   }
   $('voice-vol').oninput = event => voice.setMasterVolume(event.target.value);
+  $('voice-mic-select').onchange = event => voice.setMicDevice(event.target.value);
   $('voice-deafen').onchange = event => voice.setDeafened(event.target.checked);
   updateVoiceUi();
   for (const btn of document.querySelectorAll('#store-filters [data-cat]')) {
@@ -4094,6 +4240,7 @@ async function start() {
 
   function openCreator(initial = false) {
     if (trial) { say('End the time trial before changing character.'); return; }
+    rpDirector.clear();
     if (fleet.current) {
       if (Math.abs(player.speed) > 1.1) { say('Slow down before customizing.'); return; }
       fleet.exit(player);
@@ -4552,6 +4699,14 @@ async function start() {
       return;
     }
     if (panel.open || creatorOpen) return;
+    if (rpDirector.blocking) {
+      if (code === 'Space' || code === 'Enter' || code === 'Escape') {
+        rpDirector.skip();
+        updateStorePrompt();
+        event.preventDefault();
+      }
+      return;
+    }
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement ||
       event.target instanceof HTMLSelectElement) {
       if (code === 'Escape') event.target.blur();

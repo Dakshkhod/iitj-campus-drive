@@ -55,7 +55,7 @@ function emitEvent(room, eventName, payload) {
   for (const player of room.values()) writeSse(player.stream, packet);
 }
 
-export function createMultiplayer(inviteUrl = null) {
+export function createMultiplayer(inviteUrl = null, securePort = null) {
   const rooms = new Map();
   const sessions = new Map();
   const perAddress = new Map();
@@ -101,7 +101,8 @@ export function createMultiplayer(inviteUrl = null) {
   async function handle(request, response, url) {
     if (!url.pathname.startsWith('/multiplayer/')) return false;
     if (request.method === 'GET' && url.pathname === '/multiplayer/status') {
-      json(response, 200, { transport: 'lan-host' });
+      const port = securePort?.();
+      json(response, 200, port ? { transport: 'lan-host', securePort: port } : { transport: 'lan-host' });
       return true;
     }
     if (request.method === 'GET' && url.pathname === '/multiplayer/events') {

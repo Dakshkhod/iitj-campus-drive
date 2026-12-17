@@ -1,9 +1,11 @@
 import { createServer } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { createMultiplayer } from './multiplayer.mjs';
+import { selfSignedCertificate } from './self-signed.mjs';
 import { fileURLToPath } from 'node:url';
 import { cloudBrokers } from '../dist/js/relay.js';
 
@@ -39,8 +41,11 @@ const securityHeaders = {
   'Permissions-Policy': 'camera=(), microphone=(self), geolocation=(), payment=()',
   'Cross-Origin-Opener-Policy': 'same-origin'
 };
-const multiplayer = createMultiplayer(() => addresses[0] && 'http://' + addresses[0].ip + ':' + server.address().port);
-const server = createServer(async (request, response) => {
+const multiplayer = createMultiplayer(
+  () => addresses[0] && 'http://' + addresses[0].ip + ':' + server.address().port,
+  () => secureServer?.address()?.port
+);
+const respond = async (request, response) => {
   for (const [name, value] of Object.entries(securityHeaders)) response.setHeader(name, value);
   try {
     const url = new URL(request.url, 'http://localhost');
@@ -72,7 +77,11 @@ const server = createServer(async (request, response) => {
     if (!response.headersSent) response.writeHead(404);
     response.end('Not found');
   }
-});
+};
+const server = createServer(respond);
+// Same game and rooms over HTTPS, one port up: browsers keep the microphone off on plain http pages.
+const secureServer = lan ? createSecureServer(selfSignedCertificate(addresses.map(address => address.ip)), respond) : null;
+secureServer?.on('error', error => console.error('Voice chat over Wi-Fi is unavailable: ' + error.message));
 server.on('error', error => { console.error(error.message); process.exitCode = 1; });
 server.on('close', () => multiplayer.close());
 server.listen(port, host, () => {
@@ -80,4 +89,9 @@ server.listen(port, host, () => {
   console.log('IITJ Campus Drive  http://127.0.0.1:' + actualPort);
   for (const { name, ip } of addresses) console.log(name + '  http://' + ip + ':' + actualPort);
   if (lan && !addresses.length) console.log('No active IPv4 network address was found.');
+  secureServer?.listen(port ? port + 1 : 0, host, () => {
+    if (!addresses[0]) return;
+    console.log('\nFor voice chat  https://' + addresses[0].ip + ':' + secureServer.address().port);
+    console.log('The browser warns about the certificate once: choose Advanced, then continue to the page.');
+  });
 });
