@@ -274,7 +274,8 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
   const retry = new Map();
   let closed = false;
   let counter = 0;
-  // Encryption is asynchronous; chaining keeps messages in the order they were sent and received.
+  // Encryption is asynchronous. Every message starts at once and only its delivery waits its turn: a
+  // chain of full round trips would fall ever further behind whenever the 3D scene keeps the page busy.
   let outbox = Promise.resolve();
   let inbox = Promise.resolve();
   const heard = new Map(); // player id -> Map(relay url -> last time heard there)
@@ -297,10 +298,21 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
     return covering.sort((a, b) => brokers.indexOf(a.url) - brokers.indexOf(b.url)).slice(0, frequentLinks);
   };
   const report = () => handlers.onLinks?.([...links.values()].filter(link => link.open).length);
+  // The same sealed message arrives once per relay; decrypt the first copy and share the result.
+  const opened = new Map();
+  const openOnce = payload => {
+    const key = hex(payload.subarray(0, 12));
+    const twin = opened.get(key);
+    const text = twin ? twin.then(found => found ?? secrets.open(payload)) : secrets.open(payload);
+    opened.set(key, text);
+    if (opened.size > 256) opened.delete(opened.keys().next().value);
+    return text;
+  };
   const receive = (url, payload) => {
     if (closed) return;
+    const opening = openOnce(payload);
     inbox = inbox.then(async () => {
-      const text = await secrets.open(payload);
+      const text = await opening;
       if (closed || text === null) return;
       let message;
       try { message = JSON.parse(text); } catch { return; }
@@ -369,9 +381,9 @@ export async function connectRoomRelay(roomCode, clientId, handlers, brokers = c
     send(message, { droppable = false } = {}) {
       if (closed) return;
       if (!message.mid) message.mid = clientId + '.' + (++counter).toString(36);
-      const text = JSON.stringify(message);
+      const sealing = secrets.seal(JSON.stringify(message));
       outbox = outbox.then(async () => {
-        const sealed = await secrets.seal(text);
+        const sealed = await sealing;
         for (const link of droppable ? frequentRoute() : links.values()) {
           if (droppable && link.backlog > 24_000) continue;
           link.send(sealed);

@@ -220,7 +220,7 @@ async function start() {
   const wildlife = new Wildlife(world.scene, campus);
   const rpDirector = new RpDirector(world.scene, campus, player, fleet, () => afterVehicleChange());
   // Local development only: a handle for inspecting the running game from the console.
-  if (['127.0.0.1', 'localhost'].includes(location.hostname)) globalThis.__campusDebug = { player, wildlife, world, campus, students, security, fleet, save, rpDirector };
+  if (['127.0.0.1', 'localhost'].includes(location.hostname)) globalThis.__campusDebug = { player, wildlife, world, campus, students, security, fleet, rpDirector };
   player.obstacleAt = (x, z, radius) => !campus.activeInterior &&
     (fleet.collides(x, z, radius) || students.collides(x, z, radius) || security.collides(x, z, radius) ||
       world.roadside.collides(x, z, radius) || world.boundary.collides(x, z, radius));
@@ -363,6 +363,7 @@ async function start() {
   });
   if (globalThis.__campusDebug) Object.assign(globalThis.__campusDebug, { network, map, voice });
   const save = readProgress();
+  if (globalThis.__campusDebug) globalThis.__campusDebug.save = save;
   const validStamps = new Set(campus.destinations.map(place => place.id));
   for (const id of save.stamps) if (!validStamps.has(id)) save.stamps.delete(id);
   const panel = $('panel');

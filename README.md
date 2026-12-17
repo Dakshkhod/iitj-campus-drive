@@ -38,11 +38,19 @@ Open **Multiplayer** (G), pick a name and a room code, and share the invite link
 
 Near another player, press **F** to wave, high-five, fist-bump, hug, namaste, take a selfie together (the camera swings round and saves a photo), share chai, dance, start a race, play a two-minute game of tag, or hop on their cycle, scooty or car.
 
+## Voice chat
+
+Press **Z** or tap the mic in a room to talk. **Proximity** carries your voice to players within 36 m. **All Room** works like a radio: everyone in the room hears you, and you hear everyone, at any distance. The voice settings (the **Prox**/**Room** button) also have push-to-talk, a microphone picker and a level meter that shows whether the mic picks you up.
+
+Sound travels directly between players when their networks allow it. Otherwise it goes through the same encrypted relays as player positions, including one on port 443 for networks that block everything else. The mic follows headset changes and comes back after phone calls.
+
 ## Play together on Wi-Fi
 
 1. On one computer, enter this folder and run `npm.cmd run lan`. Keep the server running while everyone plays.
 2. Open the **Wi-Fi** URL printed by the server on each device connected to the same network. If Windows prompts about the firewall, allow Node.js on your private network.
 3. Open **Multiplayer** in the game, enter a name, and join the same room code. The host can copy an invite link from the room panel.
+
+Browsers only allow the microphone on secure pages. For voice chat, use the **https** address the server also prints, and accept the certificate warning once on each device. Tapping the mic twice on the plain address switches over as well.
 
 Rooms support up to 16 players. You can see nearby players' names, position and travel mode in 3D. Parked vehicles and student activity are simulated independently on each device. Their positions also appear on the minimap and full campus map. Each player controls their own camera and activities. Room state lives in the host's server and ends when that server stops.
 
