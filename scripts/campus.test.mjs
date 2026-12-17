@@ -883,11 +883,13 @@ test('animates all roleplay task gestures, props, director cutscenes, and securi
   assert.ok(vehicleChanges >= 1);
   assert.equal(director.blocking, true);
   assert.equal(midCalls, 0);
-  assert.equal(player.emote, 'handoff');
+  assert.equal(player.emote, 'parcel');
   assert.ok(scene.children.length > baselineChildren, 'spawns customer NPC in scene');
 
-  // Advance past midpoint (~1.07 s) into handoff completion.
-  for (let i = 0; i < 30; i++) director.update(0.05, 10 + i * 0.05);
+  // Step into handoff reach (t ~0.65 s), then past midpoint (~1.17 s) into namaste + cheer.
+  for (let i = 0; i < 13; i++) director.update(0.05, 9 + i * 0.05);
+  assert.equal(player.emote, 'handoff', 'extends parcel cleanly as customer approaches');
+  for (let i = 0; i < 17; i++) director.update(0.05, 10 + i * 0.05);
   assert.equal(midCalls, 1, 'midpoint reward fires once mid-scene');
   assert.equal(player.emote, 'namaste');
   for (let i = 0; i < 30; i++) director.update(0.05, 12 + i * 0.05);
@@ -909,6 +911,8 @@ test('animates all roleplay task gestures, props, director cutscenes, and securi
   // Exercise all remaining RP scene types cleanly including tech fault LED & kitchen parcel persistence.
   const otherScenes = [
     ['kitchen-prep', { keepEmote: 'parcel' }],
+    ['phc-checkup', {}],
+    ['phc-checkup', { supply: true }],
     ['cafe-order', { itemGesture: 'tea', keepEmote: 'tea', blocking: false }],
     ['ta-session', {}],
     ['tech-repair', {}],
@@ -929,6 +933,49 @@ test('animates all roleplay task gestures, props, director cutscenes, and securi
   }
   director.clear();
   assert.equal(scene.children.length, baselineChildren, 'all scene props and actors cleanly disposed');
+
+  // Vehicle obstruction regression: driving a Jeep right into a stop and launching PHC/Medic scenes
+  // rotates away from the parked Jeep so no vehicle stands between the player and NPCs or camera.
+  let focusedSnaps = 0;
+  const phcDirector = new RpDirector(scene, campus, player, fleet, () => { vehicleChanges += 1; }, (_yaw, snap) => {
+    if (snap) focusedSnaps += 1;
+  });
+  fleet.issueDutyVehicle(player, { mode: 'car', color: 0xf4f7fa, label: 'PHC Medic Jeep' }, player);
+  const jeep = fleet.current;
+  phcDirector.play('phc-checkup', { supply: true });
+  assert.equal(player.mode, 'walk');
+  assert.ok(focusedSnaps >= 1, 'camera snaps toward open stage away from exited Jeep');
+  const activeActors = phcDirector.active.actors;
+  assert.ok(activeActors.length >= 1);
+  for (const npc of activeActors) {
+    assert.equal(fleet.collides(npc.x, npc.z, 0.35), false, 'PHC doctor never spawns inside parked Jeep');
+    // Verify Jeep midpoint projection does not block the player -> doctor sightline.
+    const abx = npc.x - player.x, abz = npc.z - player.z;
+    const lenSq = abx * abx + abz * abz || 1;
+    const proj = Math.max(0, Math.min(1, ((jeep.x - player.x) * abx + (jeep.z - player.z) * abz) / lenSq));
+    const cx = player.x + abx * proj, cz = player.z + abz * proj;
+    assert.ok(Math.hypot(jeep.x - cx, jeep.z - cz) >= 1.9, 'parked Jeep does not come between player and PHC NPC');
+  }
+  phcDirector.clear();
+
+  // Leg rest position resets cleanly after kneeling/injured animations finish.
+  const legActor = makeStudent(randomProfile('girl'));
+  animateStudent(legActor, 0, 0, 'injured', 0.4, 1);
+  assert.ok(legActor.legs[0].leg.position.y < legActor.base);
+  animateStudent(legActor, 0, 0, 'cheer', 0.2, 1);
+  assert.ok(Math.abs(legActor.legs[0].leg.position.y - (legActor.base + 0.018)) < 1e-6, 'leg Y resets when recovering upright');
+
+  // Verify inward hand grip signs for held props and finite poses across social/sit/idle emotes.
+  for (const gripEmote of ['parcel', 'handoff', 'inspect', 'study']) {
+    animateStudent(legActor, 0, 0, gripEmote, 0.45, 1);
+    assert.ok(legActor.arms[0].rotation.y < 0 && legActor.arms[1].rotation.y > 0, `${gripEmote} rotates hands inward to grip prop`);
+  }
+  for (const emote of ['idle', 'chat', 'tea', 'coffee', 'snack', 'wave', 'cheer', 'namaste', 'clap', 'laugh', 'sit']) {
+    animateStudent(legActor, 0.4, 0, emote, 0.85, 1);
+    assert.ok(Number.isFinite(legActor.spine.rotation.x) && Number.isFinite(legActor.arms[1].rotation.x), `${emote} animates cleanly`);
+  }
+  assert.ok(legActor.arms[0].userData.forearm.rotation.x > 0.5, 'sitting bends forearms naturally onto lap');
+  disposeStudent(legActor);
 
   // Security guard enters inspecting clipboard pose during invigilation/hearing.
   const secScene = new THREE.Scene();

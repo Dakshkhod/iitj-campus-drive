@@ -218,7 +218,17 @@ async function start() {
   const students = new Students(world.scene, campus, home);
   const security = new SecurityForce(world.scene, campus);
   const wildlife = new Wildlife(world.scene, campus);
-  const rpDirector = new RpDirector(world.scene, campus, player, fleet, () => afterVehicleChange());
+  const rpDirector = new RpDirector(world.scene, campus, player, fleet, () => afterVehicleChange(), (yaw, snap) => {
+    if (player.mode !== 'walk') return;
+    if (snap) {
+      view.walkYaw = yaw;
+      resetLook(view.type === 'first');
+      forceCamera = true;
+    } else if (!drag && performance.now() - view.lastLook > 400 && view.type === 'chase') {
+      view.walkYaw += turnTo(view.walkYaw, yaw) * .16;
+      view.targetOrbit *= .85;
+    }
+  });
   // Local development only: a handle for inspecting the running game from the console.
   if (['127.0.0.1', 'localhost'].includes(location.hostname)) globalThis.__campusDebug = { player, wildlife, world, campus, students, security, fleet, rpDirector };
   player.obstacleAt = (x, z, radius) => !campus.activeInterior &&
@@ -1103,9 +1113,9 @@ async function start() {
       return { kind: 'ta-session', keepEmote: 'none', label: 'Filing CPWD completion order...' };
     }
     if (id === 'medic') {
-      if (index === 0) return { kind: 'kitchen-prep', keepEmote: 'none', label: 'Stocking First-Aid & Electral kit...' };
+      if (index === 0) return { kind: 'phc-checkup', supply: true, keepEmote: 'none', label: 'Stocking First-Aid & Electral kit at PHC...' };
       if (index === 1) return { kind: 'medic-triage', keepEmote: 'none', label: 'Treating injured student athlete...' };
-      return { kind: 'ta-session', keepEmote: 'none', label: 'Filing medical incident report at PHC...' };
+      return { kind: 'phc-checkup', supply: false, keepEmote: 'none', label: 'Logging medical incident report with PHC doctor...' };
     }
     if (id === 'cadet') {
       if (index < 3) {
@@ -1877,21 +1887,35 @@ async function start() {
   ];
 
   function healAtPhc() {
+    if (rpDirector.blocking) return;
     if (hp >= 100 && energy >= 100) { say('You\'re already at full health & energy!'); return; }
     const fee = save.life.skills.wellness >= 30 ? 15 : 30;
     if (save.cash < fee && hp < 100) {
-      hp = 100; energy = Math.max(energy, 85);
-      spawnFloatFx('❤️ Treated Free (Student Care)', '#72e6c7');
-      say('PHC Free Student Care restored 100 HP!');
-      updateRpHud();
+      rpDirector.play('phc-checkup', {
+        label: 'PHC doctor checking vitals (Free Student Care)...',
+        onMidpoint: () => {
+          hp = 100;
+          energy = Math.max(energy, 85);
+          spawnFloatFx('❤️ Treated Free (Student Care)', '#72e6c7');
+          audio.chime();
+          say('PHC Free Student Care restored 100 HP!');
+          updateRpHud();
+        }
+      });
       return;
     }
     if (save.cash < fee) { say(`Need ₹${fee} for PHC checkup (earn via Library Quiz or Delivery).`); return; }
-    awardRp(-fee, 15, '❤️ Healed 100 HP');
-    hp = 100; energy = 100;
-    save.life.skills.wellness = Math.min(100, (save.life.skills.wellness || 10) + 1);
-    audio.chime();
-    say(`PHC Checkup complete (-₹${fee}) · Full HP & Energy!`);
+    rpDirector.play('phc-checkup', {
+      label: 'PHC doctor checkup & tonic relief...',
+      onMidpoint: () => {
+        awardRp(-fee, 15, '❤️ Healed 100 HP');
+        hp = 100;
+        energy = 100;
+        save.life.skills.wellness = Math.min(100, (save.life.skills.wellness || 10) + 1);
+        audio.chime();
+        say(`PHC Checkup complete (-₹${fee}) · Full HP & Energy!`);
+      }
+    });
   }
 
   function closeActivity() {

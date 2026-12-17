@@ -1791,14 +1791,16 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
   actor.node.position.y = moving ? Math.abs(Math.cos(phase)) * (.035 + run * .05) : 0;
   for (const [i, { leg, knee }] of actor.legs.entries()) {
     const swing = moving ? Math.sin(phase + i * Math.PI) * Math.min(.67 + run * .26, motion * .38) : 0;
+    leg.position.y = actor.base + .018;
     leg.rotation.set(swing, 0, 0);
     // Negative X rotation bends a downward shin backward at the knee; a runner tucks the trailing heel.
     const tuck = run * Math.max(0, -Math.sin(phase + i * Math.PI + .7)) * 1.05;
     knee.rotation.set(moving ? -Math.max(.04, -swing * .65) - tuck - run * .12 : -.035, 0, 0);
     const arm = actor.arms[i];
-    arm.rotation.set(-swing * (.62 + run * .3), 0, (i ? 1 : -1) * (moving ? .12 + run * .05 : .10));
+    const idleShift = !moving && gesture === 'idle' ? Math.sin(beat * 1.35 + i * Math.PI) * .025 : 0;
+    arm.rotation.set(-swing * (.62 + run * .3) + idleShift, 0, (i ? 1 : -1) * (moving ? .12 + run * .05 : .10));
     // Positive X rotation bends a downward forearm forward at the elbow.
-    arm.userData.forearm.rotation.x = moving ? .24 + run * 1.05 : .14;
+    arm.userData.forearm.rotation.x = moving ? .24 + run * 1.05 : gesture === 'idle' ? .18 + Math.sin(beat * 1.7 + i) * .03 : .14;
   }
   const gestureProp = { handoff: 'parcel', inspect: 'clipboard', repair: 'wrench', treat: 'medkit', cleanup: 'broom', study: 'book', badminton: 'racket' };
   const hand = actor.arms[side > 0 ? 0 : 1];
@@ -1807,24 +1809,41 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     for (const [kind, mesh] of Object.entries(actor.props)) mesh.visible = kind === activeProp;
   }
   if (gesture === 'chat') {
-    hand.rotation.x = .38 + Math.max(0, Math.sin(beat * 3.1)) * .34;
-    hand.userData.forearm.rotation.x = .82;
+    const talk = Math.sin(beat * 3.4);
+    const alt = Math.cos(beat * 2.2);
+    const inSign = side > 0 ? -1 : 1;
+    const otherArm = actor.arms[side > 0 ? 1 : 0];
+    actor.spine.rotation.y += alt * .08;
+    actor.spine.rotation.x -= Math.max(0, talk) * .04;
+    hand.rotation.set(.38 + Math.max(0, talk) * .36, inSign * .14, inSign * .12);
+    hand.userData.forearm.rotation.x = .86 + alt * .14;
+    otherArm.rotation.x = .18 + Math.max(0, -talk) * .16;
+    otherArm.userData.forearm.rotation.x = .46;
   }
   if (gesture === 'tea' || gesture === 'coffee') {
-    const sip = gesture === 'coffee' ? Math.pow(Math.max(0, Math.sin(beat * 1.65)), 3) * .50
-      : Math.pow(Math.max(0, Math.sin(beat * 1.9)), 3) * .55;
-    hand.rotation.x = .35 + sip;
-    hand.userData.forearm.rotation.x = 1.08;
+    const sip = gesture === 'coffee' ? Math.pow(Math.max(0, Math.sin(beat * 1.65)), 3) * .54
+      : Math.pow(Math.max(0, Math.sin(beat * 1.9)), 3) * .58;
+    const inSign = side > 0 ? -1 : 1;
+    const otherArm = actor.arms[side > 0 ? 1 : 0];
+    actor.spine.rotation.x -= sip * .08;
+    hand.rotation.set(.34 + sip * .48, inSign * .22, inSign * .08);
+    hand.userData.forearm.rotation.x = 1.06 + sip * .34;
+    otherArm.userData.forearm.rotation.x = .32;
   }
   if (gesture === 'snack') {
-    hand.rotation.x = .32 + Math.pow(Math.max(0, Math.sin(beat * 1.75)), 4) * .42;
-    hand.userData.forearm.rotation.x = .94;
+    const bite = Math.pow(Math.max(0, Math.sin(beat * 1.75)), 4) * .46;
+    const inSign = side > 0 ? -1 : 1;
+    actor.spine.rotation.x -= bite * .07;
+    hand.rotation.set(.32 + bite * .44, inSign * .20, inSign * .08);
+    hand.userData.forearm.rotation.x = .94 + bite * .28;
   }
   if (gesture === 'wave') {
+    const w = Math.min(1, beat * 4.5);
     const waveArm = actor.arms[1];
-    actor.spine.rotation.z = -.045;
-    waveArm.rotation.set(.28, -.14, 2.18 + Math.sin(beat * 6.4) * .08);
-    waveArm.userData.forearm.rotation.x = 1.05 + Math.sin(beat * 7.6) * .36;
+    actor.spine.rotation.set(-.04 * w, -.06 * w, -.055 * w);
+    actor.arms[0].userData.forearm.rotation.x = .28;
+    waveArm.rotation.set(.32 * w, -.16 * w, (2.16 + Math.sin(beat * 6.0) * .12) * w);
+    waveArm.userData.forearm.rotation.x = (1.06 + Math.sin(beat * 7.8) * .36) * w;
   }
   if (gesture === 'highfive') {
     const p = Math.min(1, beat * 1.9);
@@ -1849,26 +1868,37 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     }
   }
   if (gesture === 'cheer') {
-    actor.node.position.y = Math.abs(Math.sin(beat * 6.5)) * .12;
+    const hop = Math.abs(Math.sin(beat * 6.2));
+    const crouch = Math.max(0, .28 - hop) * 1.1;
+    actor.node.position.y = Math.max(0, hop - .14) * .13;
+    actor.spine.rotation.x = -.09;
+    if (!moving) {
+      for (const { leg, knee } of actor.legs) {
+        leg.rotation.x = .18 * crouch;
+        knee.rotation.x = -.38 * crouch;
+      }
+    }
     for (const [i, arm] of actor.arms.entries()) {
-      arm.rotation.set(.35, 0, (i ? 1 : -1) * (2.55 + Math.sin(beat * 9) * .24));
+      arm.rotation.set(.35, 0, (i ? 1 : -1) * (2.52 + Math.sin(beat * 8.6 + i * .7) * .26));
       arm.userData.forearm.rotation.x = .28;
     }
   }
   if (gesture === 'namaste') {
-    const bow = Math.sin(Math.min(1, beat / 1.6) * Math.PI);
-    actor.spine.rotation.set(-.02 - bow * .16, 0, 0);
+    const bow = Math.min(1, beat * 2.2) * (1 - Math.max(0, (beat - 1.6) * .45));
+    actor.spine.rotation.set(-.04 - bow * .18, 0, 0);
     for (const [i, arm] of actor.arms.entries()) {
-      arm.rotation.set(.2, (i ? 1 : -1) * .68, (i ? -1 : 1) * .09);
+      arm.rotation.set(.24, (i ? 1 : -1) * .68, (i ? -1 : 1) * .09);
       arm.userData.forearm.rotation.x = 2.08;
     }
   }
   if (gesture === 'clap') {
-    const open = .5 + .5 * Math.sin(beat * 12.5);
-    actor.node.position.y = Math.abs(Math.sin(beat * 6.25)) * .025;
+    const s = Math.sin(beat * 12);
+    const open = Math.pow(.5 + .5 * s, .75);
+    actor.node.position.y = Math.max(0, s) * .022;
+    actor.spine.rotation.x = -.05;
     for (const [i, arm] of actor.arms.entries()) {
-      arm.rotation.set(1.0, 0, (i ? -1 : 1) * (.62 - open * .26));
-      arm.userData.forearm.rotation.x = .7;
+      arm.rotation.set(1.02, (i ? 1 : -1) * .16, (i ? -1 : 1) * (.56 - open * .28));
+      arm.userData.forearm.rotation.x = .72;
     }
   }
   if (gesture === 'fistbump') {
@@ -1893,112 +1923,131 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
     peace.userData.forearm.rotation.x = 1.88;
   }
   if (gesture === 'laugh') {
-    const shake = Math.sin(beat * 17) * .5 + .5;
-    actor.spine.rotation.x = .09 + shake * .05;
-    actor.spine.position.y += shake * .012;
+    const wave = Math.sin(beat * 12);
+    actor.spine.rotation.set(.10 + Math.abs(wave) * .08, Math.sin(beat * 3.5) * .08, wave * .04);
+    actor.spine.position.y += Math.abs(wave) * .014;
+    if (!moving) {
+      for (const { leg, knee } of actor.legs) {
+        leg.rotation.x = .08;
+        knee.rotation.x = -.16;
+      }
+    }
     for (const [i, arm] of actor.arms.entries()) {
-      arm.rotation.set(.42, 0, (i ? -1 : 1) * .2);
-      arm.userData.forearm.rotation.x = 1.32;
+      arm.rotation.set(.44 + Math.abs(wave) * .06, (i ? 1 : -1) * .22, (i ? -1 : 1) * .16);
+      arm.userData.forearm.rotation.x = 1.36;
     }
   }
   if (gesture === 'parcel') {
     const bob = Math.sin(beat * 3.8) * .02;
     actor.spine.rotation.x = Math.min(actor.spine.rotation.x, -.04);
-    actor.arms[0].rotation.set(.56 + bob, .28, -.16);
+    actor.arms[0].rotation.set(.56 + bob, -.28, .08);
     actor.arms[0].userData.forearm.rotation.x = 1.02;
-    actor.arms[1].rotation.set(.56 + bob, -.28, .16);
+    actor.arms[1].rotation.set(.56 + bob, .28, -.08);
     actor.arms[1].userData.forearm.rotation.x = 1.02;
   }
   if (gesture === 'handoff') {
-    const t = clamp(beat / 1.9, 0, 1);
-    const reach = Math.sin(t * Math.PI);
-    const nod = t > .55 ? Math.sin(((t - .55) / .45) * Math.PI) * .16 : 0;
-    actor.spine.rotation.set(-.18 * reach - nod, 0, 0);
-    actor.arms[0].rotation.set(.62 + .52 * reach, .24 * (1 - .5 * reach), -.12);
-    actor.arms[0].userData.forearm.rotation.x = 1.02 - .64 * reach;
-    actor.arms[1].rotation.set(.62 + .52 * reach, -.24 * (1 - .5 * reach), .12);
-    actor.arms[1].userData.forearm.rotation.x = 1.02 - .64 * reach;
+    const reach = Math.min(1, beat * 2.2) * (1 - Math.max(0, (beat - 2.4) * .45));
+    const sway = Math.sin(beat * 3.1) * .03;
+    const nod = beat > 1.0 && beat < 1.9 ? Math.sin((beat - 1.0) / .9 * Math.PI) * .14 : 0;
+    actor.spine.rotation.set(-.16 * reach - nod, 0, sway * .5);
+    actor.arms[0].rotation.set(.68 + .56 * reach, -.24 * (1 - .45 * reach), .08);
+    actor.arms[0].userData.forearm.rotation.x = 1.0 - .62 * reach + sway;
+    actor.arms[1].rotation.set(.68 + .56 * reach, .24 * (1 - .45 * reach), -.08);
+    actor.arms[1].userData.forearm.rotation.x = 1.0 - .62 * reach + sway;
   }
   if (gesture === 'repair') {
     const crank = Math.sin(beat * 7.2);
-    actor.spine.position.y = actor.base - .22;
-    actor.spine.rotation.set(-.34, crank * .08, 0);
-    for (const [i, { leg, knee }] of actor.legs.entries()) {
-      leg.position.y = actor.base - .22;
-      leg.rotation.set(i ? .78 : .42, 0, (i ? 1 : -1) * .08);
-      knee.rotation.x = i ? -1.04 : -.68;
-    }
-    actor.arms[0].rotation.set(.86, .16, -.16);
-    actor.arms[0].userData.forearm.rotation.x = .94;
-    actor.arms[1].rotation.set(.98 + crank * .24, -.12, .08 + crank * .16);
-    actor.arms[1].userData.forearm.rotation.x = .82 - crank * .22;
+    actor.spine.position.y = actor.base - .28;
+    actor.spine.rotation.set(-.34, crank * .09, 0);
+    actor.legs[0].leg.position.y = actor.base - .28;
+    actor.legs[0].leg.rotation.set(1.18, -.05, -.07);
+    actor.legs[0].knee.rotation.x = -1.36;
+    actor.legs[1].leg.position.y = actor.base - .28;
+    actor.legs[1].leg.rotation.set(-.14, 0, .07);
+    actor.legs[1].knee.rotation.x = -1.24;
+    actor.arms[0].rotation.set(1.06, -.18, .08);
+    actor.arms[0].userData.forearm.rotation.x = .82;
+    actor.arms[1].rotation.set(1.12 + crank * .22, .16, -.10 - crank * .16);
+    actor.arms[1].userData.forearm.rotation.x = .76 - crank * .24;
     return;
   }
   if (gesture === 'treat') {
     const rub = Math.sin(beat * 5.2);
     actor.spine.position.y = actor.base - .34;
-    actor.spine.rotation.set(-.28, -.06 + rub * .08, 0);
+    actor.spine.rotation.set(-.32, -.05 + rub * .09, 0);
     actor.legs[0].leg.position.y = actor.base - .34;
     actor.legs[0].leg.rotation.set(1.36, -.05, -.05);
     actor.legs[0].knee.rotation.set(-1.38, 0, 0);
     actor.legs[1].leg.position.y = actor.base - .34;
     actor.legs[1].leg.rotation.set(-.18, 0, .06);
     actor.legs[1].knee.rotation.set(-1.32, 0, 0);
-    actor.arms[0].rotation.set(.56, .24, -.14);
-    actor.arms[0].userData.forearm.rotation.x = 1.05;
-    actor.arms[1].rotation.set(1.06 + rub * .18, -.22, .12 + rub * .14);
-    actor.arms[1].userData.forearm.rotation.x = .62 + rub * .26;
+    actor.arms[0].rotation.set(.74, -.22, .12);
+    actor.arms[0].userData.forearm.rotation.x = .94;
+    actor.arms[1].rotation.set(1.22 + rub * .20, .20, -.08 - rub * .14);
+    actor.arms[1].userData.forearm.rotation.x = .46 + rub * .22;
     return;
   }
   if (gesture === 'inspect') {
-    const scan = Math.sin(beat * 1.6);
+    const scan = Math.sin(beat * 1.8);
     const write = Math.sin(beat * 6.4);
-    actor.spine.rotation.y += scan * .18;
-    actor.spine.rotation.x = Math.min(actor.spine.rotation.x, -.04);
-    actor.arms[0].rotation.set(.68, .22, -.12);
-    actor.arms[0].userData.forearm.rotation.x = 1.12;
-    actor.arms[1].rotation.set(.74 + write * .08, -.28 + write * .08, .12);
-    actor.arms[1].userData.forearm.rotation.x = 1.18 + write * .16;
+    actor.spine.rotation.y += scan * .22;
+    actor.spine.rotation.x = Math.min(actor.spine.rotation.x, -.06);
+    actor.arms[0].rotation.set(.72, -.24, .08);
+    actor.arms[0].userData.forearm.rotation.x = 1.14;
+    actor.arms[1].rotation.set(.78 + write * .09, .34 + write * .08, -.10);
+    actor.arms[1].userData.forearm.rotation.x = 1.22 + write * .18;
   }
   if (gesture === 'cleanup') {
-    const sweep = Math.sin(beat * 4.4);
-    actor.spine.rotation.set(-.22, sweep * .26, sweep * .05);
-    actor.arms[0].rotation.set(.72 + sweep * .22, .22, -.10);
+    const sweep = Math.sin(beat * 4.6);
+    actor.spine.rotation.set(-.24, sweep * .28, sweep * .06);
+    if (!moving) {
+      actor.legs[0].leg.rotation.set(.20, 0, -.09);
+      actor.legs[0].knee.rotation.x = -.22;
+      actor.legs[1].leg.rotation.set(-.18, 0, .09);
+      actor.legs[1].knee.rotation.x = -.18;
+    }
+    actor.arms[0].rotation.set(.74 + sweep * .24, -.24, .08);
     actor.arms[0].userData.forearm.rotation.x = .64;
-    actor.arms[1].rotation.set(.62 - sweep * .26, -.12 + sweep * .22, .14);
+    actor.arms[1].rotation.set(.62 - sweep * .28, .20 - sweep * .22, -.12);
     actor.arms[1].userData.forearm.rotation.x = .52;
   }
   if (gesture === 'study') {
-    const flip = Math.pow(Math.max(0, Math.sin(beat * 1.5)), 4);
-    actor.spine.rotation.set(-.12, 0, 0);
-    actor.arms[0].rotation.set(.64, .22, -.12);
+    const flip = Math.pow(Math.max(0, Math.sin(beat * 1.6)), 4);
+    actor.spine.rotation.set(-.14 - flip * .05, Math.sin(beat * .9) * .06, 0);
+    actor.arms[0].rotation.set(.68, -.24, .08);
     actor.arms[0].userData.forearm.rotation.x = 1.24;
-    actor.arms[1].rotation.set(.62 + flip * .26, -.28, .10);
+    actor.arms[1].rotation.set(.64 + flip * .26, .30, -.08);
     actor.arms[1].userData.forearm.rotation.x = 1.28 - flip * .32;
   }
   if (gesture === 'badminton') {
-    const swing = Math.sin(beat * 5.6);
-    actor.node.position.y = Math.abs(Math.cos(beat * 2.8)) * .05;
-    actor.spine.rotation.set(-.10 + swing * .14, -swing * .38, .08);
-    actor.arms[0].rotation.set(.52, 0, -.28);
+    const swing = Math.sin(beat * 5.8);
+    actor.node.position.y = Math.abs(Math.cos(beat * 2.9)) * .055;
+    actor.spine.rotation.set(-.12 + swing * .16, -swing * .42, .08);
+    if (!moving) {
+      actor.legs[0].leg.rotation.set(.22 - swing * .14, 0, -.09);
+      actor.legs[0].knee.rotation.x = -.24;
+      actor.legs[1].leg.rotation.set(-.18 + swing * .14, 0, .09);
+      actor.legs[1].knee.rotation.x = -.20;
+    }
+    actor.arms[0].rotation.set(.54, -.14, -.26);
     actor.arms[0].userData.forearm.rotation.x = .92;
-    actor.arms[1].rotation.set(1.55 + swing * 1.05, -.16, .28 - swing * .24);
+    actor.arms[1].rotation.set(1.56 + swing * 1.08, .22 + swing * .26, .24 - swing * .26);
     actor.arms[1].userData.forearm.rotation.x = .58 - swing * .38;
   }
   if (gesture === 'injured') {
-    const wave = Math.sin(beat * 4.2);
-    actor.spine.position.y = actor.base - .42;
-    actor.spine.rotation.set(-.24, .12, .08);
-    actor.legs[0].leg.position.y = actor.base - .40;
-    actor.legs[0].leg.rotation.set(1.26, 0, -.08);
-    actor.legs[0].knee.rotation.x = -1.24;
-    actor.legs[1].leg.position.y = actor.base - .40;
-    actor.legs[1].leg.rotation.set(.85, 0, .14);
-    actor.legs[1].knee.rotation.x = -.42;
-    actor.arms[0].rotation.set(.74, .2, -.12);
-    actor.arms[0].userData.forearm.rotation.x = .94;
-    actor.arms[1].rotation.set(1.38 + wave * .22, 0, .62 + wave * .14);
-    actor.arms[1].userData.forearm.rotation.x = .52;
+    const wave = Math.sin(beat * 4.4);
+    actor.spine.position.y = actor.base - .36;
+    actor.spine.rotation.set(-.18, .10, .09);
+    actor.legs[0].leg.position.y = actor.base - .36;
+    actor.legs[0].leg.rotation.set(1.38, -.06, -.08);
+    actor.legs[0].knee.rotation.x = -.32;
+    actor.legs[1].leg.position.y = actor.base - .36;
+    actor.legs[1].leg.rotation.set(.92, .08, .14);
+    actor.legs[1].knee.rotation.x = -1.38;
+    actor.arms[0].rotation.set(.92, .22, -.10);
+    actor.arms[0].userData.forearm.rotation.x = .84;
+    actor.arms[1].rotation.set(1.42 + wave * .26, 0, .74 + wave * .18);
+    actor.arms[1].userData.forearm.rotation.x = .48;
     return;
   }
   if (gesture === 'pair') hand.rotation.z = side * .19;
@@ -2210,6 +2259,11 @@ export function animateStudent(actor, phase, motion, gesture = 'idle', beat = 0,
       }
     } else {
       actor.spine.position.y -= .42;
+      actor.spine.rotation.x = -.08;
+      for (const [i, arm] of actor.arms.entries()) {
+        arm.rotation.set(.44, (i ? 1 : -1) * .18, (i ? 1 : -1) * .08);
+        arm.userData.forearm.rotation.x = .82;
+      }
     }
     for (const { leg, knee } of actor.legs) {
       leg.position.y = actor.base - (gesture === 'car-seat' ? .24 : .39);

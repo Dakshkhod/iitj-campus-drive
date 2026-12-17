@@ -67,6 +67,8 @@ kbd{font:600 .68rem/1 var(--mono);border:1px solid #ffffff2d;border-radius:4px;p
 .hud{position:absolute;z-index:2;inset:auto 25px 17px;display:grid;grid-template-columns:1fr auto 1fr;align-items:end;gap:12px;pointer-events:none}
 .hud>*{pointer-events:auto}
 .speed{width:151px;padding:10px 12px 9px;border-radius:13px}
+main[data-mode=walk] .speed{display:none}
+main[data-mode=walk] .key-help{margin-top:0}
 .speed-row{display:flex;align-items:baseline;gap:7px}
 .speed-row strong{font:700 2.45rem/.95 var(--mono);letter-spacing:-.10em;padding-right:.08em;min-width:1ch;color:#fcf8e3}
 .speed-row span,.speed-meta{font:600 .65rem var(--mono);color:#d2cbbb}
@@ -591,10 +593,15 @@ main[data-mode=passenger] .stick-zone{display:none!important}
 .touch .panel-head h2{font-size:1.35rem}
 .touch .panel-head .tool{min-width:44px;min-height:44px}
 .touch .panel-body:not([hidden]){flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 14px 16px}
-.touch .life-tabs,.touch .store-tabs,.touch .store-filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+.touch .life-panel:not([hidden]),.touch .store-panel:not([hidden]){display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.touch .life-tabs,.touch .store-tabs,.touch .store-filters{flex:none;flex-wrap:nowrap;align-items:center;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding:2px 0 4px}
+.touch .life-tabs,.touch .store-tabs{min-height:44px}
 .touch .life-tabs::-webkit-scrollbar,.touch .store-tabs::-webkit-scrollbar,.touch .store-filters::-webkit-scrollbar{display:none}
-.touch .life-tabs .pill,.touch .store-filters .pill{flex:none}
-.touch .life-body,.touch .store-items{max-height:none;overflow:visible}
+.touch .life-tabs .pill,.touch .store-tabs .store-tab,.touch .store-filters .pill{flex:none;white-space:nowrap}
+.touch .life-tabs .pill{min-height:38px;padding:7px 11px;font-size:.78rem}
+.touch .life-banner,.touch .store-head,.touch .store-order-status{flex:none}
+.touch .life-banner{max-height:32dvh;overflow-y:auto}
+.touch .life-body,.touch .store-items{flex:1;min-height:0;max-height:none;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;align-content:start}
 .touch .panel.wide #full-map{height:max(220px,calc(100dvh - var(--sat) - var(--sab) - 210px))}
 .touch .map-zoom{top:10px;gap:7px}
 .touch .map-zoom button{width:44px;height:44px;font-size:1.35rem}
@@ -608,6 +615,13 @@ main[data-mode=passenger] .stick-zone{display:none!important}
   .panel-head{flex:none;padding:12px 14px}
   .panel-head h2{font-size:1.35rem}
   .panel-body:not([hidden]){flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 14px 16px}
+  .life-panel:not([hidden]),.store-panel:not([hidden]){display:flex;flex-direction:column;gap:10px;overflow:hidden}
+  .life-tabs,.store-tabs,.store-filters{flex:none;flex-wrap:nowrap;align-items:center;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding:2px 0 4px}
+  .life-tabs,.store-tabs{min-height:44px}
+  .life-tabs .pill,.store-tabs .store-tab,.store-filters .pill{flex:none;white-space:nowrap}
+  .life-tabs .pill{min-height:38px;padding:7px 11px;font-size:.78rem}
+  .life-banner,.store-head,.store-order-status{flex:none}
+  .life-body,.store-items{flex:1;min-height:0;max-height:none;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;align-content:start}
   .life-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .life-banner-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
   .life-banner-actions button{min-height:40px}
